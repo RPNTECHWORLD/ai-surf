@@ -355,7 +355,6 @@ const StudentProfile = () => {
     start_date: '',
     end_date: '',
     session_time: '',
-    staying_at_school: 'Yes',
     reminder_preference: 'WhatsApp Text',
     guests_details: [],
     image: ''
@@ -709,7 +708,6 @@ const StudentProfile = () => {
       guests_count: (matchedRecord?.guests_details && matchedRecord.guests_details.length) || (isStudentSelf ? (savedUser.guests_details?.length || 0) : 0),
       course_duration: matchedRecord?.course_duration || (isStudentSelf ? (savedUser.course_duration || '3 Days Course') : '3 Days Course'),
       session_time: matchedRecord?.session_time || (isStudentSelf ? (savedUser.session_time || '') : ''),
-      staying_at_school: matchedRecord?.staying_at_school || (isStudentSelf ? (savedUser.staying_at_school || 'Yes') : 'Yes'),
       reminder_preference: 'WhatsApp Text',
       guests_details: matchedRecord?.guests_details || (isStudentSelf ? (savedUser.guests_details || []) : []),
       has_password: false,
@@ -1162,6 +1160,26 @@ const StudentProfile = () => {
     };
   }, [id]);
 
+  // Send one-time passwordless direct profile access link email if not already sent during registration/invite
+  const firstLoginMailTriggeredRef = useRef(false);
+  useEffect(() => {
+    if (firstLoginMailTriggeredRef.current) return;
+    if (!student?.id || !student?.email || student?.first_login_mail_sent) return;
+    const isOwn = Boolean(
+      currentUser &&
+      currentUser.role === 'athlete' &&
+      (id === 'me' || currentUser.student_id === parseInt(id) || currentUser.id === parseInt(id) || (currentUser.email && student.email && currentUser.email.toLowerCase().trim() === student.email.toLowerCase().trim()))
+    );
+    if (!isOwn) return;
+
+    firstLoginMailTriggeredRef.current = true;
+    fetch(`${API}/api/students/${student.id}/send-first-login-mail`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ app_base_url: window.location.origin })
+    }).catch(() => {});
+  }, [student?.id, student?.email, student?.first_login_mail_sent, currentUser, id]);
+
   const toggleHeatExpand = (heatId) => {
     setExpandedHeatId(expandedHeatId === heatId ? null : heatId);
   };
@@ -1198,7 +1216,6 @@ const StudentProfile = () => {
         return `${y}-${m}-${day}`;
       })(),
       session_time: student.session_time || '',
-      staying_at_school: student.staying_at_school || 'Yes',
       reminder_preference: student.reminder_preference || 'WhatsApp Text',
       guests_details: student.guests_details || [],
       image: student.image || ''
@@ -1238,7 +1255,6 @@ const StudentProfile = () => {
           start_date: editForm.start_date,
           end_date: editForm.end_date,
           session_time: editForm.session_time,
-          staying_at_school: editForm.staying_at_school,
           reminder_preference: editForm.reminder_preference,
           guests_details: editForm.guests_details || [],
           image: editForm.image || undefined

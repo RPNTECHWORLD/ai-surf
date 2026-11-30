@@ -442,7 +442,6 @@ const SuperAdminDashboard = () => {
       const course = (st.course_duration || '').toLowerCase();
       const slot = (st.session_time || '').toLowerCase();
       const level = (st.level || '').toLowerCase();
-      const stay = (st.staying_at_school === 'Yes' ? 'lodge staying hotel yes' : 'off-site offsite no').toLowerCase();
       const swim = (st.swimming_ability || '').toLowerCase();
       const gender = (st.gender || '').toLowerCase();
       const directInstructor = (st.instructor || '').toLowerCase();
@@ -462,7 +461,6 @@ const SuperAdminDashboard = () => {
         course,
         slot,
         level,
-        stay,
         swim,
         gender,
         directInstructor,
@@ -1628,7 +1626,7 @@ const SuperAdminDashboard = () => {
                           <th>Student Name</th>
                           <th>Email Address</th>
                           <th>Course & Slot</th>
-                          <th>Stay / WhatsApp</th>
+                          <th>WhatsApp</th>
                           <th>Instructor</th>
                           <th style={{ textAlign: 'right' }}>Action</th>
                         </tr>
@@ -1658,8 +1656,7 @@ const SuperAdminDashboard = () => {
                             <td className="sa-email-cell">{st.email || 'No Email'}</td>
                             <td>{st.course_duration || '3 Days'}{st.session_time ? ` • ${st.session_time}` : ''}</td>
                             <td>
-                              {st.staying_at_school === 'Yes' ? '🏨 Lodge' : '🚗 Off-site'}<br />
-                              <span style={{ fontSize: '11px', color: '#94A3B8' }}>{st.whatsapp_number ? `+91 ${st.whatsapp_number}` : ''}</span>
+                              <span style={{ fontSize: '12px', color: '#64748B' }}>{st.whatsapp_number ? `+91 ${st.whatsapp_number}` : '—'}</span>
                             </td>
                             <td>
                               <select

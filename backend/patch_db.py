@@ -20,7 +20,6 @@ def run_migrations():
             "ALTER TABLE students ADD COLUMN IF NOT EXISTS start_date VARCHAR;",
             "ALTER TABLE students ADD COLUMN IF NOT EXISTS end_date VARCHAR;",
             "ALTER TABLE students ADD COLUMN IF NOT EXISTS session_time VARCHAR DEFAULT '08:30 AM';",
-            "ALTER TABLE students ADD COLUMN IF NOT EXISTS staying_at_school VARCHAR DEFAULT 'Yes';",
             "ALTER TABLE students ADD COLUMN IF NOT EXISTS reminder_preference VARCHAR DEFAULT 'WhatsApp Text';",
             "ALTER TABLE students ADD COLUMN IF NOT EXISTS reminder_sent BOOLEAN DEFAULT FALSE;",
             "ALTER TABLE students ADD COLUMN IF NOT EXISTS guests_details TEXT;",

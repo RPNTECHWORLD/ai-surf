@@ -608,7 +608,6 @@ window.fetch = async function (input, init) {
         if (body.start_date !== undefined) student.start_date = body.start_date;
         if (body.end_date !== undefined) student.end_date = body.end_date;
         if (body.session_time !== undefined) student.session_time = body.session_time;
-        if (body.staying_at_school !== undefined) student.staying_at_school = body.staying_at_school;
         if (body.reminder_preference !== undefined) student.reminder_preference = body.reminder_preference;
         if (body.image !== undefined) student.image = body.image;
 

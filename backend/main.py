@@ -9,6 +9,7 @@ import re
 import uuid
 import shutil
 import subprocess
+import threading
 # pyrefly: ignore [missing-import]
 from pydantic import BaseModel
 from typing import Optional, List, Union, Any, Dict
@@ -125,7 +126,6 @@ try:
                     test_conn.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS reminder_preference VARCHAR DEFAULT 'WhatsApp Text';"))
                     test_conn.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS reminder_sent BOOLEAN DEFAULT FALSE;"))
                     test_conn.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS swimming_ability VARCHAR DEFAULT 'Swimmer';"))
-                    test_conn.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS staying_at_school VARCHAR DEFAULT 'Yes';"))
                     test_conn.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS session_time VARCHAR;"))
                     test_conn.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS start_date VARCHAR;"))
                     test_conn.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS end_date VARCHAR;"))
@@ -152,7 +152,6 @@ try:
                     test_conn.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS reminder_preference VARCHAR DEFAULT 'WhatsApp Text';"))
                     test_conn.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS reminder_sent BOOLEAN DEFAULT FALSE;"))
                     test_conn.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS swimming_ability VARCHAR DEFAULT 'Swimmer';"))
-                    test_conn.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS staying_at_school VARCHAR DEFAULT 'Yes';"))
                     test_conn.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS session_time VARCHAR;"))
                     test_conn.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS start_date VARCHAR;"))
                     test_conn.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS end_date VARCHAR;"))
@@ -273,7 +272,6 @@ try:
             _c.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS reminder_preference VARCHAR DEFAULT 'WhatsApp Text';"))
             _c.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS reminder_sent BOOLEAN DEFAULT FALSE;"))
             _c.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS swimming_ability VARCHAR DEFAULT 'Swimmer';"))
-            _c.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS staying_at_school VARCHAR DEFAULT 'Yes';"))
             _c.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS session_time VARCHAR;"))
             _c.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS start_date VARCHAR;"))
             _c.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS end_date VARCHAR;"))
@@ -407,12 +405,12 @@ class Student(Base):
     start_date = Column(String, nullable=True)
     end_date = Column(String, nullable=True)
     session_time = Column(String, nullable=True, default=None)
-    staying_at_school = Column(String, default="Yes") # "Yes" / "No"
     swimming_ability = Column(String, default="Swimmer", nullable=True) # "Swimmer" / "Non-Swimmer"
     reminder_preference = Column(String, default="WhatsApp Text") # "WhatsApp Text", "Phone Call", "Notice Board"
     reminder_sent = Column(Boolean, default=False)
     guests_details = Column(Text, nullable=True) # JSON list of accompanying guest profiles
     invite_token = Column(String, nullable=True, unique=True) # Shareable registration token
+    first_login_mail_sent = Column(Boolean, default=False)
     school = Column(String, default="", nullable=True)
     approval_status = Column(String, default="approved")
 
@@ -792,7 +790,6 @@ try:
         db_migrate.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS start_date VARCHAR(50) DEFAULT ''"))
         db_migrate.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS end_date VARCHAR(50) DEFAULT ''"))
         db_migrate.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS session_time VARCHAR(50) DEFAULT 'Morning 6:00 AM'"))
-        db_migrate.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS staying_at_school VARCHAR(20) DEFAULT 'Yes'"))
         db_migrate.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS reminder_preference VARCHAR(50) DEFAULT 'WhatsApp Text'"))
         db_migrate.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS reminder_sent BOOLEAN DEFAULT FALSE"))
         db_migrate.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS guests_details TEXT DEFAULT '[]'"))
@@ -801,6 +798,7 @@ try:
         except Exception:
             pass
         db_migrate.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS invite_token VARCHAR(128) DEFAULT NULL"))
+        db_migrate.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS first_login_mail_sent BOOLEAN DEFAULT FALSE"))
         db_migrate.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS school VARCHAR(150) DEFAULT ''"))
         db_migrate.execute(text("ALTER TABLE students ADD COLUMN IF NOT EXISTS approval_status VARCHAR(50) DEFAULT 'approved'"))
         db_migrate.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS approval_status VARCHAR(50) DEFAULT 'approved'"))
@@ -962,7 +960,6 @@ try:
                 "ALTER TABLE students ADD COLUMN start_date VARCHAR(50) DEFAULT ''",
                 "ALTER TABLE students ADD COLUMN end_date VARCHAR(50) DEFAULT ''",
                 "ALTER TABLE students ADD COLUMN session_time VARCHAR(50) DEFAULT '08:30 AM'",
-                "ALTER TABLE students ADD COLUMN staying_at_school VARCHAR(20) DEFAULT 'Yes'",
                 "ALTER TABLE students ADD COLUMN swimming_ability VARCHAR(50) DEFAULT 'Swimmer'",
                 "ALTER TABLE students ADD COLUMN reminder_preference VARCHAR(50) DEFAULT 'WhatsApp Text'",
                 "ALTER TABLE students ADD COLUMN reminder_sent BOOLEAN DEFAULT FALSE",
@@ -1214,6 +1211,7 @@ def send_smtp_email(to_email: str, subject: str, html_body: str, from_name: Opti
     clean_to = to_email.strip()
     sender_label = from_name or SMTP_FROM_NAME
     source = f"{sender_label} <{SMTP_EMAIL}>"
+    plain_text = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', html_body or '')).strip()
 
     # 1. Primary: High-throughput AWS SES Delivery
     try:
@@ -1224,6 +1222,7 @@ def send_smtp_email(to_email: str, subject: str, html_body: str, from_name: Opti
             Message={
                 'Subject': {'Data': subject, 'Charset': 'UTF-8'},
                 'Body': {
+                    'Text': {'Data': plain_text, 'Charset': 'UTF-8'},
                     'Html': {'Data': html_body, 'Charset': 'UTF-8'}
                 }
             }
@@ -1241,7 +1240,8 @@ def send_smtp_email(to_email: str, subject: str, html_body: str, from_name: Opti
             msg['Subject'] = subject
             msg['From'] = source
             msg['To'] = clean_to
-            msg.attach(MIMEText(html_body, 'html'))
+            msg.attach(MIMEText(plain_text, 'plain', 'utf-8'))
+            msg.attach(MIMEText(html_body, 'html', 'utf-8'))
 
             with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
                 server.login(SMTP_EMAIL, SMTP_APP_PASSWORD)
@@ -1291,13 +1291,13 @@ def send_student_welcome_email(
                         <li><strong>School:</strong> {school_name}</li>
                     </ul>
                 </div>
-                <p style="font-size: 13px; color: #94A3B8;">
-                    You can log in anytime to view your session schedules, track wave performance, and access AI analysis directly from your Student Portal.
+                <p style="font-size: 13px; color: #94A3B8; line-height: 1.5;">
+                    Save this email — tap the button below anytime to jump straight into your surf profile, session schedules, coach feedback, and achievements <strong>without entering a password</strong>.
                 </p>
             </div>
             <div style="text-align: center; margin: 24px 0 16px 0;">
                 <a href="{portal_link}" style="background: linear-gradient(135deg, #00F2FE 0%, #4FACFE 100%); color: #0F172A; text-decoration: none; font-weight: 800; font-size: 15px; padding: 14px 30px; border-radius: 12px; display: inline-block; box-shadow: 0 4px 18px rgba(0,242,254,0.45);">
-                    🏄 Open Your Student Portal &amp; Set Password →
+                    🏄 Open My Profile Directly →
                 </a>
             </div>
             <p style="font-size: 11px; color: #64748B; text-align: center; word-break: break-all; margin: 0 0 8px 0;">
@@ -1369,7 +1369,6 @@ with SessionLocal() as _db:
             "ALTER TABLE students ADD COLUMN IF NOT EXISTS start_date VARCHAR;",
             "ALTER TABLE students ADD COLUMN IF NOT EXISTS end_date VARCHAR;",
             "ALTER TABLE students ADD COLUMN IF NOT EXISTS session_time VARCHAR DEFAULT '08:30 AM';",
-            "ALTER TABLE students ADD COLUMN IF NOT EXISTS staying_at_school VARCHAR DEFAULT 'Yes';",
             "ALTER TABLE students ADD COLUMN IF NOT EXISTS reminder_preference VARCHAR DEFAULT 'WhatsApp Text';",
             "ALTER TABLE students ADD COLUMN IF NOT EXISTS reminder_sent BOOLEAN DEFAULT FALSE;",
             "ALTER TABLE students ADD COLUMN IF NOT EXISTS guests_details TEXT;",
@@ -1699,7 +1698,6 @@ class StudentCreate(BaseModel):
     start_date: Optional[str] = ""
     end_date: Optional[str] = ""
     session_time: Optional[str] = None
-    staying_at_school: Optional[str] = "Yes"
     swimming_ability: Optional[str] = "Swimmer" # "Swimmer" / "Non-Swimmer"
     reminder_preference: Optional[str] = "WhatsApp Text"
     reminder_sent: Optional[bool] = False
@@ -1831,7 +1829,6 @@ class UserSignup(BaseModel):
     start_date: Optional[str] = ""
     end_date: Optional[str] = ""
     session_time: Optional[str] = None
-    staying_at_school: Optional[str] = "Yes"
     reminder_preference: Optional[str] = "WhatsApp Text"
     guests_details: Optional[List[dict]] = []
     # Coach fields
@@ -1901,7 +1898,6 @@ class StudentUpdate(BaseModel):
     start_date: Optional[str] = None
     end_date: Optional[str] = None
     session_time: Optional[str] = None
-    staying_at_school: Optional[str] = None
     reminder_preference: Optional[str] = None
     reminder_sent: Optional[bool] = None
     guests_details: Optional[List[dict]] = None
@@ -2225,7 +2221,6 @@ def student_to_dict(s: Student):
         "start_date": s.start_date or "",
         "end_date": s.end_date or "",
         "session_time": s.session_time or "",
-        "staying_at_school": s.staying_at_school or "Yes",
         "swimming_ability": s.swimming_ability or "Swimmer",
         "reminder_preference": s.reminder_preference or "WhatsApp Text",
         "reminder_sent": bool(s.reminder_sent),
@@ -2238,6 +2233,7 @@ def student_to_dict(s: Student):
         "school": s.school or "",
         "approval_status": s.approval_status or "approved",
         "invite_token": s.invite_token,
+        "first_login_mail_sent": bool(getattr(s, "first_login_mail_sent", False)),
         "session_count": len(s.sessions) if s.sessions else 0,
     }
 
@@ -2917,7 +2913,6 @@ def auth_signup(data: UserSignup, request: Request, db: OrmSession = Depends(get
                 start_date=data.start_date or "",
                 end_date=data.end_date or "",
                 session_time=data.session_time,
-                staying_at_school=data.staying_at_school or "Yes",
                 reminder_preference=data.reminder_preference or "WhatsApp Text",
                 reminder_sent=False,
                 guests_details=json.dumps(data.guests_details or []),
@@ -3063,9 +3058,10 @@ def auth_signup(data: UserSignup, request: Request, db: OrmSession = Depends(get
             if linked_student_for_email:
                 if not linked_student_for_email.invite_token:
                     linked_student_for_email.invite_token = _secrets.token_urlsafe(32)
-                    db.commit()
+                linked_student_for_email.first_login_mail_sent = True
+                db.commit()
                 portal_link = f"{app_base_url}/student-portal?token={linked_student_for_email.invite_token}"
-                portal_btn_label = "🏄 Open Your Student Portal & Set Password →"
+                portal_btn_label = "🏄 Open My Profile Directly →"
             else:
                 portal_link = f"{app_base_url}/student-portal"
                 portal_btn_label = "🏄 Open Your Student Portal →"
@@ -3081,36 +3077,36 @@ def auth_signup(data: UserSignup, request: Request, db: OrmSession = Depends(get
             portal_btn_label = "🏄 Open Your Dashboard →"
 
         welcome_html = f"""
-        <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 24px; background: #0F172A; color: #F8FAFC; border-radius: 16px; max-width: 540px; margin: auto;">
-            <div style="text-align: center; margin-bottom: 20px;">
-                <h1 style="color: #00F2FE; margin: 0; font-size: 24px;">🏄 athnexlive</h1>
-                <p style="color: #94A3B8; font-size: 13px; margin: 4px 0 0 0;">Athletic &amp; Operations Platform</p>
+        <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 24px; background: #F8FAFC; color: #0F172A; border-radius: 12px; max-width: 540px; margin: auto; border: 1px solid #E2E8F0;">
+            <div style="margin-bottom: 16px;">
+                <h2 style="color: #0D9488; margin: 0; font-size: 20px;">athnexlive</h2>
+                <p style="color: #64748B; font-size: 13px; margin: 4px 0 0 0;">Athlete &amp; Operations Platform</p>
             </div>
-            <div style="background: rgba(255,255,255,0.05); padding: 18px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.1);">
-                <h3 style="margin-top: 0; color: #F1F5F9;">Aloha {data.name}! 🤙</h3>
-                <p style="font-size: 14px; line-height: 1.6; color: #CBD5E1;">
-                    Your account has been successfully registered for the <strong>{data.course_duration or 'Surf Training'}</strong> program.
-                </p>
-                <ul style="font-size: 13px; color: #94A3B8; padding-left: 20px; line-height: 1.8;">
-                    <li><strong>Role:</strong> {role.capitalize()}</li>
-                    <li><strong>Lodge Stay:</strong> {data.staying_at_school or 'Yes'}</li>
-                    <li><strong>Group Size:</strong> {data.guests_count or 1} Surfer(s)</li>
-                </ul>
-            </div>
-            <div style="text-align: center; margin: 24px 0 16px 0;">
-                <a href="{portal_link}" style="background: linear-gradient(135deg, #00F2FE 0%, #4FACFE 100%); color: #0F172A; text-decoration: none; font-weight: 800; font-size: 15px; padding: 14px 30px; border-radius: 12px; display: inline-block; box-shadow: 0 4px 18px rgba(0,242,254,0.45);">
+            <p style="font-size: 14px; line-height: 1.6; color: #334155;">
+                Hi {data.name},
+            </p>
+            <p style="font-size: 14px; line-height: 1.6; color: #334155;">
+                Your account has been registered for the <strong>{data.course_duration or 'Surf Training'}</strong> program.
+            </p>
+            <ul style="font-size: 13px; color: #475569; padding-left: 20px; line-height: 1.8;">
+                <li><strong>Role:</strong> {role.capitalize()}</li>
+                <li><strong>Group Size:</strong> {data.guests_count or 1} Surfer(s)</li>
+            </ul>
+            {f'<p style="font-size: 13.5px; color: #334155; line-height: 1.5; margin: 12px 0 0 0;">Save this email to access your surf profile, sessions, coach feedback, and achievements anytime using the button below.</p>' if role == 'athlete' else ''}
+            <div style="margin: 22px 0;">
+                <a href="{portal_link}" style="background: #0D9488; color: #FFFFFF; text-decoration: none; font-weight: 700; font-size: 14px; padding: 12px 24px; border-radius: 8px; display: inline-block;">
                     {portal_btn_label}
                 </a>
             </div>
-            <p style="font-size: 11px; color: #64748B; text-align: center; word-break: break-all; margin: 0 0 8px 0;">
-                Direct link: <a href="{portal_link}" style="color: #00F2FE;">{portal_link}</a>
+            <p style="font-size: 12px; color: #64748B; word-break: break-all; margin: 0 0 8px 0;">
+                Link: <a href="{portal_link}" style="color: #0D9488;">{portal_link}</a>
             </p>
-            <p style="font-size: 11px; color: #64748B; text-align: center; margin-top: 16px;">
-                Sent via athnexlive Cloud SMTP • Client Requirements Hub
+            <p style="font-size: 11px; color: #94A3B8; margin-top: 16px;">
+                athnexlive • AquaticX Sports
             </p>
         </div>
         """
-        send_smtp_email(data.email, "🏄 Welcome to athnexlive!", welcome_html)
+        send_smtp_email(data.email, "Welcome to athnexlive", welcome_html)
     except Exception as e:
         print(f"Welcome email error: {e}")
 
@@ -3347,7 +3343,6 @@ def verify_otp_endpoint(data: VerifyOtpRequest, db: OrmSession = Depends(get_db)
             start_date=datetime.now().strftime("%Y-%m-%d"),
             end_date="",
             session_time=None,
-            staying_at_school="Yes",
             reminder_preference="WhatsApp Text",
             reminder_sent=False,
             guests_details=json.dumps([])
@@ -3628,8 +3623,6 @@ def update_student(student_id: int, data: StudentUpdate, db: OrmSession = Depend
         student.end_date = data.end_date
     if data.session_time is not None:
         student.session_time = data.session_time
-    if data.staying_at_school is not None:
-        student.staying_at_school = data.staying_at_school
     if data.swimming_ability is not None:
         student.swimming_ability = data.swimming_ability
     if data.reminder_preference is not None:
@@ -3683,6 +3676,70 @@ def student_leave_school(student_id: int, db: OrmSession = Depends(get_db)):
     student.approval_status = "approved"
     db.commit()
     db.refresh(student)
+    return {"status": "success", "school": "", "approval_status": "approved"}
+
+
+class FirstLoginMailRequest(BaseModel):
+    app_base_url: Optional[str] = None
+
+
+@app.post("/api/students/{student_id}/send-first-login-mail")
+def send_student_first_login_mail(student_id: int, request: Request, data: Optional[FirstLoginMailRequest] = None, db: OrmSession = Depends(get_db)):
+    student = db.query(Student).filter(Student.id == student_id).first()
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found")
+    if not student.email or not student.email.strip():
+        return {"status": "skipped", "reason": "no_email"}
+    if getattr(student, "first_login_mail_sent", False):
+        return {"status": "skipped", "reason": "already_sent"}
+
+    if not student.invite_token:
+        student.invite_token = secrets.token_urlsafe(24)
+
+    student.first_login_mail_sent = True
+    db.commit()
+    db.refresh(student)
+
+    base_url = ((data.app_base_url if data else None) or request.headers.get("origin") or "https://athnexlive.com").rstrip("/")
+    magic_link = f"{base_url}/student-portal?token={student.invite_token}"
+    clean_email = student.email.strip().lower()
+    student_name = student.name or "Surfer"
+    school_name = student.school or "Athnex Live"
+
+    html_body = f"""
+    <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 24px; background: #F8FAFC; color: #0F172A; border-radius: 12px; max-width: 540px; margin: auto; border: 1px solid #E2E8F0;">
+        <div style="margin-bottom: 16px;">
+            <h2 style="color: #0D9488; margin: 0; font-size: 20px;">{school_name}</h2>
+            <p style="color: #64748B; font-size: 13px; margin: 4px 0 0 0;">Student Profile Access</p>
+        </div>
+        <p style="font-size: 14px; line-height: 1.6; color: #334155;">
+            Hi {student_name},
+        </p>
+        <p style="font-size: 14px; line-height: 1.6; color: #334155;">
+            Your athlete profile at <strong>{school_name}</strong> is ready. You can use the link below anytime to view your surf sessions, coach feedback, and achievements directly.
+        </p>
+        <div style="margin: 22px 0;">
+            <a href="{magic_link}" style="background: #0D9488; color: #FFFFFF; text-decoration: none; font-weight: 700; font-size: 14px; padding: 12px 24px; border-radius: 8px; display: inline-block;">
+                Open My Profile
+            </a>
+        </div>
+        <p style="font-size: 12px; color: #64748B; word-break: break-all; margin: 0 0 8px 0;">
+            Link: <a href="{magic_link}" style="color: #0D9488;">{magic_link}</a>
+        </p>
+        <p style="font-size: 11px; color: #94A3B8; margin-top: 16px;">
+            {school_name} • athnexlive
+        </p>
+    </div>
+    """
+
+    def _bg_send():
+        try:
+            send_smtp_email(clean_email, f"Your {school_name} Profile Access Link", html_body)
+        except Exception as mail_err:
+            print(f"[FirstLoginMail] Failed for {clean_email}: {mail_err}")
+
+    threading.Thread(target=_bg_send, daemon=True).start()
+    return {"status": "sent", "email": clean_email}
     return {"status": "success", "school": "", "approval_status": "approved"}
 
 
@@ -5358,7 +5415,6 @@ def create_student(data: StudentCreate, request: Request, db: OrmSession = Depen
         start_date=data.start_date or datetime.now().strftime("%Y-%m-%d"),
         end_date=end_date or "",
         session_time=data.session_time,
-        staying_at_school=data.staying_at_school or "Yes",
         swimming_ability=data.swimming_ability or "Swimmer",
         reminder_preference=data.reminder_preference or "WhatsApp Text",
         reminder_sent=bool(data.reminder_sent),
@@ -5486,8 +5542,6 @@ def create_students_bulk(
                 existing_student.end_date = end_date
             if data.session_time:
                 existing_student.session_time = data.session_time
-            if data.staying_at_school:
-                existing_student.staying_at_school = data.staying_at_school
             if data.swimming_ability:
                 existing_student.swimming_ability = data.swimming_ability
             if not existing_student.invite_token:
@@ -5513,7 +5567,6 @@ def create_students_bulk(
                 start_date=data.start_date or datetime.now().strftime("%Y-%m-%d"),
                 end_date=end_date or "",
                 session_time=data.session_time,
-                staying_at_school=data.staying_at_school or "Yes",
                 swimming_ability=data.swimming_ability or "Swimmer",
                 reminder_preference=data.reminder_preference or "WhatsApp Text",
                 reminder_sent=bool(data.reminder_sent),
@@ -5850,7 +5903,6 @@ def get_invite_info(token: str, db: OrmSession = Depends(get_db)):
         "session_time": student.session_time or "",
         "course_duration": student.course_duration or "3 Days Course",
         "start_date": student.start_date or "",
-        "staying_at_school": student.staying_at_school or "",
         "approval_status": student.approval_status or "approved",
         "school_name": sch_name,
         "image": student.image or "",
@@ -6221,7 +6273,6 @@ class ApproveEmailData(BaseModel):
     level: Optional[str] = None
     swimming_ability: Optional[str] = None
     whatsapp_number: Optional[str] = None
-    staying_at_school: Optional[str] = None
 
 
 @app.post("/api/students/approve-by-email")
@@ -6266,8 +6317,6 @@ def approve_student_by_email(data: ApproveEmailData, db: OrmSession = Depends(ge
             s.level = data.level
         if data.whatsapp_number and not s.whatsapp_number:
             s.whatsapp_number = data.whatsapp_number
-        if data.staying_at_school:
-            s.staying_at_school = data.staying_at_school
         st_count += 1
     
     users = db.query(User).filter(func.lower(User.email) == email_clean).all()
@@ -6306,7 +6355,6 @@ def approve_student_by_email(data: ApproveEmailData, db: OrmSession = Depends(ge
                 end_date=end_d,
                 course_duration=cd,
                 session_time=data.session_time or "06:30 AM - 08:30 AM",
-                staying_at_school=data.staying_at_school or "Yes",
                 swimming_ability=data.swimming_ability or "Swimmer",
                 whatsapp_number=data.whatsapp_number or getattr(u, "phone", "") or ""
             )

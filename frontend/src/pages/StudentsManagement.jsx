@@ -35,7 +35,6 @@ const StudentsManagement = () => {
   const [levelFilter, setLevelFilter] = useState('All');
   const [instructorFilter, setInstructorFilter] = useState('All');
   const [sessionTimeFilter, setSessionTimeFilter] = useState('All');
-  const [stayFilter, setStayFilter] = useState('All');
   const todayIsoString = getIsoDate(0);
   const [dateFilter, setDateFilter] = useState(todayIsoString);
   const [dateRange, setDateRange] = useState(() => ({
@@ -327,7 +326,7 @@ const StudentsManagement = () => {
     gender: 'Male',
     swimming_ability: 'Swimmer',
     whatsapp_number: '', dob: '', age: '', course_duration: '3 Days Course', session_time: '',
-    start_date: defaultStartDate, end_date: defaultEndDate, staying_at_school: 'Yes',
+    start_date: defaultStartDate, end_date: defaultEndDate,
     guests: []
   });
 
@@ -413,7 +412,7 @@ const StudentsManagement = () => {
       name: '', email: '', password: '', level: 'Beginner', instructor_id: '',
       swimming_ability: 'Swimmer',
       whatsapp_number: '', dob: '', age: '', course_duration: '3 Days Course', session_time: '',
-      start_date: new Date().toISOString().split('T')[0], end_date: addDaysToDate(new Date().toISOString().split('T')[0], 3), staying_at_school: 'Yes',
+      start_date: new Date().toISOString().split('T')[0], end_date: addDaysToDate(new Date().toISOString().split('T')[0], 3),
       guests: []
     });
   };
@@ -1099,7 +1098,6 @@ const StudentsManagement = () => {
       s.session_time === sessionTimeFilter ||
       (s.session_time && s.session_time.startsWith(sessionTimeFilter)) ||
       (s.session_time && sessionTimeFilter.startsWith(s.session_time));
-    const matchStay = stayFilter === 'All' || (stayFilter === 'Lodge' ? s.staying_at_school === 'Yes' : s.staying_at_school === 'No');
 
     // If a specific date or date range is selected:
     let matchDate = true;
@@ -1131,7 +1129,7 @@ const StudentsManagement = () => {
     const matchSwimming = swimmingFilter === 'All' ||
       (swimmingFilter === 'Swimmer' && !sSwim.includes('non') && sSwim !== 'no') ||
       (swimmingFilter === 'Non-Swimmer' && (sSwim.includes('non') || sSwim === 'no'));
-    return matchSearch && matchLevel && matchStat && matchInstructor && matchSession && matchStay && matchDate && matchSwimming;
+    return matchSearch && matchLevel && matchStat && matchInstructor && matchSession && matchDate && matchSwimming;
   });
 
   const availableDates = React.useMemo(() => {
@@ -1156,15 +1154,22 @@ const StudentsManagement = () => {
 
   const { activeScheduledCount, activeNotScheduledCount } = React.useMemo(() => {
     const evalDate = targetEvaluationDate || new Date();
-    const targetDateStr = `${evalDate.getFullYear()}-${String(evalDate.getMonth() + 1).padStart(2, '0')}-${String(evalDate.getDate()).padStart(2, '0')}`;
+    const isSameEvalDay = (rawDate) => {
+      const d = parseLocalDateOnly(rawDate);
+      return Boolean(
+        d &&
+        d.getFullYear() === evalDate.getFullYear() &&
+        d.getMonth() === evalDate.getMonth() &&
+        d.getDate() === evalDate.getDate()
+      );
+    };
 
     const scheduledIds = new Set();
     const scheduledNames = new Set();
     (allSessions || []).forEach(sess => {
-      if (!sess || sess.date !== targetDateStr) return;
+      if (!sess || !isSameEvalDay(sess.date || sess.session_date)) return;
       const st = (sess.status || '').toLowerCase().trim();
       if (st === 'cancelled' || st === 'rejected') return;
-      if ((sess.group_name || '').trim() === 'Slot Confirmed') return;
       if (sess.student_id != null && sess.student_id !== '') scheduledIds.add(String(sess.student_id));
       if (Array.isArray(sess.student_ids)) {
         sess.student_ids.forEach(sid => {
@@ -1172,6 +1177,8 @@ const StudentsManagement = () => {
         });
       }
       if (sess.student) scheduledNames.add(String(sess.student).toLowerCase().trim());
+      if (sess.student_name) scheduledNames.add(String(sess.student_name).toLowerCase().trim());
+      if (sess.guest_name) scheduledNames.add(String(sess.guest_name).toLowerCase().trim());
     });
 
     let scheduled = 0;
@@ -1185,9 +1192,8 @@ const StudentsManagement = () => {
           (s.id != null && scheduledIds.has(String(s.id))) ||
           (sName && scheduledNames.has(sName)) ||
           (Array.isArray(s.sessions) && s.sessions.some(ss =>
-            ss && ss.date === targetDateStr &&
-            !['cancelled', 'rejected'].includes((ss.status || '').toLowerCase().trim()) &&
-            (ss.group_name || '').trim() !== 'Slot Confirmed'
+            ss && isSameEvalDay(ss.date || ss.session_date) &&
+            !['cancelled', 'rejected'].includes((ss.status || '').toLowerCase().trim())
           ))
         );
         if (isMainScheduled) scheduled += 1;
@@ -1199,7 +1205,8 @@ const StudentsManagement = () => {
             const gName = (g?.name || '').toLowerCase().trim();
             const isGuestScheduled = Boolean(
               (g?.id != null && scheduledIds.has(String(g.id))) ||
-              (gName && scheduledNames.has(gName))
+              (gName && scheduledNames.has(gName)) ||
+              isMainScheduled
             );
             if (isGuestScheduled) scheduled += 1;
             else notScheduled += 1;
@@ -1331,7 +1338,6 @@ const StudentsManagement = () => {
           session_time: form.session_time,
           start_date: form.start_date,
           end_date: form.end_date,
-          staying_at_school: form.staying_at_school,
           school: studentSchool,
           guests_count: cleanedSingleGuests.length,
           guests_details: cleanedSingleGuests,
@@ -1595,7 +1601,6 @@ const StudentsManagement = () => {
           created_by_user_id: currentCoachId || currentUser?.id || undefined,
           course_duration: duration,
           session_time: r.session_time || ((modalSchoolSlots && modalSchoolSlots.length > 0) ? formatSlotDisplayTime(modalSchoolSlots[0]) : '06:30 AM'),
-          staying_at_school: 'Yes',
           school: (isCoach && isCoachFreelance)
             ? 'Individual / Freelance Coach'
             : (coachAffiliatedSchool || activeSchoolName || ''),
@@ -1836,7 +1841,6 @@ const StudentsManagement = () => {
       (levelFilter && levelFilter !== 'All') ||
       (instructorFilter && instructorFilter !== 'All') ||
       (sessionTimeFilter && sessionTimeFilter !== 'All') ||
-      (stayFilter && stayFilter !== 'All') ||
       (swimmingFilter && swimmingFilter !== 'All') ||
       (dateFilter && dateFilter !== 'All') ||
       (dateRange && (dateRange.startDate || dateRange.endDate))
@@ -2105,7 +2109,7 @@ const StudentsManagement = () => {
       const seenEmails = new Set();
       const pending = [];
 
-      const addIfPending = (email, name, schoolName, startDate, sessionTime, phone, id, courseDuration, stayingAtSchool, extra = {}) => {
+      const addIfPending = (email, name, schoolName, startDate, sessionTime, phone, id, courseDuration, extra = {}) => {
         const emailLower = (email || '').toLowerCase().trim();
         if (!emailLower || seenEmails.has(emailLower)) return;
 
@@ -2138,7 +2142,6 @@ const StudentsManagement = () => {
           session_time: sessionTime || req?.session_time || '',
           whatsapp_number: phone || req?.whatsapp_number || req?.phone || 'N/A',
           course_duration: courseDuration || req?.course_duration || '3 Days Course',
-          staying_at_school: stayingAtSchool || req?.staying_at_school || 'Yes',
           level: extra.level || req?.level || 'Beginner',
           swimming_ability: extra.swimming_ability || req?.swimming_ability || 'Swimmer',
           dob: extra.dob || req?.dob || '',
@@ -2155,7 +2158,7 @@ const StudentsManagement = () => {
         if (s.approval_status === 'pending') {
           addIfPending(
             s.email, s.name, s.school, s.start_date, s.session_time,
-            s.whatsapp_number, s.id, s.course_duration, s.staying_at_school,
+            s.whatsapp_number, s.id, s.course_duration,
             { level: s.level, swimming_ability: s.swimming_ability, dob: s.dob, guests_count: s.guests_count, guests_details: s.guests_details }
           );
         }
@@ -2177,7 +2180,6 @@ const StudentsManagement = () => {
             r.whatsapp_number,
             r.student_id || r.id,
             r.course_duration,
-            r.staying_at_school,
             { level: r.level, swimming_ability: r.swimming_ability, dob: r.dob, guests_count: r.guests_count, guests_details: r.guests_details }
           );
         }
@@ -2192,7 +2194,7 @@ const StudentsManagement = () => {
           addIfPending(
             u.email, u.name, u.school, u.start_date, u.session_time,
             u.whatsapp_number || u.phone, u.student_id || u.id,
-            u.course_duration, u.staying_at_school,
+            u.course_duration,
             { level: u.level, swimming_ability: u.swimming_ability, dob: u.dob, guests_count: u.guests_count, guests_details: u.guests_details }
           );
         }
@@ -2207,7 +2209,7 @@ const StudentsManagement = () => {
           addIfPending(
             u.email, u.name, u.school, u.start_date, u.session_time,
             u.whatsapp_number || u.phone, u.student_id || u.id,
-            u.course_duration, u.staying_at_school,
+            u.course_duration,
             { level: u.level, swimming_ability: u.swimming_ability, dob: u.dob, guests_count: u.guests_count, guests_details: u.guests_details }
           );
         }
@@ -2221,7 +2223,7 @@ const StudentsManagement = () => {
             addIfPending(
               sessionUser.email, sessionUser.name, sessionUser.school, sessionUser.start_date, sessionUser.session_time,
               sessionUser.whatsapp_number || sessionUser.phone, sessionUser.student_id || sessionUser.id,
-              sessionUser.course_duration, sessionUser.staying_at_school,
+              sessionUser.course_duration,
               { level: sessionUser.level, swimming_ability: sessionUser.swimming_ability, dob: sessionUser.dob, guests_count: sessionUser.guests_count, guests_details: sessionUser.guests_details }
             );
           }
@@ -2315,7 +2317,6 @@ const StudentsManagement = () => {
               course_duration: resolvedDuration,
               session_time: resolvedSession,
               start_date: resolvedStartDate,
-              staying_at_school: targetReq.staying_at_school || 'Yes',
               school: resolvedSchool,
               approval_status: 'approved'
             })
@@ -2338,8 +2339,7 @@ const StudentsManagement = () => {
         session_time: resolvedSession,
         level: resolvedLevel,
         swimming_ability: resolvedSwim,
-        whatsapp_number: resolvedPhone,
-        staying_at_school: targetReq?.staying_at_school || 'Yes'
+        whatsapp_number: resolvedPhone
       };
 
       if (typeof reqId === 'number' || (!isNaN(reqId) && !String(reqId).startsWith('req_'))) {
@@ -3559,7 +3559,6 @@ const StudentsManagement = () => {
                     setLevelFilter('All');
                     setInstructorFilter('All');
                     setSessionTimeFilter('All');
-                    setStayFilter('All');
                     setActiveStatFilter('TOTAL');
                   }}
                 >

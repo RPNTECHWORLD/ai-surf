@@ -192,6 +192,29 @@ const InstructorManagement = () => {
   const [showLeaveModal, setShowLeaveModal] = useState(false);
   const [leaveRequests, setLeaveRequests] = useState([]);
 
+  // Session Record State (Coach session counts & full history)
+  const [showSessionRecordModal, setShowSessionRecordModal] = useState(false);
+  const [sessionRecordLoading, setSessionRecordLoading] = useState(false);
+  const [sessionRecordSearch, setSessionRecordSearch] = useState('');
+  const [sessionRecordStatusFilter, setSessionRecordStatusFilter] = useState('All');
+  const [selectedSessionCoachId, setSelectedSessionCoachId] = useState('all');
+
+  const fetchSessionRecords = () => {
+    setSessionRecordLoading(true);
+    const url = (!isSuperAdmin && currentSchool)
+      ? `${API}/api/sessions?school=${encodeURIComponent(currentSchool)}`
+      : `${API}/api/sessions`;
+    fetch(url)
+      .then(r => r.json())
+      .then(data => {
+        if (Array.isArray(data)) {
+          setAllSessions(data);
+        }
+      })
+      .catch(err => console.error('Error fetching session records:', err))
+      .finally(() => setSessionRecordLoading(false));
+  };
+
   // Date Range Filter State
   const [dateRange, setDateRange] = useState(() => ({
     startDate: getIsoDate(0),
@@ -326,7 +349,7 @@ const InstructorManagement = () => {
           return parsed.school_details.name;
         }
       }
-    } catch (e) {}
+    } catch (e) { }
     return '';
   };
 
@@ -452,8 +475,8 @@ const InstructorManagement = () => {
     if (!d) return false;
     const today = new Date();
     return d.getFullYear() === today.getFullYear() &&
-           d.getMonth() === today.getMonth() &&
-           d.getDate() === today.getDate();
+      d.getMonth() === today.getMonth() &&
+      d.getDate() === today.getDate();
   };
 
   const fetchInstructors = () => {
@@ -486,7 +509,7 @@ const InstructorManagement = () => {
           setAllStudents(data);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
 
     const sessUrl = (!isSuperAdmin && currentSchool)
       ? `${API}/api/sessions?school=${encodeURIComponent(currentSchool)}`
@@ -498,7 +521,7 @@ const InstructorManagement = () => {
           setAllSessions(data);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   };
 
   useEffect(() => {
@@ -513,7 +536,7 @@ const InstructorManagement = () => {
           setSchoolsList(prev => Array.from(new Set([...names, ...prev])));
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [currentSchool]);
 
   const allPendingCoachRequests = useMemo(() => {
@@ -589,7 +612,7 @@ const InstructorManagement = () => {
           }
         }
       });
-    } catch (e) {}
+    } catch (e) { }
 
     // 3. From savedAccounts where role is coach/instructor and pending
     try {
@@ -602,7 +625,7 @@ const InstructorManagement = () => {
           }
         }
       });
-    } catch (e) {}
+    } catch (e) { }
 
     return list;
   }, [instructors, coachReqRefreshKey, currentSchool, isSuperAdmin]);
@@ -881,7 +904,7 @@ const InstructorManagement = () => {
         setForm({ name: '', email: '', phone: '', password: '', dob: '', age: '', gender: 'Male', fitness_level: 'Elite', experience: '', certifications: '', languages: [], biography: '', image: '', school: getActiveSchoolName(), location: '' });
         fetchInstructors();
       }
-    } catch (err) {}
+    } catch (err) { }
     setSaving(false);
   };
 
@@ -976,8 +999,8 @@ const InstructorManagement = () => {
         setInstructors(prev => prev.map(inst => inst.id === instructor.id ? { ...inst, ...updated } : inst));
         setStatusToast({
           show: true,
-          text: nextActive 
-            ? `Coach "${instructor.name}" is now ACTIVE (Locked to ${instructor.school || 'school'}).` 
+          text: nextActive
+            ? `Coach "${instructor.name}" is now ACTIVE (Locked to ${instructor.school || 'school'}).`
             : `Coach "${instructor.name}" is now INACTIVE (Released / Can switch schools).`,
           isSuccess: true
         });
@@ -1012,7 +1035,7 @@ const InstructorManagement = () => {
               'Authorization': `Bearer ${sessionStorage.getItem('token') || ''}`
             }
           });
-        } catch (e) {}
+        } catch (e) { }
       }
 
       // Update state instructors
@@ -1038,27 +1061,27 @@ const InstructorManagement = () => {
         const reqs = JSON.parse(localStorage.getItem('school_join_requests') || '[]');
         const updatedReqs = reqs.map(r => {
           if ((r.email && r.email.toLowerCase() === (instructor.email || '').toLowerCase()) ||
-              (r.student_email && r.student_email.toLowerCase() === (instructor.email || '').toLowerCase()) ||
-              (r.id && String(r.id) === String(coachId))) {
+            (r.student_email && r.student_email.toLowerCase() === (instructor.email || '').toLowerCase()) ||
+            (r.id && String(r.id) === String(coachId))) {
             return { ...r, status: 'approved' };
           }
           return r;
         });
         localStorage.setItem('school_join_requests', JSON.stringify(updatedReqs));
-      } catch (e) {}
+      } catch (e) { }
 
       // Update savedAccounts in localStorage
       try {
         const savedAccs = JSON.parse(localStorage.getItem('savedAccounts') || '[]');
         const updatedAccs = savedAccs.map(u => {
           if ((u.email && u.email.toLowerCase() === (instructor.email || '').toLowerCase()) ||
-              (u.id && String(u.id) === String(coachId))) {
+            (u.id && String(u.id) === String(coachId))) {
             return { ...u, approval_status: 'approved', is_active: true };
           }
           return u;
         });
         localStorage.setItem('savedAccounts', JSON.stringify(updatedAccs));
-      } catch (e) {}
+      } catch (e) { }
 
       setCoachReqRefreshKey(k => k + 1);
       setStatusToast({
@@ -1092,7 +1115,7 @@ const InstructorManagement = () => {
               'Authorization': `Bearer ${sessionStorage.getItem('token') || ''}`
             }
           });
-        } catch (e) {}
+        } catch (e) { }
       }
 
       setInstructors(prev => prev.filter(inst =>
@@ -1104,27 +1127,27 @@ const InstructorManagement = () => {
         const reqs = JSON.parse(localStorage.getItem('school_join_requests') || '[]');
         const updatedReqs = reqs.map(r => {
           if ((r.email && r.email.toLowerCase() === (instructor.email || '').toLowerCase()) ||
-              (r.student_email && r.student_email.toLowerCase() === (instructor.email || '').toLowerCase()) ||
-              (r.id && String(r.id) === String(coachId))) {
+            (r.student_email && r.student_email.toLowerCase() === (instructor.email || '').toLowerCase()) ||
+            (r.id && String(r.id) === String(coachId))) {
             return { ...r, status: 'rejected' };
           }
           return r;
         });
         localStorage.setItem('school_join_requests', JSON.stringify(updatedReqs));
-      } catch (e) {}
+      } catch (e) { }
 
       // Update savedAccounts
       try {
         const savedAccs = JSON.parse(localStorage.getItem('savedAccounts') || '[]');
         const updatedAccs = savedAccs.map(u => {
           if ((u.email && u.email.toLowerCase() === (instructor.email || '').toLowerCase()) ||
-              (u.id && String(u.id) === String(coachId))) {
+            (u.id && String(u.id) === String(coachId))) {
             return { ...u, approval_status: 'rejected' };
           }
           return u;
         });
         localStorage.setItem('savedAccounts', JSON.stringify(updatedAccs));
-      } catch (e) {}
+      } catch (e) { }
 
       setCoachReqRefreshKey(k => k + 1);
       setStatusToast({
@@ -1235,7 +1258,7 @@ const InstructorManagement = () => {
                 const curEmail = (curUser.email || '').toLowerCase().trim();
                 const targetEmail = (instructor.email || '').toLowerCase().trim();
 
-                const isMatch = 
+                const isMatch =
                   (curInstId && curInstId === targetInstId) ||
                   (curId && (curId === targetInstId || (targetUserId && curId === targetUserId))) ||
                   (curEmail && targetEmail && curEmail === targetEmail);
@@ -1250,7 +1273,7 @@ const InstructorManagement = () => {
                   window.dispatchEvent(new Event('user_updated'));
                   window.dispatchEvent(new Event('storage'));
                 }
-              } catch (e) {}
+              } catch (e) { }
             }
           } else {
             alert(data.detail || 'Failed to update Head Coach status. Please try again.');
@@ -1313,7 +1336,7 @@ const InstructorManagement = () => {
         style={{
           background: '#FFFFFF',
 
-              boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)',
+          boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)',
           border: '1px solid',
           borderColor: isPending ? '#FDE68A' : (isApproved ? '#A7F3D0' : '#E2E8F0'),
           borderRadius: '16px',
@@ -1515,7 +1538,7 @@ const InstructorManagement = () => {
                 border: '1.5px solid #CBD5E1',
                 background: '#FFFFFF',
 
-              boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)',
+                boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)',
                 color: '#334155',
                 fontSize: '12.5px',
                 fontWeight: 700,
@@ -1550,6 +1573,65 @@ const InstructorManagement = () => {
           <div className="im-header-actions" style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
             <button
               type="button"
+              onClick={() => {
+                setSelectedSessionCoachId('all');
+                setSessionRecordSearch('');
+                setSessionRecordStatusFilter('All');
+                setShowSessionRecordModal(true);
+                fetchSessionRecords();
+              }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '11px 18px',
+                borderRadius: '12px',
+                border: '1.5px solid #CBD5E1',
+                background: '#FFFFFF',
+                color: '#0F172A',
+                fontWeight: 700,
+                fontSize: '13.5px',
+                cursor: 'pointer',
+                transition: 'all 0.2s ease',
+                boxShadow: '0 2px 6px rgba(0,0,0,0.03)',
+                boxSizing: 'border-box'
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.borderColor = '#0284C7';
+                e.currentTarget.style.color = '#0284C7';
+                e.currentTarget.style.boxShadow = '0 4px 12px rgba(2, 132, 199, 0.15)';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.borderColor = '#CBD5E1';
+                e.currentTarget.style.color = '#0F172A';
+                e.currentTarget.style.boxShadow = '0 2px 6px rgba(0,0,0,0.03)';
+              }}
+              title="View every coach's session count and full session history"
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#0284C7" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+                <line x1="16" y1="13" x2="8" y2="13"></line>
+                <line x1="16" y1="17" x2="8" y2="17"></line>
+                <polyline points="10 9 9 9 8 9"></polyline>
+              </svg>
+              <span>Session Record</span>
+              {allSessions.length > 0 && (
+                <span style={{
+                  background: '#E0F2FE',
+                  color: '#0369A1',
+                  padding: '2px 8px',
+                  borderRadius: '10px',
+                  fontSize: '11px',
+                  fontWeight: 800
+                }}>
+                  {allSessions.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               className="im-btn-leave-requests"
               onClick={() => {
                 setShowLeaveModal(true);
@@ -1565,7 +1647,7 @@ const InstructorManagement = () => {
                 border: '1.5px solid #CBD5E1',
                 background: '#FFFFFF',
 
-              boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)',
+                boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)',
                 color: '#0F172A',
                 fontWeight: 700,
                 fontSize: '13.5px',
@@ -2073,92 +2155,92 @@ const InstructorManagement = () => {
                             <span>📞</span> {formatCoachPhone(instructor.phone)}
                           </p>
                         )}
-                        
+
                         <div className="im-card-badges">
                           <div style={{ display: 'flex', gap: '6px', justifyContent: 'center', alignItems: 'center', width: '100%' }}>
-                          {(() => {
-                            let certName = '';
-                            if (Array.isArray(instructor.certifications) && instructor.certifications.length > 0) {
-                              certName = instructor.certifications[0];
-                            } else if (typeof instructor.certifications === 'string' && instructor.certifications.trim()) {
-                              try {
-                                const parsed = JSON.parse(instructor.certifications);
-                                if (Array.isArray(parsed) && parsed.length > 0) certName = parsed[0];
-                                else if (typeof parsed === 'string' && parsed.trim()) certName = parsed;
-                              } catch {
-                                certName = instructor.certifications.split(',')[0].trim();
+                            {(() => {
+                              let certName = '';
+                              if (Array.isArray(instructor.certifications) && instructor.certifications.length > 0) {
+                                certName = instructor.certifications[0];
+                              } else if (typeof instructor.certifications === 'string' && instructor.certifications.trim()) {
+                                try {
+                                  const parsed = JSON.parse(instructor.certifications);
+                                  if (Array.isArray(parsed) && parsed.length > 0) certName = parsed[0];
+                                  else if (typeof parsed === 'string' && parsed.trim()) certName = parsed;
+                                } catch {
+                                  certName = instructor.certifications.split(',')[0].trim();
+                                }
                               }
-                            }
-                            if (!certName) return null;
-                            return (
-                              <span className="im-badge-cert" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '140px' }} title={certName}>
-                                {certName}
-                              </span>
-                            );
-                          })()}
-                          <span className="im-badge-level" style={{ background: instructor.school && instructor.school !== 'Individual / Freelance Coach' ? 'rgba(13, 148, 136, 0.12)' : 'rgba(59, 130, 246, 0.12)', color: instructor.school && instructor.school !== 'Individual / Freelance Coach' ? '#0D9488' : '#2563EB', borderColor: 'transparent', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '140px' }}>
-                            {instructor.school ? (instructor.school.length > 16 ? instructor.school.slice(0, 14) + '...' : instructor.school) : 'Individual Coach'}
-                          </span>
+                              if (!certName) return null;
+                              return (
+                                <span className="im-badge-cert" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '140px' }} title={certName}>
+                                  {certName}
+                                </span>
+                              );
+                            })()}
+                            <span className="im-badge-level" style={{ background: instructor.school && instructor.school !== 'Individual / Freelance Coach' ? 'rgba(13, 148, 136, 0.12)' : 'rgba(59, 130, 246, 0.12)', color: instructor.school && instructor.school !== 'Individual / Freelance Coach' ? '#0D9488' : '#2563EB', borderColor: 'transparent', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '140px' }}>
+                              {instructor.school ? (instructor.school.length > 16 ? instructor.school.slice(0, 14) + '...' : instructor.school) : 'Individual Coach'}
+                            </span>
                           </div>
                           <div style={{ display: 'flex', gap: '6px', justifyContent: 'center', alignItems: 'center', width: '100%', minHeight: '24px' }}>
-                          <div style={{ display: 'contents' }}><span style={{ display: 'none' }}>
-                          </span>
-                          {(() => {
-                            const rawL = instructor.languages;
-                            let lList = [];
-                            if (Array.isArray(rawL)) lList = rawL;
-                            else if (typeof rawL === 'string' && rawL.trim()) {
-                              try { const p = JSON.parse(rawL); lList = Array.isArray(p) ? p : [rawL]; }
-                              catch { lList = rawL.split(',').map(s => s.trim()).filter(Boolean); }
-                            }
-                            if (lList.length === 0) lList = ['English'];
-                            return (
-                              <span
-                                className="im-badge-cert"
-                                style={{ background: '#F0FDFA', color: '#0F766E', borderColor: '#CCFBF1' }}
-                                title={`Languages: ${lList.join(', ')}`}
-                              >
-                                🗣️ {lList.slice(0, 2).join(', ')}{lList.length > 2 ? ` +${lList.length - 2}` : ''}
-                              </span>
-                            );
-                          })()}
-                          </div>
-                          {(() => {
-                            const leaves = instructor.approved_leaves || [];
-                            let onLeaveInRange = false;
-                            let matchingLeave = null;
-                            if (dateRange.startDate && dateRange.endDate) {
-                              matchingLeave = leaves.find(l => {
-                                const lStart = (l.start_date || '').slice(0, 10);
-                                const lEnd = (l.end_date || lStart || '').slice(0, 10);
-                                return lStart && lEnd && lStart <= dateRange.endDate && lEnd >= dateRange.startDate;
-                              });
-                              onLeaveInRange = Boolean(matchingLeave);
-                            } else {
-                              onLeaveInRange = instructor.is_on_leave || Boolean(instructor.active_leave);
-                              matchingLeave = instructor.active_leave;
-                            }
-                            if (!onLeaveInRange) return null;
-                            return (
-                              <span 
-                                style={{ 
-                                  background: '#FEE2E2', 
-                                  color: '#DC2626', 
-                                  border: '1px solid #FCA5A5', 
-                                  padding: '3px 8px', 
-                                  borderRadius: '12px', 
-                                  fontSize: '11px', 
-                                  fontWeight: 800,
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '3px'
-                                }}
-                                title={matchingLeave ? `On Leave: ${matchingLeave.start_date} to ${matchingLeave.end_date}` : 'On Leave'}
-                              >
-                                🏖️ On Leave
-                              </span>
-                            );
-                          })()}
+                            <div style={{ display: 'contents' }}><span style={{ display: 'none' }}>
+                            </span>
+                              {(() => {
+                                const rawL = instructor.languages;
+                                let lList = [];
+                                if (Array.isArray(rawL)) lList = rawL;
+                                else if (typeof rawL === 'string' && rawL.trim()) {
+                                  try { const p = JSON.parse(rawL); lList = Array.isArray(p) ? p : [rawL]; }
+                                  catch { lList = rawL.split(',').map(s => s.trim()).filter(Boolean); }
+                                }
+                                if (lList.length === 0) lList = ['English'];
+                                return (
+                                  <span
+                                    className="im-badge-cert"
+                                    style={{ background: '#F0FDFA', color: '#0F766E', borderColor: '#CCFBF1' }}
+                                    title={`Languages: ${lList.join(', ')}`}
+                                  >
+                                    🗣️ {lList.slice(0, 2).join(', ')}{lList.length > 2 ? ` +${lList.length - 2}` : ''}
+                                  </span>
+                                );
+                              })()}
+                            </div>
+                            {(() => {
+                              const leaves = instructor.approved_leaves || [];
+                              let onLeaveInRange = false;
+                              let matchingLeave = null;
+                              if (dateRange.startDate && dateRange.endDate) {
+                                matchingLeave = leaves.find(l => {
+                                  const lStart = (l.start_date || '').slice(0, 10);
+                                  const lEnd = (l.end_date || lStart || '').slice(0, 10);
+                                  return lStart && lEnd && lStart <= dateRange.endDate && lEnd >= dateRange.startDate;
+                                });
+                                onLeaveInRange = Boolean(matchingLeave);
+                              } else {
+                                onLeaveInRange = instructor.is_on_leave || Boolean(instructor.active_leave);
+                                matchingLeave = instructor.active_leave;
+                              }
+                              if (!onLeaveInRange) return null;
+                              return (
+                                <span
+                                  style={{
+                                    background: '#FEE2E2',
+                                    color: '#DC2626',
+                                    border: '1px solid #FCA5A5',
+                                    padding: '3px 8px',
+                                    borderRadius: '12px',
+                                    fontSize: '11px',
+                                    fontWeight: 800,
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '3px'
+                                  }}
+                                  title={matchingLeave ? `On Leave: ${matchingLeave.start_date} to ${matchingLeave.end_date}` : 'On Leave'}
+                                >
+                                  🏖️ On Leave
+                                </span>
+                              );
+                            })()}
                           </div>
                         </div>
 
@@ -2222,7 +2304,7 @@ const InstructorManagement = () => {
                             >
                               {copiedInviteId === instructor.id ? (
                                 <>
-                                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#10B981" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#10B981" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
                                   <span>Copied!</span>
                                 </>
                               ) : (
@@ -2318,7 +2400,7 @@ const InstructorManagement = () => {
                     autoComplete="off"
                     placeholder="e.g. Gabriel Medina"
                     value={form.name}
-                    onChange={e => setForm({...form, name: e.target.value})}
+                    onChange={e => setForm({ ...form, name: e.target.value })}
                     required
                   />
                 </div>
@@ -2331,7 +2413,7 @@ const InstructorManagement = () => {
                     autoComplete="new-coach-email-field"
                     placeholder="e.g. coach@surfclub.com"
                     value={form.email || ''}
-                    onChange={e => setForm({...form, email: e.target.value})}
+                    onChange={e => setForm({ ...form, email: e.target.value })}
                     required
                     readOnly
                     onFocus={e => e.target.removeAttribute('readOnly')}
@@ -2345,7 +2427,7 @@ const InstructorManagement = () => {
                     name="coach_registration_phone"
                     placeholder="e.g. +91 98765 43210"
                     value={form.phone || ''}
-                    onChange={e => setForm({...form, phone: e.target.value})}
+                    onChange={e => setForm({ ...form, phone: e.target.value })}
                     required
                   />
                 </div>
@@ -2360,7 +2442,7 @@ const InstructorManagement = () => {
                         autoComplete="new-password"
                         placeholder="Set password (min 6 chars) for coach login"
                         value={form.password || ''}
-                        onChange={e => setForm({...form, password: e.target.value})}
+                        onChange={e => setForm({ ...form, password: e.target.value })}
                         style={{ width: '100%', paddingRight: '40px' }}
                         readOnly
                         onFocus={e => e.target.removeAttribute('readOnly')}
@@ -2405,7 +2487,7 @@ const InstructorManagement = () => {
                       type="number"
                       placeholder="e.g. 28"
                       value={form.age !== undefined && form.age !== null ? form.age : ''}
-                      onChange={e => setForm({...form, age: e.target.value})}
+                      onChange={e => setForm({ ...form, age: e.target.value })}
                       required
                     />
                   </div>
@@ -2414,7 +2496,7 @@ const InstructorManagement = () => {
                 <div className="form-row">
                   <div className="form-group">
                     <label>Gender <span style={{ color: '#EF4444' }}>*</span></label>
-                    <select value={form.gender} onChange={e => setForm({...form, gender: e.target.value})} required>
+                    <select value={form.gender} onChange={e => setForm({ ...form, gender: e.target.value })} required>
                       <option value="Male">Male</option>
                       <option value="Female">Female</option>
                       <option value="Non-binary">Non-binary</option>
@@ -2422,7 +2504,7 @@ const InstructorManagement = () => {
                   </div>
                   <div className="form-group">
                     <label>Fitness Level <span style={{ color: '#EF4444' }}>*</span></label>
-                    <select value={form.fitness_level} onChange={e => setForm({...form, fitness_level: e.target.value})} required>
+                    <select value={form.fitness_level} onChange={e => setForm({ ...form, fitness_level: e.target.value })} required>
                       <option value="Beginner">Beginner</option>
                       <option value="Intermediate">Intermediate</option>
                       <option value="Advanced">Advanced</option>
@@ -2434,7 +2516,7 @@ const InstructorManagement = () => {
                 <div className="form-row">
                   <div className="form-group" style={{ flex: '0 0 calc(50% - 6px)', maxWidth: 'calc(50% - 6px)' }}>
                     <label>Experience (Years) <span style={{ color: '#EF4444' }}>*</span></label>
-                    <input type="number" min="0" max="60" placeholder="e.g. 5" value={form.experience} onChange={e => setForm({...form, experience: e.target.value})} required />
+                    <input type="number" min="0" max="60" placeholder="e.g. 5" value={form.experience} onChange={e => setForm({ ...form, experience: e.target.value })} required />
                   </div>
                 </div>
 
@@ -2540,7 +2622,7 @@ const InstructorManagement = () => {
 
                 <div className="form-group">
                   <label>Certifications (comma separated) <span style={{ color: '#EF4444' }}>*</span></label>
-                  <input type="text" placeholder="ISA Level 2, Surf Coach Safety" value={form.certifications} onChange={e => setForm({...form, certifications: e.target.value})} required />
+                  <input type="text" placeholder="ISA Level 2, Surf Coach Safety" value={form.certifications} onChange={e => setForm({ ...form, certifications: e.target.value })} required />
                 </div>
 
                 <div className="form-group">
@@ -2649,7 +2731,7 @@ const InstructorManagement = () => {
 
                 <div className="form-group">
                   <label>Biography <span style={{ color: '#EF4444' }}>*</span></label>
-                  <textarea placeholder="Quick bio for students..." value={form.biography || ''} onChange={e => setForm({...form, biography: e.target.value})} rows={3} required />
+                  <textarea placeholder="Quick bio for students..." value={form.biography || ''} onChange={e => setForm({ ...form, biography: e.target.value })} rows={3} required />
                 </div>
 
                 <div className="form-actions">
@@ -2967,7 +3049,7 @@ const InstructorManagement = () => {
                         border: '1px solid #CBD5E1',
                         background: '#FFFFFF',
 
-              boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)',
+                        boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)',
                         cursor: 'pointer',
                         fontSize: '13px',
                         fontWeight: 600,
@@ -2985,9 +3067,11 @@ const InstructorManagement = () => {
 
                 {/* 2. Month Metric Summary Cards */}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '14px' }}>
-                  <div style={{ background: '#FFFFFF',
+                  <div style={{
+                    background: '#FFFFFF',
 
-              boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)', border: '1px solid #E2E8F0', borderRadius: '14px', padding: '14px 18px', display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)', border: '1px solid #E2E8F0', borderRadius: '14px', padding: '14px 18px', display: 'flex', alignItems: 'center', gap: '12px'
+                  }}>
                     <div style={{ width: '40px', height: '40px', borderRadius: '10px', background: 'rgba(15, 23, 42, 0.06)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '20px' }}>
                       📋
                     </div>
@@ -2997,9 +3081,11 @@ const InstructorManagement = () => {
                     </div>
                   </div>
 
-                  <div style={{ background: '#FFFFFF',
+                  <div style={{
+                    background: '#FFFFFF',
 
-              boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)', border: '1px solid #FDE68A', borderRadius: '14px', padding: '14px 18px', display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)', border: '1px solid #FDE68A', borderRadius: '14px', padding: '14px 18px', display: 'flex', alignItems: 'center', gap: '12px'
+                  }}>
                     <div style={{ width: '40px', height: '40px', borderRadius: '10px', background: '#FEF3C7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '20px', color: '#D97706' }}>
                       ⏳
                     </div>
@@ -3009,9 +3095,11 @@ const InstructorManagement = () => {
                     </div>
                   </div>
 
-                  <div style={{ background: '#FFFFFF',
+                  <div style={{
+                    background: '#FFFFFF',
 
-              boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)', border: '1px solid #A7F3D0', borderRadius: '14px', padding: '14px 18px', display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)', border: '1px solid #A7F3D0', borderRadius: '14px', padding: '14px 18px', display: 'flex', alignItems: 'center', gap: '12px'
+                  }}>
                     <div style={{ width: '40px', height: '40px', borderRadius: '10px', background: '#DCFCE7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '20px', color: '#10B981' }}>
                       ✅
                     </div>
@@ -3021,9 +3109,11 @@ const InstructorManagement = () => {
                     </div>
                   </div>
 
-                  <div style={{ background: '#FFFFFF',
+                  <div style={{
+                    background: '#FFFFFF',
 
-              boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)', border: '1px solid #FECDD3', borderRadius: '14px', padding: '14px 18px', display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)', border: '1px solid #FECDD3', borderRadius: '14px', padding: '14px 18px', display: 'flex', alignItems: 'center', gap: '12px'
+                  }}>
                     <div style={{ width: '40px', height: '40px', borderRadius: '10px', background: '#FFE4E6', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '20px', color: '#F43F5E' }}>
                       ❌
                     </div>
@@ -3300,7 +3390,7 @@ const InstructorManagement = () => {
                               border: '1px solid #CBD5E1',
                               background: '#FFFFFF',
 
-              boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)',
+                              boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)',
                               color: '#475569',
                               fontSize: '12px',
                               fontWeight: 700,
@@ -3323,9 +3413,11 @@ const InstructorManagement = () => {
                           const dayLeaves = calendarCells.find(c => c.dateStr === selectedCalendarDate)?.leaves || [];
                           if (dayLeaves.length === 0) {
                             return (
-                              <div style={{ background: '#FFFFFF',
+                              <div style={{
+                                background: '#FFFFFF',
 
-              boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)', border: '1px dashed #CBD5E1', borderRadius: '14px', padding: '36px 20px', textAlign: 'center', color: '#64748B' }}>
+                                boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)', border: '1px dashed #CBD5E1', borderRadius: '14px', padding: '36px 20px', textAlign: 'center', color: '#64748B'
+                              }}>
                                 <div style={{ fontSize: '32px', marginBottom: '8px' }}>🏖️</div>
                                 <h4 style={{ margin: '0 0 4px 0', color: '#0F172A', fontSize: '15px', fontWeight: 700 }}>No Leaves on {selectedCalendarDate}</h4>
                                 <p style={{ margin: 0, fontSize: '13px' }}>All coaches are available on this date.</p>
@@ -3339,9 +3431,11 @@ const InstructorManagement = () => {
                           );
                         })()
                       ) : currentMonthLeaves.length === 0 ? (
-                        <div style={{ background: '#FFFFFF',
+                        <div style={{
+                          background: '#FFFFFF',
 
-              boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)', border: '1px dashed #CBD5E1', borderRadius: '14px', padding: '40px 20px', textAlign: 'center', color: '#64748B' }}>
+                          boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)', border: '1px dashed #CBD5E1', borderRadius: '14px', padding: '40px 20px', textAlign: 'center', color: '#64748B'
+                        }}>
                           <div style={{ fontSize: '36px', marginBottom: '8px' }}>🏖️</div>
                           <h4 style={{ margin: '0 0 4px 0', color: '#0F172A', fontSize: '16px', fontWeight: 700 }}>No Leaves in {MONTH_NAMES[selectedMonth]} {selectedYear}</h4>
                           <p style={{ margin: 0, fontSize: '13px' }}>No coach leave applications recorded for this month. Use ◀ / ▶ to browse other months.</p>
@@ -3368,7 +3462,7 @@ const InstructorManagement = () => {
                         flexWrap: 'wrap',
                         background: '#FFFFFF',
 
-              boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)',
+                        boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)',
                         padding: '12px 16px',
                         borderRadius: '14px',
                         border: '1px solid #E2E8F0'
@@ -3451,7 +3545,7 @@ const InstructorManagement = () => {
                       <div style={{
                         background: '#FFFFFF',
 
-              boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)',
+                        boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)',
                         border: '1px dashed #CBD5E1',
                         borderRadius: '16px',
                         padding: '40px 20px',
@@ -3483,6 +3577,480 @@ const InstructorManagement = () => {
             </div>
           </div>
         )}
+
+        {/* ── COACH SESSION RECORD & HISTORY MODAL ── */}
+        {showSessionRecordModal && (() => {
+          const sessionBelongsToCoach = (sess, coach) => {
+            if (!sess || !coach) return false;
+            const cId = Number(coach.id);
+            if (sess.instructor_id && Number(sess.instructor_id) === cId) return true;
+            if (Array.isArray(sess.instructor_ids) && sess.instructor_ids.some(idVal => Number(idVal) === cId)) return true;
+            const cName = (coach.name || '').trim().toLowerCase();
+            if (!cName) return false;
+            if (Array.isArray(sess.instructors_list) && sess.instructors_list.some(n => (n || '').trim().toLowerCase() === cName)) return true;
+            if ((sess.instructor || '').split(',').some(n => n.trim().toLowerCase() === cName)) return true;
+            if ((sess.instructor_name || '').trim().toLowerCase() === cName) return true;
+            return false;
+          };
+
+          const rosterCoaches = instructors.filter(i => {
+            if ((i.approval_status || '').toLowerCase() === 'pending') return false;
+            const iId = i.id ? String(i.id) : '';
+            const iEmail = (i.email || '').toLowerCase().trim();
+            if (iId && pendingCoachIdentifiers.ids.has(iId)) return false;
+            if (iEmail && pendingCoachIdentifiers.emails.has(iEmail)) return false;
+            if (!isSuperAdmin && currentSchool) {
+              const iSchool = (i.school || '').toLowerCase().trim();
+              if (iSchool && iSchool !== currentSchool.toLowerCase().trim()) return false;
+            }
+            return true;
+          });
+
+          const coachStatsList = rosterCoaches
+            .map(coach => {
+              const coachSessions = allSessions.filter(s => sessionBelongsToCoach(s, coach));
+              const completedCount = coachSessions.filter(s => (s.status || '').toLowerCase() === 'completed' || (s.attendance || '').toLowerCase() === 'present').length;
+              const scheduledCount = coachSessions.filter(s => (s.status || '').toLowerCase() === 'scheduled').length;
+              const uniqueStudents = new Set(coachSessions.map(s => (s.guest_name || s.student_name || s.student || '').trim().toLowerCase()).filter(Boolean)).size;
+              return {
+                coach,
+                sessions: coachSessions,
+                totalCount: coachSessions.length,
+                completedCount,
+                scheduledCount,
+                uniqueStudents
+              };
+            })
+            .sort((a, b) => b.totalCount - a.totalCount || (a.coach.name || '').localeCompare(b.coach.name || ''));
+
+          const selectedCoachObj = selectedSessionCoachId === 'all'
+            ? null
+            : coachStatsList.find(cs => String(cs.coach.id) === String(selectedSessionCoachId));
+
+          const baseHistorySessions = selectedCoachObj
+            ? selectedCoachObj.sessions
+            : allSessions;
+
+          const q = sessionRecordSearch.trim().toLowerCase();
+          const filteredHistory = baseHistorySessions
+            .filter(s => {
+              if (sessionRecordStatusFilter !== 'All') {
+                const st = (s.status || '').toLowerCase();
+                const att = (s.attendance || '').toLowerCase();
+                if (sessionRecordStatusFilter === 'Completed' && st !== 'completed' && att !== 'present') return false;
+                if (sessionRecordStatusFilter === 'Scheduled' && st !== 'scheduled') return false;
+                if (sessionRecordStatusFilter === 'Present' && att !== 'present') return false;
+                if (sessionRecordStatusFilter === 'Absent' && att !== 'absent') return false;
+              }
+              if (!q) return true;
+              const haystack = [
+                s.date,
+                s.time,
+                s.instructor,
+                s.instructor_name,
+                ...(Array.isArray(s.instructors_list) ? s.instructors_list : []),
+                s.student_name,
+                s.student,
+                s.guest_name,
+                s.level,
+                s.type,
+                s.location,
+                s.group_name,
+                s.status,
+                s.attendance
+              ].filter(Boolean).join(' ').toLowerCase();
+              return haystack.includes(q);
+            })
+            .sort((a, b) => {
+              const dateCmp = String(b.date || '').localeCompare(String(a.date || ''));
+              if (dateCmp !== 0) return dateCmp;
+              return (b.id || 0) - (a.id || 0);
+            });
+
+          const totalCompletedAll = allSessions.filter(s => (s.status || '').toLowerCase() === 'completed' || (s.attendance || '').toLowerCase() === 'present').length;
+
+          return (
+            <div
+              className="im-modal-overlay"
+              onClick={() => setShowSessionRecordModal(false)}
+              style={{
+                position: 'fixed',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                backgroundColor: 'rgba(5, 11, 26, 0.65)',
+                backdropFilter: 'blur(6px)',
+                zIndex: 9990,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '20px',
+                animation: 'imFadeIn 0.2s ease-out'
+              }}
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  maxWidth: '1160px',
+                  width: '96%',
+                  height: '88vh',
+                  maxHeight: '88vh',
+                  backgroundColor: '#F8FAFC',
+                  borderRadius: '24px',
+                  boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)',
+                  border: '1px solid #E2E8F0',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  overflow: 'hidden'
+                }}
+              >
+                {/* Modal Header */}
+                <div
+                  style={{
+                    padding: '20px 28px',
+                    backgroundColor: '#FFFFFF',
+                    borderBottom: '1px solid #E2E8F0',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexShrink: 0,
+                    gap: '12px',
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                    <div
+                      style={{
+                        width: '46px',
+                        height: '46px',
+                        borderRadius: '14px',
+                        background: 'linear-gradient(135deg, #0284C7 0%, #0369A1 100%)',
+                        color: '#FFFFFF',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: '22px',
+                        boxShadow: '0 4px 12px rgba(2, 132, 199, 0.25)'
+                      }}
+                    >
+                      🏄
+                    </div>
+                    <div>
+                      <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A', fontFamily: 'Outfit, sans-serif' }}>
+                        Coach Session Record
+                      </h2>
+                      <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: '#64748B' }}>
+                        Total sessions count and complete session history for every coach.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <button
+                      type="button"
+                      onClick={fetchSessionRecords}
+                      disabled={sessionRecordLoading}
+                      style={{
+                        padding: '8px 14px',
+                        borderRadius: '10px',
+                        border: '1px solid #CBD5E1',
+                        background: '#FFFFFF',
+                        color: '#0F172A',
+                        fontSize: '12.5px',
+                        fontWeight: 700,
+                        cursor: sessionRecordLoading ? 'not-allowed' : 'pointer'
+                      }}
+                    >
+                      {sessionRecordLoading ? 'Refreshing...' : '↻ Refresh'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowSessionRecordModal(false)}
+                      style={{
+                        width: '36px',
+                        height: '36px',
+                        borderRadius: '10px',
+                        border: '1px solid #E2E8F0',
+                        background: '#F8FAFC',
+                        color: '#475569',
+                        fontSize: '16px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center'
+                      }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+
+                {/* Summary KPI Strip */}
+                <div
+                  style={{
+                    padding: '14px 28px',
+                    backgroundColor: '#FFFFFF',
+                    borderBottom: '1px solid #E2E8F0',
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+                    gap: '12px',
+                    flexShrink: 0
+                  }}
+                >
+                  <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '12px', padding: '10px 14px' }}>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>Total Coaches</div>
+                    <div style={{ fontSize: '20px', fontWeight: 800, color: '#0F172A', marginTop: '2px' }}>{coachStatsList.length}</div>
+                  </div>
+                  <div style={{ background: '#F0F9FF', border: '1px solid #BAE6FD', borderRadius: '12px', padding: '10px 14px' }}>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#0369A1', textTransform: 'uppercase' }}>Total Sessions</div>
+                    <div style={{ fontSize: '20px', fontWeight: 800, color: '#0369A1', marginTop: '2px' }}>{allSessions.length}</div>
+                  </div>
+                  <div style={{ background: '#F0FDF4', border: '1px solid #BBF7D0', borderRadius: '12px', padding: '10px 14px' }}>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#15803D', textTransform: 'uppercase' }}>Completed / Present</div>
+                    <div style={{ fontSize: '20px', fontWeight: 800, color: '#15803D', marginTop: '2px' }}>{totalCompletedAll}</div>
+                  </div>
+                  <div style={{ background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: '12px', padding: '10px 14px' }}>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#B45309', textTransform: 'uppercase' }}>Showing History</div>
+                    <div style={{ fontSize: '20px', fontWeight: 800, color: '#B45309', marginTop: '2px' }}>{filteredHistory.length}</div>
+                  </div>
+                </div>
+
+                {/* Body: Left Coach Roster Counts + Right Session History */}
+                <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '320px 1fr', minHeight: 0, overflow: 'hidden' }}>
+                  {/* Left Sidebar: Every Coach & Their Total Sessions */}
+                  <div style={{ borderRight: '1px solid #E2E8F0', backgroundColor: '#FFFFFF', overflowY: 'auto', padding: '14px' }}>
+                    <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '10px', paddingLeft: '4px' }}>
+                      Coaches ({coachStatsList.length})
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSessionCoachId('all')}
+                      style={{
+                        width: '100%',
+                        textAlign: 'left',
+                        padding: '10px 12px',
+                        borderRadius: '12px',
+                        border: selectedSessionCoachId === 'all' ? '1.5px solid #0284C7' : '1px solid #E2E8F0',
+                        background: selectedSessionCoachId === 'all' ? '#F0F9FF' : '#FFFFFF',
+                        marginBottom: '8px',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between'
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#0F172A' }}>All Coaches</div>
+                        <div style={{ fontSize: '11.5px', color: '#64748B' }}>Combined session history</div>
+                      </div>
+                      <span style={{ background: '#0284C7', color: '#FFFFFF', padding: '3px 9px', borderRadius: '999px', fontSize: '11.5px', fontWeight: 800 }}>
+                        {allSessions.length}
+                      </span>
+                    </button>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      {coachStatsList.map(({ coach, totalCount, completedCount, uniqueStudents }) => {
+                        const isSelected = String(selectedSessionCoachId) === String(coach.id);
+                        return (
+                          <button
+                            key={coach.id}
+                            type="button"
+                            onClick={() => setSelectedSessionCoachId(coach.id)}
+                            style={{
+                              width: '100%',
+                              textAlign: 'left',
+                              padding: '10px 12px',
+                              borderRadius: '12px',
+                              border: isSelected ? '1.5px solid #0284C7' : '1px solid #E2E8F0',
+                              background: isSelected ? '#F0F9FF' : '#F8FAFC',
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: '10px',
+                              transition: 'all 0.15s ease'
+                            }}
+                          >
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <span style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                  {coach.name}
+                                </span>
+                                <span style={{
+                                  fontSize: '10px',
+                                  fontWeight: 700,
+                                  padding: '1px 6px',
+                                  borderRadius: '999px',
+                                  background: coach.status === 'Active' ? '#DCFCE7' : '#F1F5F9',
+                                  color: coach.status === 'Active' ? '#15803D' : '#64748B'
+                                }}>
+                                  {coach.status || 'Active'}
+                                </span>
+                              </div>
+                              <div style={{ fontSize: '11.5px', color: '#64748B', marginTop: '3px' }}>
+                                {completedCount} completed • {uniqueStudents} {uniqueStudents === 1 ? 'student' : 'students'}
+                              </div>
+                            </div>
+                            <span style={{
+                              background: totalCount > 0 ? '#0F172A' : '#E2E8F0',
+                              color: totalCount > 0 ? '#FFFFFF' : '#64748B',
+                              padding: '4px 10px',
+                              borderRadius: '999px',
+                              fontSize: '12px',
+                              fontWeight: 800,
+                              flexShrink: 0
+                            }}>
+                              {totalCount}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Right Panel: Filter Bar + Full Session History */}
+                  <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden' }}>
+                    <div style={{ padding: '14px 20px', borderBottom: '1px solid #E2E8F0', backgroundColor: '#F8FAFC', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', flexShrink: 0 }}>
+                      <input
+                        type="text"
+                        value={sessionRecordSearch}
+                        onChange={(e) => setSessionRecordSearch(e.target.value)}
+                        placeholder="Search by coach, student, date, location..."
+                        style={{
+                          flex: 1,
+                          minWidth: '210px',
+                          padding: '9px 14px',
+                          borderRadius: '10px',
+                          border: '1px solid #CBD5E1',
+                          backgroundColor: '#FFFFFF',
+                          fontSize: '13px',
+                          outline: 'none'
+                        }}
+                      />
+                      <select
+                        value={sessionRecordStatusFilter}
+                        onChange={(e) => setSessionRecordStatusFilter(e.target.value)}
+                        style={{
+                          padding: '9px 12px',
+                          borderRadius: '10px',
+                          border: '1px solid #CBD5E1',
+                          backgroundColor: '#FFFFFF',
+                          fontSize: '13px',
+                          fontWeight: 600,
+                          color: '#0F172A'
+                        }}
+                      >
+                        <option value="All">All Statuses</option>
+                        <option value="Completed">Completed / Present</option>
+                        <option value="Scheduled">Scheduled</option>
+                        <option value="Present">Present</option>
+                        <option value="Absent">Absent</option>
+                      </select>
+                    </div>
+
+                    <div style={{ flex: 1, overflowY: 'auto', padding: '16px 20px' }}>
+                      {selectedCoachObj && (
+                        <div style={{ marginBottom: '12px', padding: '12px 16px', background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+                          <div>
+                            <div style={{ fontSize: '15px', fontWeight: 800, color: '#0F172A' }}>{selectedCoachObj.coach.name}</div>
+                            <div style={{ fontSize: '12px', color: '#64748B' }}>
+                              {selectedCoachObj.totalCount} total sessions • {selectedCoachObj.completedCount} completed • {selectedCoachObj.scheduledCount} scheduled • {selectedCoachObj.uniqueStudents} students
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {sessionRecordLoading && filteredHistory.length === 0 ? (
+                        <div style={{ textAlign: 'center', padding: '48px 20px', color: '#64748B', fontSize: '14px' }}>
+                          Loading session records...
+                        </div>
+                      ) : filteredHistory.length === 0 ? (
+                        <div style={{ textAlign: 'center', padding: '48px 20px', color: '#64748B', fontSize: '14px', background: '#FFFFFF', borderRadius: '16px', border: '1px dashed #CBD5E1' }}>
+                          No session records found for this selection.
+                        </div>
+                      ) : (
+                        <div style={{ background: '#FFFFFF', borderRadius: '14px', border: '1px solid #E2E8F0', overflow: 'hidden' }}>
+                          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+                            <thead>
+                              <tr style={{ background: '#F8FAFC', borderBottom: '1px solid #E2E8F0', textAlign: 'left', color: '#475569', fontSize: '11.5px', textTransform: 'uppercase' }}>
+                                <th style={{ padding: '11px 14px' }}>Date & Time</th>
+                                <th style={{ padding: '11px 14px' }}>Coach</th>
+                                <th style={{ padding: '11px 14px' }}>Student</th>
+                                <th style={{ padding: '11px 14px' }}>Level / Type</th>
+                                <th style={{ padding: '11px 14px' }}>Location</th>
+                                <th style={{ padding: '11px 14px' }}>Status</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {filteredHistory.map((sess, idx) => {
+                                const stLower = (sess.status || '').toLowerCase();
+                                const attLower = (sess.attendance || '').toLowerCase();
+                                const badgeBg = attLower === 'present' || stLower === 'completed'
+                                  ? '#DCFCE7'
+                                  : attLower === 'absent'
+                                    ? '#FEE2E2'
+                                    : '#E0F2FE';
+                                const badgeColor = attLower === 'present' || stLower === 'completed'
+                                  ? '#15803D'
+                                  : attLower === 'absent'
+                                    ? '#DC2626'
+                                    : '#0369A1';
+                                const statusLabel = sess.attendance
+                                  ? `${sess.status || 'Session'} • ${sess.attendance}`
+                                  : (sess.status || 'Scheduled');
+
+                                return (
+                                  <tr key={`${sess.id}-${idx}`} style={{ borderBottom: '1px solid #F1F5F9' }}>
+                                    <td style={{ padding: '10px 14px', whiteSpace: 'nowrap' }}>
+                                      <div style={{ fontWeight: 700, color: '#0F172A' }}>{sess.date || '—'}</div>
+                                      <div style={{ fontSize: '11.5px', color: '#64748B' }}>{sess.time || ''}{sess.duration_mins ? ` (${sess.duration_mins}m)` : ''}</div>
+                                    </td>
+                                    <td style={{ padding: '10px 14px', fontWeight: 700, color: '#0F172A' }}>
+                                      {sess.instructor || sess.instructor_name || 'Unassigned'}
+                                    </td>
+                                    <td style={{ padding: '10px 14px', color: '#334155' }}>
+                                      <div style={{ fontWeight: 600 }}>{sess.guest_name || sess.student_name || sess.student || '—'}</div>
+                                      {sess.group_name && (
+                                        <div style={{ fontSize: '11px', color: '#64748B' }}>{sess.group_name}</div>
+                                      )}
+                                    </td>
+                                    <td style={{ padding: '10px 14px', color: '#475569' }}>
+                                      {sess.level || sess.type || 'Surfing'}
+                                    </td>
+                                    <td style={{ padding: '10px 14px', color: '#64748B' }}>
+                                      {sess.location || '—'}
+                                    </td>
+                                    <td style={{ padding: '10px 14px' }}>
+                                      <span style={{
+                                        display: 'inline-block',
+                                        padding: '3px 9px',
+                                        borderRadius: '999px',
+                                        fontSize: '11px',
+                                        fontWeight: 700,
+                                        background: badgeBg,
+                                        color: badgeColor,
+                                        whiteSpace: 'nowrap'
+                                      }}>
+                                        {statusLabel}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* ── COACH / INSTRUCTOR JOIN REQUESTS MODAL ── */}
         {showCoachJoinRequestsModal && !isViewAdmin && (
@@ -3867,7 +4435,7 @@ const InstructorManagement = () => {
           </div>
         )}
 
-    {/* ── Direct Coach / Instructor Invite Link Modal ── */}
+        {/* ── Direct Coach / Instructor Invite Link Modal ── */}
         {inviteModalData && (
           <div
             className="im-modal-overlay"
@@ -3894,7 +4462,7 @@ const InstructorManagement = () => {
                 width: '100%',
                 background: '#FFFFFF',
 
-              boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)',
+                boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)',
                 borderRadius: '20px',
                 padding: '28px',
                 border: '1px solid #E2E8F0',
@@ -4186,9 +4754,9 @@ const InstructorManagement = () => {
                   }}
                 >
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
-                    <line x1="12" y1="9" x2="12" y2="13"/>
-                    <line x1="12" y1="17" x2="12.01" y2="17"/>
+                    <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                    <line x1="12" y1="9" x2="12" y2="13" />
+                    <line x1="12" y1="17" x2="12.01" y2="17" />
                   </svg>
                 </div>
 
@@ -4271,7 +4839,7 @@ const InstructorManagement = () => {
                 maxWidth: '440px',
                 background: '#FFFFFF',
 
-              boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)',
+                boxShadow: '0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 1px 1px rgba(15, 23, 42, 0.05)',
                 borderRadius: '20px',
                 padding: '24px',
                 boxShadow: '0 25px 50px -12px rgba(0,0,0,0.25)',

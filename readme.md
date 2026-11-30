@@ -4060,3 +4060,50 @@ To support advanced computer vision tracking, real-time sync, and multi-coach wo
      - Added `activeScheduledCount` and `activeNotScheduledCount` (computed for `targetEvaluationDate` across active students and guests, excluding `Slot Confirmed` and `cancelled`/`rejected` entries) and displayed them inside the `ACTIVE` stat card.
 - **Verification**:
   - Verified frontend production build (`npm --prefix frontend run build`) passes with 0 errors.
+
+
+### Changes on 27-11-2026
+
+#### 1. 1–10 Coach Technique Score Scale (`Sessions.jsx`, `MyAchievements.jsx`)
+- Converted the Coach Technique Score input in `frontend/src/pages/Sessions.jsx` from `0–100` (step 5) to `1–10` (step 1, quick buttons `1..10`, `Coach Rating: X/10`), keeping backward compatibility when parsing legacy `/100` notes.
+- Updated all `frontend/src/pages/MyAchievements.jsx` score displays and share text (`Coach Technique Score` stat card, session pills, WhatsApp/share copy) to use `getScoreOutOfTen(...) / 10`.
+- Replaced hardcoded fallbacks (`'8 / 10 Verified'`, `'2 Hours (120m)'`, `'Wed, Nov 4, 2026'`) with neutral states (`'Not Rated'`, `'--'`).
+
+#### 2. Hub Footer Evaluated / Pending Counter, Auto-Complete & Table Layout Fix (`Sessions.jsx`, `NewSession.jsx`)
+- Added live `✓ X Evaluated • ⏳ Y Pending` / `All Done` indicator in the Session Hub footer and automatically transitioned the session status to `Completed` when all athletes are evaluated and saved.
+- Removed the `Beach Grouping` button from the `Sessions.jsx` table actions row, updated `NewSession.jsx` URL query param handling (`editDate`, `step`, `slotTime`), and switched `.ses-table` to `table-layout: auto` (`min-width: 1120px`) so `STATUS` (`COMPLETED`) never overlaps `▶ Analysis`.
+
+#### 3. Strict Certificate Unlock & Tiered Course Template Matching (`MyAchievements.jsx`)
+- Updated `isCertificateUnlocked` so certificates unlock only when `stats.completed >= requiredSessions` (all enrolled sessions completed).
+- Removed the `Download Certificate` button from the Certificate Locked modal and added an `!isCertificateUnlocked` guard inside `handleDownloadCertificate`.
+- Implemented tiered bracket matching on configured course templates (e.g., `1–4` days -> `3-Day`, `5–9` days -> `5-Day`, `10+` days -> `10-Day` template) while printing the student's enrolled course duration.
+
+#### 4. Live Poster Coach Analytics (`utils/posterAnalytics.js`, `OurServices.jsx`, `UserProfileMenu.jsx`)
+- Added shared `computePosterCoachAnalytics` helper to compute real average coach score (`/10`), pop-up speed, average waves caught, duration, and verdict from `/api/sessions`, replacing hardcoded `85/100` / dummy values in `OurServices.jsx` and `UserProfileMenu.jsx`.
+
+#### 5. Student Profile & Overall Mobile Responsiveness (`StudentProfile.jsx`, `Sessions.jsx`, `SuperAdminDashboard.jsx`, `UserProfileMenu.jsx`, `CoachProfileModal.jsx`, `JoinJudge.jsx`, `JudgeScoring.jsx`)
+- Fixed `StudentProfile.jsx` Accompanying Guests mobile layout (wrapped `.sp-guest-card`, full-width `⇄ Make Primary` button), showed only the latest coach in the hero card, and fixed `Feedback Ready` / `View in Achievements →` and `★ Review` wrapping in Session History.
+- Added `@media` mobile rules (preserving desktop UI unchanged) for `Sessions.jsx` (2×2 `.ses-metrics-row` & Hub modal tabs/footer), `SuperAdminDashboard.jsx`, `UserProfileMenu.jsx`, `CoachProfileModal.jsx`, `JoinJudge.jsx`, and `JudgeScoring.jsx`.
+- Verified frontend production build (`npm --prefix frontend run build`) passes with 0 errors.
+
+
+### Changes on 30-11-2026
+
+#### 1. Unified Welcome & Direct Profile Access Email (`backend/main.py`, `StudentProfile.jsx`)
+- Unified the registration welcome email in `backend/main.py` (`/api/auth/register`) to include the permanent passwordless direct profile access button (`Open My Profile Directly`) with clean transactional HTML + `text/plain` multipart delivery (SES/SMTP).
+- Removed the duplicate second-login direct-access email trigger from `StudentProfile.jsx` so athletes receive one combined email.
+
+#### 2. Complete Removal of `Stay` / `Lodge` (`staying_at_school`) Across Frontend & Backend
+- Removed `Lodge Stay` from the registration welcome email in `backend/main.py`.
+- Removed all `Stay` / `Lodge` / `Off-site` UI elements, filters, and `staying_at_school` payloads from `StudentPortal.jsx`, `SuperAdminDashboard.jsx`, `StudentsManagement.jsx`, `StudentProfile.jsx`, `AuthPage.jsx`, and `mockFetch.js` without altering unrelated fields.
+- Removed `staying_at_school` references from `backend/main.py`, `backend/migrate_db.py`, and `backend/patch_db.py`.
+
+#### 3. Coach Session Record & History Modal (`InstructorManagement.jsx`)
+- Added a **Session Record** button in the `Instructors` page header actions (next to `Leave Requests`) showing the total session count badge and fetching live data from `/api/sessions`.
+- Built the **Coach Session Record** modal with:
+  - Summary KPI strip (`Total Coaches`, `Total Sessions`, `Completed / Present`, `Showing History`).
+  - Left-side coach roster listing every coach with their total session count, completed count, and unique student count (plus `All Coaches` combined view).
+  - Right-side chronological session history table (`Date & Time`, `Coach`, `Student`, `Level / Type`, `Location`, `Status`) with search and status filter (`All`, `Completed / Present`, `Scheduled`, `Present`, `Absent`).
+- **Verification**:
+  - Verified `backend/main.py`, `backend/migrate_db.py`, and `backend/patch_db.py` with `py_compile` (exit code `0`).
+  - Verified frontend production build (`npm --prefix frontend run build`) passes with 0 errors.
