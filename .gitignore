@@ -32,3 +32,13 @@ scratch/
 
 # Database local backups
 backups/
+
+readme.md
+
+# Root utility, debug, deploy, sync, and extra files (keep only frontend/ and backend/)
+/*.py
+/*.js
+/*.yaml
+/*.md
+/*.bat
+/0
