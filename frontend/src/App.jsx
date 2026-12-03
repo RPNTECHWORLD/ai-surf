@@ -19,6 +19,8 @@ import SuperAdminDashboard from './pages/SuperAdminDashboard';
 import AthleteIntelligence from './pages/AthleteIntelligence';
 import MyAchievements from './pages/MyAchievements';
 import OurServices from './pages/OurServices';
+import PublicBookingPage from './pages/PublicBookingPage';
+import PublicServiceBooking from './pages/PublicServiceBooking';
 import JudgeScoring from './pages/JudgeScoring';
 import StudentPortal from './pages/StudentPortal';
 import CoachPortal from './pages/CoachPortal';
@@ -55,6 +57,8 @@ function App() {
         <Route path="/join" element={<JoinJudge />} />
         <Route path="/judge/login" element={<JudgeLogin />} />
         <Route path="/judge/dashboard" element={<JudgeDashboard />} />
+        <Route path="/book/:schoolSlug" element={<PublicBookingPage />} />
+        <Route path="/book/:schoolSlug/:serviceSlug" element={<PublicServiceBooking />} />
 
         {/* Protected Routes */}
         <Route path="/dashboard" element={<PrivateRoute><SchoolDashboard /></PrivateRoute>} />

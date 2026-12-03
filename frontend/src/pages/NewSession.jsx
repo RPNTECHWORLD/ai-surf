@@ -2011,6 +2011,9 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
   const normalizeStudentsData = useCallback((data, schoolName) => {
     if (!Array.isArray(data)) return [];
     const filteredStudents = data.filter(s => {
+      if (!s) return false;
+      const appStatus = (s.approval_status || '').toLowerCase().trim();
+      if (appStatus === 'pending' || appStatus === 'rejected') return false;
       const sSchool = (s.school || s.school_name || '').toLowerCase().trim();
       if (isCoachFreelance) {
         return sSchool === 'individual / freelance coach' || (!sSchool && String(s.created_by_user_id) === String(currentUser?.instructor_id || currentUser?.id));

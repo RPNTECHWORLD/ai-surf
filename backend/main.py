@@ -2120,6 +2120,7 @@ def instructor_to_dict(i: Instructor, target_date: Optional[str] = None):
         "is_on_leave": is_on_leave,
         "active_leave": active_leave_info,
         "approved_leaves": approved_leaves,
+        "created_at": i.user_rel.created_at.isoformat() if (i.user_rel and getattr(i.user_rel, "created_at", None)) else "",
     }
 
 
@@ -3584,6 +3585,16 @@ def update_student(student_id: int, data: StudentUpdate, db: OrmSession = Depend
     if not student:
         raise HTTPException(status_code=404, detail="Student not found")
 
+    old_name = (student.name or "").strip()
+    old_guests_list = []
+    try:
+        if student.guests_details:
+            parsed_old_g = json.loads(student.guests_details) if isinstance(student.guests_details, str) else student.guests_details
+            if isinstance(parsed_old_g, list):
+                old_guests_list = parsed_old_g
+    except Exception:
+        old_guests_list = []
+
     if data.name is not None:
         student.name = data.name
     if data.level is not None:
@@ -3642,6 +3653,23 @@ def update_student(student_id: int, data: StudentUpdate, db: OrmSession = Depend
         student.school = data.school
     if data.approval_status is not None:
         student.approval_status = data.approval_status
+
+    new_name = (student.name or "").strip()
+    if old_name and new_name and old_name.lower() != new_name.lower():
+        old_guest_names = {(g.get("name") or "").strip().lower() for g in old_guests_list if isinstance(g, dict)}
+        new_guests_list = data.guests_details if isinstance(data.guests_details, list) else []
+        new_guest_names = {(g.get("name") or "").strip().lower() for g in new_guests_list if isinstance(g, dict)}
+        is_primary_guest_swap = (new_name.lower() in old_guest_names) and (old_name.lower() in new_guest_names)
+
+        student_sessions = db.query(SurfSession).filter(SurfSession.student_id == student.id).all()
+        for sess_row in student_sessions:
+            sess_row.student_name = new_name
+            if is_primary_guest_swap:
+                g_val = (sess_row.guest_name or "").strip()
+                if g_val.lower() == new_name.lower():
+                    sess_row.guest_name = ""
+                elif not g_val or g_val.lower() == old_name.lower():
+                    sess_row.guest_name = old_name
 
     db.commit()
     db.refresh(student)

@@ -198,6 +198,9 @@ const InstructorManagement = () => {
   const [sessionRecordSearch, setSessionRecordSearch] = useState('');
   const [sessionRecordStatusFilter, setSessionRecordStatusFilter] = useState('All');
   const [selectedSessionCoachId, setSelectedSessionCoachId] = useState('all');
+  const [sessionRecordDatePreset, setSessionRecordDatePreset] = useState('all'); // 'all' | 'today' | '7days' | 'month' | 'custom'
+  const [sessionRecordFromDate, setSessionRecordFromDate] = useState('');
+  const [sessionRecordToDate, setSessionRecordToDate] = useState('');
 
   const fetchSessionRecords = () => {
     setSessionRecordLoading(true);
@@ -453,6 +456,199 @@ const InstructorManagement = () => {
 
   const [allStudents, setAllStudents] = useState([]);
   const [allSessions, setAllSessions] = useState([]);
+
+  // Group raw student-session rows into unique sessions (matching Sessions.jsx buildSessionGrouping)
+  const groupedSessionRecords = useMemo(() => {
+    const buckets = new Map();
+    (allSessions || []).forEach(rawSession => {
+      if (!rawSession) return;
+      let explicitGrp = (rawSession.group_name && rawSession.group_name.trim() !== '') ? rawSession.group_name.trim() : null;
+      if (!explicitGrp && rawSession.notes) {
+        const notesStr = rawSession.notes.trim();
+        const groupMatch = notesStr.match(/\b(Group\s+[A-Za-z0-9]+)\b/i);
+        if (groupMatch) {
+          explicitGrp = groupMatch[1].trim();
+        } else if (notesStr.includes(' - Automated')) {
+          explicitGrp = notesStr.split(' - Automated')[0].trim();
+        } else if (notesStr.includes(' - Coaches:')) {
+          const prefix = notesStr.split(' - Coaches:')[0].trim();
+          explicitGrp = prefix.replace(/\s*\([^)]*\)/g, '').trim() || prefix;
+        }
+      }
+
+      const datePart = (rawSession.date || '').trim();
+      const timePart = (rawSession.time || '').trim();
+      const instPart = (rawSession.instructor || '').trim();
+      const isSlotConfirmed = explicitGrp === 'Slot Confirmed' || (rawSession.notes && rawSession.notes.includes('Slot Confirmed'));
+
+      let key;
+      let groupTitle = '';
+      if (explicitGrp && !isSlotConfirmed) {
+        key = `EXPLICIT__${explicitGrp}__${datePart}__${timePart}`;
+        groupTitle = explicitGrp;
+      } else if (isSlotConfirmed) {
+        key = `SLOT_CONFIRMED__${datePart}__${timePart}`;
+        groupTitle = `${timePart || 'Session'} Slot Pool`;
+      } else {
+        key = `AUTO__${datePart}__${timePart}__${instPart}`;
+        groupTitle = rawSession.group_name || '';
+      }
+
+      if (!buckets.has(key)) {
+        buckets.set(key, {
+          id: rawSession.id || key,
+          key,
+          date: rawSession.date,
+          time: rawSession.time,
+          duration_mins: rawSession.duration_mins,
+          location: rawSession.location,
+          level: rawSession.level,
+          type: rawSession.type,
+          group_name: groupTitle,
+          isSlotConfirmed,
+          rawSessions: []
+        });
+      }
+      buckets.get(key).rawSessions.push(rawSession);
+    });
+
+    const result = [];
+    buckets.forEach(bucket => {
+      const allCoachNames = [];
+      const allCoachIds = [];
+      const studentNames = [];
+      let hasCompleted = false;
+      let hasScheduled = false;
+      let hasPresent = false;
+      let hasAbsent = false;
+
+      bucket.rawSessions.forEach(s => {
+        if (!bucket.isSlotConfirmed) {
+          if (s.notes && s.notes.includes('Coaches:')) {
+            const m = s.notes.match(/Coaches:\s*([^-\n]+)/i);
+            if (m && m[1]) {
+              const rawStr = m[1].trim();
+              if (rawStr && rawStr !== 'Staff') {
+                rawStr.split(/[,&]+|\band\b/i).forEach(n => {
+                  const t = n.trim();
+                  if (t && !allCoachNames.includes(t)) allCoachNames.push(t);
+                });
+              }
+            }
+          }
+          if (s.instructor) {
+            s.instructor.split(/[,&]+|\band\b/i).forEach(n => {
+              const t = n.trim();
+              if (t && !allCoachNames.includes(t)) allCoachNames.push(t);
+            });
+          } else if (s.instructor_name && !allCoachNames.includes(s.instructor_name.trim())) {
+            allCoachNames.push(s.instructor_name.trim());
+          }
+          if (Array.isArray(s.instructor_ids)) {
+            s.instructor_ids.forEach(idVal => {
+              const num = Number(idVal);
+              if (!isNaN(num) && num > 0 && !allCoachIds.includes(num)) allCoachIds.push(num);
+            });
+          } else if (s.instructor_id) {
+            const num = Number(s.instructor_id);
+            if (!isNaN(num) && num > 0 && !allCoachIds.includes(num)) allCoachIds.push(num);
+          }
+        }
+      });
+
+      const parseSessDate = (dateStr) => {
+        if (!dateStr) return null;
+        const str = String(dateStr).trim();
+        if (!str) return null;
+        const ymd = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+        if (ymd) return new Date(parseInt(ymd[1], 10), parseInt(ymd[2], 10) - 1, parseInt(ymd[3], 10));
+        const dmy = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+        if (dmy) return new Date(parseInt(dmy[3], 10), parseInt(dmy[2], 10) - 1, parseInt(dmy[1], 10));
+        const parsed = new Date(str);
+        return !isNaN(parsed.getTime()) ? new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()) : null;
+      };
+
+      const parseTimeMins = (tStr) => {
+        if (!tStr) return null;
+        const m = String(tStr).trim().match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?/i);
+        if (!m) return null;
+        let h = parseInt(m[1], 10);
+        const mins = parseInt(m[2], 10);
+        const ap = m[3] ? m[3].toUpperCase() : null;
+        if (ap === 'PM' && h < 12) h += 12;
+        if (ap === 'AM' && h === 12) h = 0;
+        return h * 60 + mins;
+      };
+
+      const nowObj = new Date();
+      const todayMidnight = new Date(nowObj.getFullYear(), nowObj.getMonth(), nowObj.getDate());
+      const nowMinutes = nowObj.getHours() * 60 + nowObj.getMinutes();
+
+      const resolveRowStatus = (s) => {
+        const lower = String(s.status || '').trim().toLowerCase();
+        if (lower === 'completed') return 'Completed';
+        if (lower === 'cancelled') return 'Cancelled';
+        if (lower === 'pending for review' || lower === 'pending review' || lower === 'pending_review') {
+          return 'Pending for Review';
+        }
+        const sessDate = parseSessDate(s.date);
+        if (sessDate) {
+          if (sessDate < todayMidnight) return 'Pending for Review';
+          if (sessDate > todayMidnight) return 'Upcoming';
+          if (s.time) {
+            const parts = String(s.time).split(/\s*(?:[-–—]|to)\s*/i);
+            const startM = parseTimeMins(parts[0]);
+            if (startM !== null) {
+              let endM = parts.length >= 2 ? parseTimeMins(parts[1]) : null;
+              if (endM === null || endM <= startM) endM = startM + (Number(s.duration_mins) || 60);
+              if (nowMinutes < startM) return 'Upcoming';
+              if (nowMinutes >= endM) return 'Pending for Review';
+              return 'In Progress';
+            }
+          }
+          return 'In Progress';
+        }
+        return lower === 'upcoming' ? 'Upcoming' : (s.status || 'Upcoming');
+      };
+
+      const rowStatuses = bucket.rawSessions.map(s => {
+        const stName = (s.guest_name || s.student_name || s.student || '').trim();
+        if (stName && !studentNames.includes(stName)) studentNames.push(stName);
+
+        const att = (s.attendance || '').toLowerCase();
+        if (att === 'present') hasPresent = true;
+        if (att === 'absent') hasAbsent = true;
+        return resolveRowStatus(s);
+      });
+
+      let resolvedStatus = 'Upcoming';
+      if (rowStatuses.length > 0 && rowStatuses.every(st => st === 'Completed')) {
+        resolvedStatus = 'Completed';
+      } else if (rowStatuses.length > 0 && rowStatuses.every(st => st === 'Cancelled')) {
+        resolvedStatus = 'Cancelled';
+      } else if (rowStatuses.some(st => st === 'Pending for Review')) {
+        resolvedStatus = 'Pending for Review';
+      } else if (rowStatuses.some(st => st === 'In Progress')) {
+        resolvedStatus = 'In Progress';
+      } else if (rowStatuses.some(st => st === 'Completed')) {
+        resolvedStatus = 'Pending for Review';
+      }
+
+      result.push({
+        ...bucket,
+        instructor: bucket.isSlotConfirmed ? 'Assigned at Beach' : (allCoachNames.join(', ') || 'Unassigned'),
+        instructors_list: bucket.isSlotConfirmed ? [] : allCoachNames,
+        instructor_ids: bucket.isSlotConfirmed ? [] : allCoachIds,
+        instructor_id: bucket.isSlotConfirmed ? null : (allCoachIds[0] || bucket.rawSessions[0]?.instructor_id || null),
+        students: studentNames,
+        student_name: studentNames.join(', '),
+        status: resolvedStatus,
+        attendance: hasPresent ? 'Present' : (hasAbsent ? 'Absent' : '')
+      });
+    });
+
+    return result;
+  }, [allSessions]);
 
   const parseLocalDateOnly = (dateStr) => {
     if (!dateStr) return null;
@@ -1577,6 +1773,9 @@ const InstructorManagement = () => {
                 setSelectedSessionCoachId('all');
                 setSessionRecordSearch('');
                 setSessionRecordStatusFilter('All');
+                setSessionRecordDatePreset('all');
+                setSessionRecordFromDate('');
+                setSessionRecordToDate('');
                 setShowSessionRecordModal(true);
                 fetchSessionRecords();
               }}
@@ -1616,7 +1815,7 @@ const InstructorManagement = () => {
                 <polyline points="10 9 9 9 8 9"></polyline>
               </svg>
               <span>Session Record</span>
-              {allSessions.length > 0 && (
+              {groupedSessionRecords.length > 0 && (
                 <span style={{
                   background: '#E0F2FE',
                   color: '#0369A1',
@@ -1625,7 +1824,7 @@ const InstructorManagement = () => {
                   fontSize: '11px',
                   fontWeight: 800
                 }}>
-                  {allSessions.length}
+                  {groupedSessionRecords.length}
                 </span>
               )}
             </button>
@@ -3606,19 +3805,57 @@ const InstructorManagement = () => {
             return true;
           });
 
+          const nowDate = new Date();
+          const todayOnly = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
+          let effectiveFrom = sessionRecordFromDate ? parseLocalDateOnly(sessionRecordFromDate) : null;
+          let effectiveTo = sessionRecordToDate ? parseLocalDateOnly(sessionRecordToDate) : null;
+
+          if (sessionRecordDatePreset === 'today') {
+            effectiveFrom = todayOnly;
+            effectiveTo = todayOnly;
+          } else if (sessionRecordDatePreset === '7days') {
+            const sevenAgo = new Date(todayOnly);
+            sevenAgo.setDate(sevenAgo.getDate() - 6);
+            effectiveFrom = sevenAgo;
+            effectiveTo = todayOnly;
+          } else if (sessionRecordDatePreset === 'month') {
+            effectiveFrom = new Date(nowDate.getFullYear(), nowDate.getMonth(), 1);
+            effectiveTo = new Date(nowDate.getFullYear(), nowDate.getMonth() + 1, 0);
+          }
+
+          const dateFilteredSessions = groupedSessionRecords.filter(s => {
+            if (!effectiveFrom && !effectiveTo) return true;
+            const d = parseLocalDateOnly(s.date);
+            if (!d) return false;
+            if (effectiveFrom && d < effectiveFrom) return false;
+            if (effectiveTo && d > effectiveTo) return false;
+            return true;
+          });
+
           const coachStatsList = rosterCoaches
             .map(coach => {
-              const coachSessions = allSessions.filter(s => sessionBelongsToCoach(s, coach));
-              const completedCount = coachSessions.filter(s => (s.status || '').toLowerCase() === 'completed' || (s.attendance || '').toLowerCase() === 'present').length;
-              const scheduledCount = coachSessions.filter(s => (s.status || '').toLowerCase() === 'scheduled').length;
-              const uniqueStudents = new Set(coachSessions.map(s => (s.guest_name || s.student_name || s.student || '').trim().toLowerCase()).filter(Boolean)).size;
+              const coachSessions = dateFilteredSessions.filter(s => sessionBelongsToCoach(s, coach));
+              const completedCount = coachSessions.filter(s => (s.status || '').toLowerCase() === 'completed').length;
+              const upcomingCount = coachSessions.filter(s => {
+                const st = (s.status || '').toLowerCase();
+                return st === 'upcoming' || st === 'scheduled';
+              }).length;
+              const pendingReviewCount = coachSessions.filter(s => (s.status || '').toLowerCase() === 'pending for review').length;
+              const uniqueStudentsSet = new Set();
+              coachSessions.forEach(s => {
+                (s.students || []).forEach(stName => {
+                  const clean = (stName || '').trim().toLowerCase();
+                  if (clean) uniqueStudentsSet.add(clean);
+                });
+              });
               return {
                 coach,
                 sessions: coachSessions,
                 totalCount: coachSessions.length,
                 completedCount,
-                scheduledCount,
-                uniqueStudents
+                upcomingCount,
+                pendingReviewCount,
+                uniqueStudents: uniqueStudentsSet.size
               };
             })
             .sort((a, b) => b.totalCount - a.totalCount || (a.coach.name || '').localeCompare(b.coach.name || ''));
@@ -3629,18 +3866,16 @@ const InstructorManagement = () => {
 
           const baseHistorySessions = selectedCoachObj
             ? selectedCoachObj.sessions
-            : allSessions;
+            : dateFilteredSessions;
 
           const q = sessionRecordSearch.trim().toLowerCase();
           const filteredHistory = baseHistorySessions
             .filter(s => {
               if (sessionRecordStatusFilter !== 'All') {
                 const st = (s.status || '').toLowerCase();
-                const att = (s.attendance || '').toLowerCase();
-                if (sessionRecordStatusFilter === 'Completed' && st !== 'completed' && att !== 'present') return false;
-                if (sessionRecordStatusFilter === 'Scheduled' && st !== 'scheduled') return false;
-                if (sessionRecordStatusFilter === 'Present' && att !== 'present') return false;
-                if (sessionRecordStatusFilter === 'Absent' && att !== 'absent') return false;
+                if (sessionRecordStatusFilter === 'Completed' && st !== 'completed') return false;
+                if (sessionRecordStatusFilter === 'Upcoming' && st !== 'upcoming' && st !== 'scheduled') return false;
+                if (sessionRecordStatusFilter === 'Pending for Review' && st !== 'pending for review') return false;
               }
               if (!q) return true;
               const haystack = [
@@ -3650,8 +3885,7 @@ const InstructorManagement = () => {
                 s.instructor_name,
                 ...(Array.isArray(s.instructors_list) ? s.instructors_list : []),
                 s.student_name,
-                s.student,
-                s.guest_name,
+                ...(Array.isArray(s.students) ? s.students : []),
                 s.level,
                 s.type,
                 s.location,
@@ -3662,12 +3896,13 @@ const InstructorManagement = () => {
               return haystack.includes(q);
             })
             .sort((a, b) => {
-              const dateCmp = String(b.date || '').localeCompare(String(a.date || ''));
-              if (dateCmp !== 0) return dateCmp;
-              return (b.id || 0) - (a.id || 0);
+              const dA = parseLocalDateOnly(a.date)?.getTime() || 0;
+              const dB = parseLocalDateOnly(b.date)?.getTime() || 0;
+              if (dA !== dB) return dB - dA;
+              return (Number(b.id) || 0) - (Number(a.id) || 0);
             });
 
-          const totalCompletedAll = allSessions.filter(s => (s.status || '').toLowerCase() === 'completed' || (s.attendance || '').toLowerCase() === 'present').length;
+          const totalCompletedAll = dateFilteredSessions.filter(s => (s.status || '').toLowerCase() === 'completed' || (s.attendance || '').toLowerCase() === 'present').length;
 
           return (
             <div
@@ -3805,10 +4040,10 @@ const InstructorManagement = () => {
                   </div>
                   <div style={{ background: '#F0F9FF', border: '1px solid #BAE6FD', borderRadius: '12px', padding: '10px 14px' }}>
                     <div style={{ fontSize: '11px', fontWeight: 700, color: '#0369A1', textTransform: 'uppercase' }}>Total Sessions</div>
-                    <div style={{ fontSize: '20px', fontWeight: 800, color: '#0369A1', marginTop: '2px' }}>{allSessions.length}</div>
+                    <div style={{ fontSize: '20px', fontWeight: 800, color: '#0369A1', marginTop: '2px' }}>{dateFilteredSessions.length}</div>
                   </div>
                   <div style={{ background: '#F0FDF4', border: '1px solid #BBF7D0', borderRadius: '12px', padding: '10px 14px' }}>
-                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#15803D', textTransform: 'uppercase' }}>Completed / Present</div>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#15803D', textTransform: 'uppercase' }}>Completed</div>
                     <div style={{ fontSize: '20px', fontWeight: 800, color: '#15803D', marginTop: '2px' }}>{totalCompletedAll}</div>
                   </div>
                   <div style={{ background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: '12px', padding: '10px 14px' }}>
@@ -3847,7 +4082,7 @@ const InstructorManagement = () => {
                         <div style={{ fontSize: '11.5px', color: '#64748B' }}>Combined session history</div>
                       </div>
                       <span style={{ background: '#0284C7', color: '#FFFFFF', padding: '3px 9px', borderRadius: '999px', fontSize: '11.5px', fontWeight: 800 }}>
-                        {allSessions.length}
+                        {dateFilteredSessions.length}
                       </span>
                     </button>
 
@@ -3875,20 +4110,8 @@ const InstructorManagement = () => {
                             }}
                           >
                             <div style={{ minWidth: 0, flex: 1 }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                <span style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                  {coach.name}
-                                </span>
-                                <span style={{
-                                  fontSize: '10px',
-                                  fontWeight: 700,
-                                  padding: '1px 6px',
-                                  borderRadius: '999px',
-                                  background: coach.status === 'Active' ? '#DCFCE7' : '#F1F5F9',
-                                  color: coach.status === 'Active' ? '#15803D' : '#64748B'
-                                }}>
-                                  {coach.status || 'Active'}
-                                </span>
+                              <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                {coach.name}
                               </div>
                               <div style={{ fontSize: '11.5px', color: '#64748B', marginTop: '3px' }}>
                                 {completedCount} completed • {uniqueStudents} {uniqueStudents === 1 ? 'student' : 'students'}
@@ -3913,42 +4136,140 @@ const InstructorManagement = () => {
 
                   {/* Right Panel: Filter Bar + Full Session History */}
                   <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden' }}>
-                    <div style={{ padding: '14px 20px', borderBottom: '1px solid #E2E8F0', backgroundColor: '#F8FAFC', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', flexShrink: 0 }}>
-                      <input
-                        type="text"
-                        value={sessionRecordSearch}
-                        onChange={(e) => setSessionRecordSearch(e.target.value)}
-                        placeholder="Search by coach, student, date, location..."
-                        style={{
-                          flex: 1,
-                          minWidth: '210px',
-                          padding: '9px 14px',
-                          borderRadius: '10px',
-                          border: '1px solid #CBD5E1',
-                          backgroundColor: '#FFFFFF',
-                          fontSize: '13px',
-                          outline: 'none'
-                        }}
-                      />
-                      <select
-                        value={sessionRecordStatusFilter}
-                        onChange={(e) => setSessionRecordStatusFilter(e.target.value)}
-                        style={{
-                          padding: '9px 12px',
-                          borderRadius: '10px',
-                          border: '1px solid #CBD5E1',
-                          backgroundColor: '#FFFFFF',
-                          fontSize: '13px',
-                          fontWeight: 600,
-                          color: '#0F172A'
-                        }}
-                      >
-                        <option value="All">All Statuses</option>
-                        <option value="Completed">Completed / Present</option>
-                        <option value="Scheduled">Scheduled</option>
-                        <option value="Present">Present</option>
-                        <option value="Absent">Absent</option>
-                      </select>
+                    <div style={{ padding: '12px 20px', borderBottom: '1px solid #E2E8F0', backgroundColor: '#F8FAFC', display: 'flex', flexDirection: 'column', gap: '10px', flexShrink: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                        <input
+                          type="text"
+                          value={sessionRecordSearch}
+                          onChange={(e) => setSessionRecordSearch(e.target.value)}
+                          placeholder="Search by coach, student, date, location..."
+                          style={{
+                            flex: 1,
+                            minWidth: '210px',
+                            padding: '9px 14px',
+                            borderRadius: '10px',
+                            border: '1px solid #CBD5E1',
+                            backgroundColor: '#FFFFFF',
+                            fontSize: '13px',
+                            outline: 'none'
+                          }}
+                        />
+                        <select
+                          value={sessionRecordStatusFilter}
+                          onChange={(e) => setSessionRecordStatusFilter(e.target.value)}
+                          style={{
+                            padding: '9px 12px',
+                            borderRadius: '10px',
+                            border: '1px solid #CBD5E1',
+                            backgroundColor: '#FFFFFF',
+                            fontSize: '13px',
+                            fontWeight: 600,
+                            color: '#0F172A'
+                          }}
+                        >
+                          <option value="All">All Statuses</option>
+                          <option value="Completed">Completed</option>
+                          <option value="Upcoming">Upcoming</option>
+                          <option value="Pending for Review">Pending for Review</option>
+                        </select>
+                      </div>
+
+                      {/* Date Filter Bar */}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>Date:</span>
+                        {[
+                          { id: 'all', label: 'All Dates' },
+                          { id: 'today', label: 'Today' },
+                          { id: '7days', label: 'Last 7 Days' },
+                          { id: 'month', label: 'This Month' }
+                        ].map(preset => {
+                          const active = sessionRecordDatePreset === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => {
+                                setSessionRecordDatePreset(preset.id);
+                                if (preset.id !== 'custom') {
+                                  setSessionRecordFromDate('');
+                                  setSessionRecordToDate('');
+                                }
+                              }}
+                              style={{
+                                padding: '5px 11px',
+                                borderRadius: '8px',
+                                border: active ? '1px solid #0284C7' : '1px solid #CBD5E1',
+                                background: active ? '#0284C7' : '#FFFFFF',
+                                color: active ? '#FFFFFF' : '#334155',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', marginLeft: 'auto', flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: '12px', color: '#64748B', fontWeight: 600 }}>From</span>
+                          <input
+                            type="date"
+                            value={sessionRecordFromDate}
+                            onChange={(e) => {
+                              setSessionRecordFromDate(e.target.value);
+                              setSessionRecordDatePreset('custom');
+                            }}
+                            style={{
+                              padding: '5px 9px',
+                              borderRadius: '8px',
+                              border: '1px solid #CBD5E1',
+                              backgroundColor: '#FFFFFF',
+                              fontSize: '12px',
+                              color: '#0F172A'
+                            }}
+                          />
+                          <span style={{ fontSize: '12px', color: '#64748B', fontWeight: 600 }}>To</span>
+                          <input
+                            type="date"
+                            value={sessionRecordToDate}
+                            onChange={(e) => {
+                              setSessionRecordToDate(e.target.value);
+                              setSessionRecordDatePreset('custom');
+                            }}
+                            style={{
+                              padding: '5px 9px',
+                              borderRadius: '8px',
+                              border: '1px solid #CBD5E1',
+                              backgroundColor: '#FFFFFF',
+                              fontSize: '12px',
+                              color: '#0F172A'
+                            }}
+                          />
+                          {(sessionRecordDatePreset !== 'all' || sessionRecordFromDate || sessionRecordToDate) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSessionRecordDatePreset('all');
+                                setSessionRecordFromDate('');
+                                setSessionRecordToDate('');
+                              }}
+                              style={{
+                                padding: '5px 10px',
+                                borderRadius: '8px',
+                                border: '1px solid #FECDD3',
+                                background: '#FFF1F2',
+                                color: '#BE123C',
+                                fontSize: '11.5px',
+                                fontWeight: 700,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     </div>
 
                     <div style={{ flex: 1, overflowY: 'auto', padding: '16px 20px' }}>
@@ -3957,7 +4278,7 @@ const InstructorManagement = () => {
                           <div>
                             <div style={{ fontSize: '15px', fontWeight: 800, color: '#0F172A' }}>{selectedCoachObj.coach.name}</div>
                             <div style={{ fontSize: '12px', color: '#64748B' }}>
-                              {selectedCoachObj.totalCount} total sessions • {selectedCoachObj.completedCount} completed • {selectedCoachObj.scheduledCount} scheduled • {selectedCoachObj.uniqueStudents} students
+                              {selectedCoachObj.totalCount} total sessions • {selectedCoachObj.completedCount} completed • {selectedCoachObj.upcomingCount} upcoming • {selectedCoachObj.pendingReviewCount} pending for review • {selectedCoachObj.uniqueStudents} students
                             </div>
                           </div>
                         </div>
@@ -3987,20 +4308,17 @@ const InstructorManagement = () => {
                             <tbody>
                               {filteredHistory.map((sess, idx) => {
                                 const stLower = (sess.status || '').toLowerCase();
-                                const attLower = (sess.attendance || '').toLowerCase();
-                                const badgeBg = attLower === 'present' || stLower === 'completed'
+                                const badgeBg = stLower === 'completed'
                                   ? '#DCFCE7'
-                                  : attLower === 'absent'
-                                    ? '#FEE2E2'
+                                  : stLower === 'pending for review'
+                                    ? '#FEF3C7'
                                     : '#E0F2FE';
-                                const badgeColor = attLower === 'present' || stLower === 'completed'
+                                const badgeColor = stLower === 'completed'
                                   ? '#15803D'
-                                  : attLower === 'absent'
-                                    ? '#DC2626'
+                                  : stLower === 'pending for review'
+                                    ? '#B45309'
                                     : '#0369A1';
-                                const statusLabel = sess.attendance
-                                  ? `${sess.status || 'Session'} • ${sess.attendance}`
-                                  : (sess.status || 'Scheduled');
+                                const statusLabel = sess.status || 'Upcoming';
 
                                 return (
                                   <tr key={`${sess.id}-${idx}`} style={{ borderBottom: '1px solid #F1F5F9' }}>
@@ -4012,10 +4330,17 @@ const InstructorManagement = () => {
                                       {sess.instructor || sess.instructor_name || 'Unassigned'}
                                     </td>
                                     <td style={{ padding: '10px 14px', color: '#334155' }}>
-                                      <div style={{ fontWeight: 600 }}>{sess.guest_name || sess.student_name || sess.student || '—'}</div>
-                                      {sess.group_name && (
-                                        <div style={{ fontSize: '11px', color: '#64748B' }}>{sess.group_name}</div>
-                                      )}
+                                      <div style={{ fontWeight: 600 }}>
+                                        {Array.isArray(sess.students) && sess.students.length > 0
+                                          ? sess.students.join(', ')
+                                          : (sess.guest_name || sess.student_name || sess.student || '—')}
+                                      </div>
+                                      <div style={{ fontSize: '11px', color: '#64748B', marginTop: '2px' }}>
+                                        {sess.group_name ? `${sess.group_name}` : ''}
+                                        {Array.isArray(sess.students) && sess.students.length > 1
+                                          ? `${sess.group_name ? ' • ' : ''}${sess.students.length} students`
+                                          : ''}
+                                      </div>
                                     </td>
                                     <td style={{ padding: '10px 14px', color: '#475569' }}>
                                       {sess.level || sess.type || 'Surfing'}
@@ -4362,8 +4687,8 @@ const InstructorManagement = () => {
                               </td>
 
                               {/* 5. Date */}
-                              <td style={{ padding: '16px 14px', verticalAlign: 'middle', fontSize: '12px', color: '#64748B' }}>
-                                {coach.created_at ? String(coach.created_at).split('T')[0] : 'Today'}
+                              <td style={{ padding: '16px 14px', verticalAlign: 'middle', fontSize: '12px', color: '#64748B', whiteSpace: 'nowrap' }}>
+                                {coach.created_at ? String(coach.created_at).split('T')[0].split(' ')[0] : '—'}
                               </td>
 
                               {/* 6. Action Buttons */}

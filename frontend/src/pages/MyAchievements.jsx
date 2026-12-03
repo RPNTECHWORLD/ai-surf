@@ -104,6 +104,7 @@ export default function MyAchievements() {
   const confettiCanvasRef = useRef(null);
   const animFrameRef = useRef(null);
   const cardRef = useRef(null);
+  const [isExportingShareCard, setIsExportingShareCard] = useState(false);
 
   useEffect(() => {
     const fetchStudentAndSessions = async () => {
@@ -1023,11 +1024,14 @@ export default function MyAchievements() {
     // downloaded image matches 100% what the user sees on screen (typography, badges, colors, layout).
     if (cardRef.current) {
       try {
+        setIsExportingShareCard(true);
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         const domBlob = await toBlob(cardRef.current, {
           pixelRatio: 2.5,
           cacheBust: false,
           skipFonts: true,
           fontEmbedCSS: '',
+          filter: (node) => !(node?.dataset && node.dataset.exportIgnore === 'true'),
           style: {
             boxShadow: 'none',
             transform: 'none',
@@ -1039,6 +1043,8 @@ export default function MyAchievements() {
         }
       } catch (domErr) {
         console.warn('DOM card capture fallback to canvas:', domErr);
+      } finally {
+        setIsExportingShareCard(false);
       }
     }
 
@@ -2953,13 +2959,14 @@ export default function MyAchievements() {
                             objectFit: photoFit === 'contain' ? 'contain' : 'cover',
                             objectPosition: `center ${photoPosY}%`,
                             filter: getFilterCss(photoFilter),
-                            opacity: isDefaultPhoto ? 0.38 : 1,
-                            transition: 'opacity 0.25s ease',
+                            opacity: (isDefaultPhoto && !isExportingShareCard) ? 0.38 : 1,
+                            transition: isExportingShareCard ? 'none' : 'opacity 0.25s ease',
                             display: previewPhoto ? 'block' : 'none',
                           }}
                         />
-                        {isDefaultPhoto && (
+                        {isDefaultPhoto && !isExportingShareCard && (
                           <div
+                            data-export-ignore="true"
                             onClick={() => fileInputRef.current?.click()}
                             title="Click to upload your session photo"
                             style={{
@@ -3188,13 +3195,14 @@ export default function MyAchievements() {
                               objectFit: photoFit === 'contain' ? 'contain' : 'cover',
                               objectPosition: `center ${photoPosY}%`,
                               filter: getFilterCss(photoFilter),
-                              opacity: isDefaultPhoto ? 0.38 : 1,
-                              transition: 'opacity 0.25s ease',
+                              opacity: (isDefaultPhoto && !isExportingShareCard) ? 0.38 : 1,
+                              transition: isExportingShareCard ? 'none' : 'opacity 0.25s ease',
                               display: 'block',
                             }}
                           />
-                          {isDefaultPhoto && (
+                          {isDefaultPhoto && !isExportingShareCard && (
                             <div
+                              data-export-ignore="true"
                               onClick={() => fileInputRef.current?.click()}
                               title="Click to upload your session photo"
                               style={{
@@ -3376,13 +3384,14 @@ export default function MyAchievements() {
                                 objectFit: photoFit === 'contain' ? 'contain' : 'cover',
                                 objectPosition: `center ${photoPosY}%`,
                                 filter: getFilterCss(photoFilter),
-                                opacity: isDefaultPhoto ? 0.38 : 1,
-                                transition: 'opacity 0.25s ease',
+                                opacity: (isDefaultPhoto && !isExportingShareCard) ? 0.38 : 1,
+                                transition: isExportingShareCard ? 'none' : 'opacity 0.25s ease',
                                 display: 'block',
                               }}
                             />
-                            {isDefaultPhoto && (
+                            {isDefaultPhoto && !isExportingShareCard && (
                               <div
+                                data-export-ignore="true"
                                 onClick={() => fileInputRef.current?.click()}
                                 title="Click to upload your session photo"
                                 style={{

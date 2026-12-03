@@ -421,6 +421,9 @@ const OurServices = () => {
       if (tab === 'poster') return 'poster';
       if (tab === 'certificate') return 'certificate';
       if (tab === 'cert-courses') return 'cert-courses';
+      if (tab === 'catalogue') return 'catalogue';
+      if (tab === 'configure-service') return 'configure-service';
+      if (tab === 'publish-page') return 'publish-page';
       return 'menu';
     } catch (e) {
       return 'menu';
@@ -437,6 +440,9 @@ const OurServices = () => {
     if (tab === 'poster') setActiveTab('poster');
     else if (tab === 'certificate') setActiveTab('certificate');
     else if (tab === 'cert-courses') setActiveTab('cert-courses');
+    else if (tab === 'catalogue') setActiveTab('catalogue');
+    else if (tab === 'configure-service') setActiveTab('configure-service');
+    else if (tab === 'publish-page') setActiveTab('publish-page');
     else if (tab === 'menu') setActiveTab('menu');
   }, [location.search]);
 
@@ -505,6 +511,54 @@ const OurServices = () => {
 
   // Dragging state for fields on preview
   const [draggingField, setDraggingField] = useState(null);
+
+  // Services Catalogue State (Sessions, Rentals, Meals, Add-ons)
+  const [catalogueServices, setCatalogueServices] = useState([]);
+  const [catalogueCategoryFilter, setCatalogueCategoryFilter] = useState('All');
+  const [catalogueSearch, setCatalogueSearch] = useState('');
+  const [configureStep, setConfigureStep] = useState(1); // 1: Service details, 2: Schedule & capacity, 3: Publish
+  const [editingServiceId, setEditingServiceId] = useState(null);
+  const [savingServices, setSavingServices] = useState(false);
+  const [serviceForm, setServiceForm] = useState({
+    name: '',
+    category: 'Session',
+    bookingModel: 'Timed session',
+    subCategory: 'Surf',
+    durationOrTime: '',
+    suitableFor: 'All levels',
+    price: '',
+    unit: 'person',
+    tax: 'Included · 0%',
+    cancellation: 'Free until 24h before',
+    bookingCutoff: '2 hours before start',
+    equipmentIncluded: true,
+    minAge: '12',
+    collectExperienceAndEmergency: true,
+    coverUrl: '',
+    availability: '',
+    capacity: '8',
+    scheduleDays: 'Mon – Sun',
+    visibility: 'Public',
+    description: '',
+    servingStarts: '08:00',
+    servingEnds: '10:00',
+    dailyCapacity: '20',
+    dietaryChoices: 'Standard · Vegetarian · Vegan',
+    collectDietaryNotes: true,
+    allowStandalone: true,
+    stockAvailable: '10',
+    returnWindow: 'Same day by 18:00',
+    requireDeposit: false
+  });
+  const [bookingPage, setBookingPage] = useState({
+    pageTitle: '',
+    slug: '',
+    welcomeMessage: 'Surf, learn and ride the best waves with us. Book your session online.',
+    visibility: 'Public',
+    isPublished: false
+  });
+  const [copiedBookingLink, setCopiedBookingLink] = useState(false);
+  const [showBookingPreviewModal, setShowBookingPreviewModal] = useState(false);
 
   // Current User & School Info
   const [user, setUser] = useState(() => {
@@ -632,6 +686,12 @@ const OurServices = () => {
             setPosterUrl(data.poster_url);
             localStorage.setItem('athnex_milestone_poster_bg', data.poster_url);
             if (schoolName) localStorage.setItem(`athnex_poster_${schoolName}`, data.poster_url);
+          }
+          if (Array.isArray(data.services)) {
+            setCatalogueServices(data.services);
+            if (schoolName) {
+              try { localStorage.setItem(`athnex_services_${schoolName}`, JSON.stringify(data.services)); } catch (e) {}
+            }
           }
           if (data.certificate && typeof data.certificate === 'object' && Object.keys(data.certificate).length > 0) {
             const sanitizedBackendCert = sanitizeConfig(data.certificate);
@@ -1191,6 +1251,246 @@ const OurServices = () => {
     } finally {
       setSaving(false);
     }
+  };
+
+  // Services Catalogue Helpers & Persistence
+  const saveCatalogueToServer = async (updatedList, successMsg = '✓ Services catalogue updated!') => {
+    setSavingServices(true);
+    setFeedback({ text: '', type: '' });
+    try {
+      const payload = {
+        school: schoolName,
+        school_id: schoolId,
+        services: updatedList
+      };
+      const res = await fetch(`${API}/api/schools/poster`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        setCatalogueServices(updatedList);
+        if (schoolName) {
+          try { localStorage.setItem(`athnex_services_${schoolName}`, JSON.stringify(updatedList)); } catch (e) {}
+        }
+        setFeedback({ text: successMsg, type: 'success' });
+        setTimeout(() => setFeedback({ text: '', type: '' }), 3500);
+        return true;
+      }
+      throw new Error('Failed to save services');
+    } catch (err) {
+      console.error(err);
+      setFeedback({ text: '❌ Failed to save service catalogue. Please try again.', type: 'error' });
+      return false;
+    } finally {
+      setSavingServices(false);
+    }
+  };
+
+  const openCreateServiceModal = () => {
+    setEditingServiceId(null);
+    setConfigureStep(1);
+    setServiceForm({
+      name: '',
+      category: 'Session',
+      bookingModel: 'Timed session',
+      subCategory: 'Surf',
+      durationOrTime: '120 minutes',
+      suitableFor: 'Beginner & Intermediate',
+      price: '',
+      unit: 'person',
+      tax: 'Included · 0%',
+      cancellation: 'Free until 24h before',
+      bookingCutoff: '2 hours before start',
+      equipmentIncluded: true,
+      minAge: '12',
+      collectExperienceAndEmergency: true,
+      coverUrl: '',
+      availability: '',
+      capacity: '8',
+      scheduleDays: 'Mon – Sun',
+      visibility: 'Public',
+      description: '',
+      servingStarts: '08:00',
+      servingEnds: '10:00',
+      dailyCapacity: '20',
+      dietaryChoices: 'Standard · Vegetarian · Vegan',
+      collectDietaryNotes: true,
+      allowStandalone: true,
+      stockAvailable: '10',
+      returnWindow: 'Same day by 18:00',
+      requireDeposit: false
+    });
+    setActiveTab('configure-service');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openEditServiceModal = (svc) => {
+    setEditingServiceId(svc.id);
+    setConfigureStep(1);
+    setServiceForm({
+      name: svc.name || '',
+      category: svc.category || 'Session',
+      bookingModel: svc.bookingModel || 'Timed session',
+      subCategory: svc.subCategory || 'Surf',
+      durationOrTime: svc.durationOrTime || '',
+      suitableFor: svc.suitableFor || 'All levels',
+      price: svc.price !== undefined && svc.price !== null ? String(svc.price) : '',
+      unit: svc.unit || 'person',
+      tax: svc.tax || 'Included · 0%',
+      cancellation: svc.cancellation || 'Free until 24h before',
+      bookingCutoff: svc.bookingCutoff || '2 hours before start',
+      equipmentIncluded: svc.equipmentIncluded !== undefined ? Boolean(svc.equipmentIncluded) : true,
+      minAge: svc.minAge !== undefined && svc.minAge !== null ? String(svc.minAge) : '12',
+      collectExperienceAndEmergency: svc.collectExperienceAndEmergency !== undefined ? Boolean(svc.collectExperienceAndEmergency) : true,
+      coverUrl: svc.coverUrl || '',
+      availability: svc.availability || '',
+      capacity: svc.capacity !== undefined && svc.capacity !== null ? String(svc.capacity) : '8',
+      scheduleDays: svc.scheduleDays || 'Mon – Sun',
+      visibility: svc.visibility || 'Public',
+      description: svc.description || '',
+      servingStarts: svc.servingStarts || '08:00',
+      servingEnds: svc.servingEnds || '10:00',
+      dailyCapacity: svc.dailyCapacity !== undefined && svc.dailyCapacity !== null ? String(svc.dailyCapacity) : '20',
+      dietaryChoices: svc.dietaryChoices || 'Standard · Vegetarian · Vegan',
+      collectDietaryNotes: svc.collectDietaryNotes !== undefined ? Boolean(svc.collectDietaryNotes) : true,
+      allowStandalone: svc.allowStandalone !== undefined ? Boolean(svc.allowStandalone) : true,
+      stockAvailable: svc.stockAvailable !== undefined && svc.stockAvailable !== null ? String(svc.stockAvailable) : '10',
+      returnWindow: svc.returnWindow || 'Same day by 18:00',
+      requireDeposit: svc.requireDeposit !== undefined ? Boolean(svc.requireDeposit) : false
+    });
+    setActiveTab('configure-service');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleServiceSubmit = async (e, overrideVisibility = null) => {
+    if (e && e.preventDefault) e.preventDefault();
+    const cleanName = (serviceForm.name || '').trim();
+    if (!cleanName) {
+      setFeedback({ text: '⚠ Please enter a service name before saving.', type: 'error' });
+      return;
+    }
+
+    const finalVisibility = overrideVisibility || serviceForm.visibility || 'Public';
+    const cleanPrice = serviceForm.price === '' ? 0 : Number(serviceForm.price);
+    const isMealCat = serviceForm.category === 'Meals';
+    const isRentalCat = serviceForm.category === 'Rental';
+    const computedDuration = isMealCat && serviceForm.servingStarts && serviceForm.servingEnds
+      ? `${serviceForm.servingStarts}–${serviceForm.servingEnds}`
+      : (serviceForm.durationOrTime || '').trim();
+    const computedAvailability = (serviceForm.availability || '').trim() || (
+      finalVisibility === 'Draft'
+        ? 'Not scheduled'
+        : isMealCat && serviceForm.dailyCapacity
+          ? `Daily · ${serviceForm.dailyCapacity} meals`
+          : isRentalCat && serviceForm.stockAvailable
+            ? `${serviceForm.stockAvailable} available`
+            : 'Available'
+    );
+
+    const serviceObj = {
+      id: editingServiceId || `svc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName,
+      category: serviceForm.category || 'Session',
+      bookingModel: serviceForm.bookingModel || 'Timed session',
+      subCategory: (serviceForm.subCategory || '').trim() || 'Surf',
+      durationOrTime: computedDuration,
+      suitableFor: (serviceForm.suitableFor || '').trim(),
+      price: isNaN(cleanPrice) ? 0 : cleanPrice,
+      unit: (serviceForm.unit || 'person').trim() || 'person',
+      tax: (serviceForm.tax || '').trim() || 'Included · 0%',
+      cancellation: (serviceForm.cancellation || '').trim(),
+      bookingCutoff: (serviceForm.bookingCutoff || '').trim(),
+      equipmentIncluded: Boolean(serviceForm.equipmentIncluded),
+      minAge: (serviceForm.minAge || '').trim(),
+      collectExperienceAndEmergency: Boolean(serviceForm.collectExperienceAndEmergency),
+      coverUrl: (serviceForm.coverUrl || '').trim(),
+      availability: computedAvailability,
+      capacity: (serviceForm.capacity || '').trim(),
+      scheduleDays: (serviceForm.scheduleDays || '').trim(),
+      visibility: finalVisibility,
+      description: (serviceForm.description || '').trim(),
+      servingStarts: (serviceForm.servingStarts || '').trim(),
+      servingEnds: (serviceForm.servingEnds || '').trim(),
+      dailyCapacity: (serviceForm.dailyCapacity || '').trim(),
+      dietaryChoices: (serviceForm.dietaryChoices || '').trim(),
+      collectDietaryNotes: Boolean(serviceForm.collectDietaryNotes),
+      allowStandalone: Boolean(serviceForm.allowStandalone),
+      stockAvailable: (serviceForm.stockAvailable || '').trim(),
+      returnWindow: (serviceForm.returnWindow || '').trim(),
+      requireDeposit: Boolean(serviceForm.requireDeposit),
+      updatedAt: new Date().toISOString()
+    };
+
+    const updatedList = editingServiceId
+      ? catalogueServices.map(s => (s.id === editingServiceId ? serviceObj : s))
+      : [serviceObj, ...catalogueServices];
+
+    const ok = await saveCatalogueToServer(
+      updatedList,
+      finalVisibility === 'Draft'
+        ? '✓ Service saved as Draft!'
+        : editingServiceId
+          ? '✓ Service updated!'
+          : '✓ New service published to catalogue!'
+    );
+    if (ok) {
+      setActiveTab('catalogue');
+    }
+  };
+
+  const handleDeleteService = async (svcId) => {
+    const updatedList = catalogueServices.filter(s => s.id !== svcId);
+    await saveCatalogueToServer(updatedList, '✓ Service removed from catalogue.');
+  };
+
+  const getDefaultSlug = (nameStr) => {
+    return String(nameStr || 'surf-school')
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'surf-school';
+  };
+
+  const openPublishPageTab = () => {
+    const defaultSlug = getDefaultSlug(schoolName);
+    let saved = null;
+    if (schoolName) {
+      try {
+        const raw = localStorage.getItem(`athnex_booking_page_${schoolName}`);
+        if (raw) saved = JSON.parse(raw);
+      } catch (e) {}
+    }
+    setBookingPage(prev => ({
+      pageTitle: saved?.pageTitle || prev.pageTitle || schoolName || 'Surf Academy',
+      slug: saved?.slug || prev.slug || defaultSlug,
+      welcomeMessage: saved?.welcomeMessage || prev.welcomeMessage || 'Surf, learn and ride the best waves with us. Book your session online.',
+      visibility: saved?.visibility || prev.visibility || 'Public',
+      isPublished: saved?.isPublished !== undefined ? Boolean(saved.isPublished) : prev.isPublished
+    }));
+    setActiveTab('publish-page');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSaveBookingPage = (publishNow = true) => {
+    const nextCfg = {
+      ...bookingPage,
+      pageTitle: (bookingPage.pageTitle || schoolName || 'Surf Academy').trim(),
+      slug: getDefaultSlug(bookingPage.slug || bookingPage.pageTitle || schoolName),
+      welcomeMessage: (bookingPage.welcomeMessage || '').trim(),
+      isPublished: publishNow
+    };
+    setBookingPage(nextCfg);
+    if (schoolName) {
+      try {
+        localStorage.setItem(`athnex_booking_page_${schoolName}`, JSON.stringify(nextCfg));
+      } catch (e) {}
+    }
+    setFeedback({
+      text: publishNow ? '✓ Booking page published & share link ready!' : '✓ Booking page saved as Draft.',
+      type: 'success'
+    });
+    setTimeout(() => setFeedback({ text: '', type: '' }), 3500);
   };
 
   // Save Certificate Template specifically
@@ -2140,6 +2440,49 @@ const OurServices = () => {
               >
                 {saving ? '⏳ Saving...' : '✓ Save Poster Photo'}
               </button>
+            ) : activeTab === 'catalogue' ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={openPublishPageTab}
+                  style={{
+                    background: '#FFFFFF',
+                    color: '#0F172A',
+                    border: '1.5px solid #CBD5E1',
+                    borderRadius: '10px',
+                    padding: '10px 16px',
+                    fontSize: '13px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '7px'
+                  }}
+                >
+                  🌐 Publish & Share Page
+                </button>
+                <button
+                  type="button"
+                  onClick={openCreateServiceModal}
+                  style={{
+                    background: 'linear-gradient(135deg, #0D9488 0%, #059669 100%)',
+                    color: '#FFFFFF',
+                    border: 'none',
+                    borderRadius: '10px',
+                    padding: '10px 20px',
+                    fontSize: '13.5px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    boxShadow: '0 4px 14px rgba(13, 148, 136, 0.35)',
+                    transition: 'all 0.2s ease'
+                  }}
+                >
+                  + Create Service
+                </button>
+              </div>
             ) : null}
           </div>
         </div>
@@ -2402,6 +2745,126 @@ const OurServices = () => {
                   }}
                 >
                   <span>🖼️</span> Configure Story Poster Photo
+                </button>
+              </div>
+
+              {/* Option 3: Services Catalogue Menu Card */}
+              <div
+                className="os-menu-card"
+                onClick={() => setActiveTab('catalogue')}
+                style={{
+                  background: '#FFFFFF',
+                  borderRadius: '18px',
+                  padding: '24px',
+                  border: '1.5px solid #E2E8F0',
+                  boxShadow: '0 4px 18px rgba(0, 0, 0, 0.04)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  cursor: 'pointer',
+                  transition: 'all 0.2s ease',
+                  minWidth: 0
+                }}
+                onMouseOver={(e) => {
+                  e.currentTarget.style.borderColor = '#0D9488';
+                  e.currentTarget.style.transform = 'translateY(-3px)';
+                  e.currentTarget.style.boxShadow = '0 10px 28px rgba(13, 148, 136, 0.12)';
+                }}
+                onMouseOut={(e) => {
+                  e.currentTarget.style.borderColor = '#E2E8F0';
+                  e.currentTarget.style.transform = 'translateY(0)';
+                  e.currentTarget.style.boxShadow = '0 4px 18px rgba(0, 0, 0, 0.04)';
+                }}
+              >
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '14px' }}>
+                    <div style={{ width: '44px', height: '44px', borderRadius: '12px', background: '#F0FDFA', color: '#0D9488', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '22px' }}>
+                      📋
+                    </div>
+                    <span style={{ background: '#CCFBF1', color: '#0F766E', fontSize: '11px', fontWeight: 800, padding: '3px 10px', borderRadius: '999px', border: '1px solid #99F6E4' }}>
+                      {catalogueServices.length} SERVICES CONFIGURED
+                    </span>
+                  </div>
+
+                  <h3 style={{ margin: '0 0 6px 0', fontSize: '18px', fontWeight: 800, color: '#0F172A' }}>
+                    Services Catalogue
+                  </h3>
+                  <p style={{ margin: '0 0 16px 0', fontSize: '12.5px', color: '#64748B', lineHeight: 1.5 }}>
+                    Manage all your school offerings — sessions, rentals, meals, and add-ons — with INR pricing, availability, and visibility.
+                  </p>
+
+                  <div
+                    style={{
+                      background: 'linear-gradient(135deg, #F0FDFA 0%, #E6FFFA 100%)',
+                      borderRadius: '12px',
+                      padding: '14px 16px',
+                      border: '1.5px solid #99F6E4',
+                      marginBottom: '16px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '8px'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
+                      <span style={{ fontSize: '12px', fontWeight: 800, color: '#0F766E' }}>
+                        🏄 Offering Categories
+                      </span>
+                      <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#0D9488' }}>
+                        {catalogueServices.filter(s => s.visibility === 'Public').length} Public • {catalogueServices.filter(s => s.visibility === 'Draft').length} Draft
+                      </span>
+                    </div>
+
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                      {['Session', 'Rental', 'Meals', 'Add-ons'].map(cat => (
+                        <span
+                          key={cat}
+                          style={{
+                            background: '#FFFFFF',
+                            color: '#0F766E',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            padding: '4px 9px',
+                            borderRadius: '7px',
+                            border: '1px solid #CCFBF1'
+                          }}
+                        >
+                          {cat} ({catalogueServices.filter(s => s.category === cat).length})
+                        </span>
+                      ))}
+                    </div>
+
+                    <div style={{ fontSize: '11px', color: '#0D9488', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '5px', marginTop: '2px', fontWeight: 600 }}>
+                      <span>✓ INR Pricing</span>
+                      <span>•</span>
+                      <span>✓ Public / Unlisted / Draft</span>
+                      <span>•</span>
+                      <span>✓ Availability</span>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); setActiveTab('catalogue'); }}
+                  style={{
+                    width: '100%',
+                    background: '#0D9488',
+                    color: '#FFFFFF',
+                    border: 'none',
+                    borderRadius: '10px',
+                    padding: '12px',
+                    fontSize: '13.5px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '8px',
+                    boxShadow: '0 3px 10px rgba(13, 148, 136, 0.25)',
+                    transition: 'all 0.15s ease'
+                  }}
+                >
+                  <span>📋</span> Open Services Catalogue →
                 </button>
               </div>
             </div>
@@ -5298,8 +5761,1290 @@ const OurServices = () => {
           </div>
         </div>
       )}
+        {/* ══════════════════════════════════════════════════════════════════════
+            TAB 3: SERVICES CATALOGUE (Sessions, Rentals, Meals, Add-ons)
+        ══════════════════════════════════════════════════════════════════════ */}
+        {activeTab === 'catalogue' && (() => {
+          const totalCount = catalogueServices.length;
+          const publishedCount = catalogueServices.filter(s => s.visibility === 'Public' || s.visibility === 'Unlisted').length;
+          const activeAvailCount = catalogueServices.filter(s => s.visibility !== 'Draft' && s.availability && s.availability.toLowerCase() !== 'not scheduled').length;
+          const needsAttentionCount = catalogueServices.filter(s => s.visibility === 'Draft').length;
+
+          const q = catalogueSearch.trim().toLowerCase();
+          const filteredCatalogue = catalogueServices.filter(s => {
+            if (catalogueCategoryFilter !== 'All' && s.category !== catalogueCategoryFilter) return false;
+            if (!q) return true;
+            return [s.name, s.category, s.durationOrTime, s.availability, s.visibility, s.description]
+              .filter(Boolean)
+              .join(' ')
+              .toLowerCase()
+              .includes(q);
+          });
+
+          const getCategoryStyle = (cat) => {
+            if (cat === 'Session') return { bg: '#CCFBF1', color: '#0F766E' };
+            if (cat === 'Rental') return { bg: '#E0F2FE', color: '#0369A1' };
+            if (cat === 'Meals') return { bg: '#FEF3C7', color: '#B45309' };
+            return { bg: '#EDE9FE', color: '#6D28D9' };
+          };
+
+          const getVisibilityStyle = (vis) => {
+            if (vis === 'Public') return { bg: '#ECFDF5', color: '#059669', border: '#A7F3D0' };
+            if (vis === 'Unlisted') return { bg: '#EFF6FF', color: '#1D4ED8', border: '#BFDBFE' };
+            return { bg: '#FFFBEB', color: '#B45309', border: '#FDE68A' };
+          };
+
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+              {/* Breadcrumb + Back */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('menu')}
+                    style={{
+                      background: '#FFFFFF',
+                      border: '1.5px solid #E2E8F0',
+                      borderRadius: '10px',
+                      padding: '8px 14px',
+                      fontSize: '13px',
+                      fontWeight: 700,
+                      color: '#0F172A',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    ← Back to Services Menu
+                  </button>
+                  <span style={{ fontSize: '13px', fontWeight: 700, color: '#64748B' }}>
+                    <span style={{ cursor: 'pointer', color: '#0D9488' }} onClick={() => setActiveTab('menu')}>Our Services</span>
+                    {' / '}
+                    <span style={{ color: '#0F172A' }}>Services Catalogue</span>
+                  </span>
+                </div>
+              </div>
+
+              {/* 4 KPI Summary Cards */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '14px' }}>
+                <div style={{ background: '#FFFFFF', borderRadius: '14px', padding: '18px 20px', border: '1.5px solid #E2E8F0' }}>
+                  <div style={{ fontSize: '26px', fontWeight: 900, color: '#0F172A' }}>{totalCount}</div>
+                  <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#64748B', marginTop: '4px' }}>Services</div>
+                </div>
+                <div style={{ background: '#FFFFFF', borderRadius: '14px', padding: '18px 20px', border: '1.5px solid #E2E8F0' }}>
+                  <div style={{ fontSize: '26px', fontWeight: 900, color: '#0D9488' }}>{publishedCount}</div>
+                  <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#64748B', marginTop: '4px' }}>Published</div>
+                </div>
+                <div style={{ background: '#FFFFFF', borderRadius: '14px', padding: '18px 20px', border: '1.5px solid #E2E8F0' }}>
+                  <div style={{ fontSize: '26px', fontWeight: 900, color: '#0369A1' }}>{activeAvailCount}</div>
+                  <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#64748B', marginTop: '4px' }}>Active Availability</div>
+                </div>
+                <div style={{ background: '#FFFFFF', borderRadius: '14px', padding: '18px 20px', border: '1.5px solid #E2E8F0' }}>
+                  <div style={{ fontSize: '26px', fontWeight: 900, color: needsAttentionCount > 0 ? '#D97706' : '#0F172A' }}>{needsAttentionCount}</div>
+                  <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#64748B', marginTop: '4px' }}>Needs Attention (Draft)</div>
+                </div>
+              </div>
+
+              {/* Catalogue Card: Filter Tabs + Search + Table */}
+              <div style={{ background: '#FFFFFF', borderRadius: '18px', border: '1.5px solid #E2E8F0', boxShadow: '0 4px 18px rgba(0, 0, 0, 0.04)', overflow: 'hidden' }}>
+                <div style={{ padding: '16px 22px', borderBottom: '1px solid #E2E8F0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    {['All', 'Session', 'Rental', 'Meals', 'Add-ons'].map(cat => {
+                      const active = catalogueCategoryFilter === cat;
+                      const label = cat === 'All' ? 'All services' : cat;
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setCatalogueCategoryFilter(cat)}
+                          style={{
+                            padding: '7px 14px',
+                            borderRadius: '9px',
+                            border: active ? '1.5px solid #0D9488' : '1px solid #E2E8F0',
+                            background: active ? '#F0FDFA' : '#FFFFFF',
+                            color: active ? '#0F766E' : '#475569',
+                            fontSize: '12.5px',
+                            fontWeight: 700,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <input
+                    type="text"
+                    value={catalogueSearch}
+                    onChange={(e) => setCatalogueSearch(e.target.value)}
+                    placeholder="Search services..."
+                    style={{
+                      padding: '8px 14px',
+                      borderRadius: '10px',
+                      border: '1px solid #CBD5E1',
+                      fontSize: '13px',
+                      minWidth: '220px',
+                      outline: 'none'
+                    }}
+                  />
+                </div>
+
+                {filteredCatalogue.length === 0 ? (
+                  <div style={{ padding: '48px 20px', textAlign: 'center', color: '#64748B' }}>
+                    <div style={{ fontSize: '34px', marginBottom: '8px' }}>📋</div>
+                    <div style={{ fontSize: '15px', fontWeight: 700, color: '#0F172A' }}>No services in this view yet</div>
+                    <div style={{ fontSize: '13px', marginTop: '4px', marginBottom: '16px' }}>
+                      Add your surf sessions, board rentals, meals, or add-ons to build your school catalogue.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={openCreateServiceModal}
+                      style={{
+                        background: '#0D9488',
+                        color: '#FFFFFF',
+                        border: 'none',
+                        borderRadius: '10px',
+                        padding: '10px 18px',
+                        fontSize: '13px',
+                        fontWeight: 800,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      + Create First Service
+                    </button>
+                  </div>
+                ) : (
+                  <div style={{ overflowX: 'auto' }}>
+                    <table style={{ width: '100%', minWidth: '720px', borderCollapse: 'collapse', textAlign: 'left' }}>
+                      <thead>
+                        <tr style={{ background: '#F8FAFC', borderBottom: '1px solid #E2E8F0', fontSize: '11px', fontWeight: 800, color: '#64748B', textTransform: 'uppercase' }}>
+                          <th style={{ padding: '13px 22px' }}>Service / Type</th>
+                          <th style={{ padding: '13px 16px' }}>Price · INR</th>
+                          <th style={{ padding: '13px 16px' }}>Availability</th>
+                          <th style={{ padding: '13px 16px' }}>Visibility</th>
+                          <th style={{ padding: '13px 22px', textAlign: 'right' }}>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredCatalogue.map((svc) => {
+                          const catStyle = getCategoryStyle(svc.category);
+                          const visStyle = getVisibilityStyle(svc.visibility);
+                          const isDraft = svc.visibility === 'Draft';
+                          return (
+                            <tr key={svc.id} style={{ borderBottom: '1px solid #F1F5F9' }}>
+                              <td style={{ padding: '14px 22px' }}>
+                                <span style={{
+                                  display: 'inline-block',
+                                  padding: '2px 9px',
+                                  borderRadius: '999px',
+                                  fontSize: '11px',
+                                  fontWeight: 800,
+                                  background: catStyle.bg,
+                                  color: catStyle.color,
+                                  marginBottom: '5px'
+                                }}>
+                                  {svc.category}
+                                </span>
+                                <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A' }}>
+                                  {svc.name}{svc.durationOrTime ? ` · ${svc.durationOrTime}` : ''}
+                                </div>
+                                {svc.description && (
+                                  <div style={{ fontSize: '12px', color: '#64748B', marginTop: '2px' }}>{svc.description}</div>
+                                )}
+                              </td>
+                              <td style={{ padding: '14px 16px', fontSize: '13.5px', fontWeight: 700, color: '#0F172A', whiteSpace: 'nowrap' }}>
+                                ₹{Number(svc.price || 0).toLocaleString('en-IN')} / {svc.unit || 'person'}
+                              </td>
+                              <td style={{ padding: '14px 16px', fontSize: '13px', color: '#334155' }}>
+                                {svc.availability || (isDraft ? 'Not scheduled' : 'Available')}
+                              </td>
+                              <td style={{ padding: '14px 16px' }}>
+                                <span style={{
+                                  display: 'inline-block',
+                                  padding: '3px 10px',
+                                  borderRadius: '999px',
+                                  fontSize: '11.5px',
+                                  fontWeight: 800,
+                                  background: visStyle.bg,
+                                  color: visStyle.color,
+                                  border: `1px solid ${visStyle.border}`
+                                }}>
+                                  {svc.visibility || 'Public'}
+                                </span>
+                              </td>
+                              <td style={{ padding: '14px 22px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditServiceModal(svc)}
+                                  style={{
+                                    background: isDraft ? '#FFFBEB' : '#F8FAFC',
+                                    color: isDraft ? '#B45309' : '#0F172A',
+                                    border: `1px solid ${isDraft ? '#FDE68A' : '#CBD5E1'}`,
+                                    borderRadius: '8px',
+                                    padding: '6px 12px',
+                                    fontSize: '12.5px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    marginRight: '8px'
+                                  }}
+                                >
+                                  {isDraft ? 'Finish setup →' : 'Edit →'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteService(svc.id)}
+                                  disabled={savingServices}
+                                  title="Delete service"
+                                  style={{
+                                    background: '#FFF1F2',
+                                    color: '#DC2626',
+                                    border: '1px solid #FECDD3',
+                                    borderRadius: '8px',
+                                    padding: '6px 10px',
+                                    fontSize: '12px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  🗑
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Visibility Legend Strip */}
+              <div style={{
+                background: '#F0FDFA',
+                border: '1px solid #99F6E4',
+                borderRadius: '12px',
+                padding: '12px 18px',
+                fontSize: '12.5px',
+                fontWeight: 700,
+                color: '#0F766E'
+              }}>
+                Public = visible on your landing page · Unlisted = direct link only · Draft = not bookable
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* ══════════════════════════════════════════════════════════════════════
+            TAB 4: CONFIGURE A SERVICE (3-Step Wizard + Live Customer Preview)
+        ══════════════════════════════════════════════════════════════════════ */}
+        {activeTab === 'configure-service' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+            {/* Top Breadcrumb + Back */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('catalogue')}
+                  style={{
+                    background: '#FFFFFF',
+                    border: '1.5px solid #E2E8F0',
+                    borderRadius: '10px',
+                    padding: '8px 14px',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    color: '#0F172A',
+                    cursor: 'pointer'
+                  }}
+                >
+                  ← Back to Catalogue
+                </button>
+                <span style={{ fontSize: '13px', fontWeight: 700, color: '#64748B' }}>
+                  <span style={{ cursor: 'pointer', color: '#0D9488' }} onClick={() => setActiveTab('menu')}>Our Services</span>
+                  {' / '}
+                  <span style={{ cursor: 'pointer', color: '#0D9488' }} onClick={() => setActiveTab('catalogue')}>Services Catalogue</span>
+                  {' / '}
+                  <span style={{ color: '#0F172A' }}>{editingServiceId ? (serviceForm.name || 'Edit Service') : 'Configure New Service'}</span>
+                </span>
+              </div>
+            </div>
+
+            {/* 3-Step Stepper Pill Bar */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', background: '#FFFFFF', padding: '12px 18px', borderRadius: '14px', border: '1.5px solid #E2E8F0' }}>
+              {[
+                { num: 1, label: '1. Service details' },
+                { num: 2, label: '2. Schedule & capacity' },
+                { num: 3, label: '3. Publish' }
+              ].map((st, idx) => {
+                const isCurrent = configureStep === st.num;
+                const isCompleted = configureStep > st.num;
+                return (
+                  <React.Fragment key={st.num}>
+                    <button
+                      type="button"
+                      onClick={() => setConfigureStep(st.num)}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        padding: '7px 14px',
+                        borderRadius: '999px',
+                        border: isCurrent ? '1.5px solid #0D9488' : '1px solid #E2E8F0',
+                        background: isCurrent ? '#F0FDFA' : isCompleted ? '#ECFDF5' : '#F8FAFC',
+                        color: isCurrent ? '#0F766E' : isCompleted ? '#059669' : '#64748B',
+                        fontSize: '12.5px',
+                        fontWeight: 800,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {isCompleted ? '✓ ' : ''}{st.label}
+                    </button>
+                    {idx < 2 && <span style={{ color: '#94A3B8', fontWeight: 700 }}>→</span>}
+                  </React.Fragment>
+                );
+              })}
+            </div>
+
+            {/* Two-Column Layout: Left Form + Right Customer Preview & Rules */}
+            <div className="os-configure-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.45fr) minmax(0, 1fr)', gap: '22px', alignItems: 'start' }}>
+              {/* Left Form Card */}
+              <form
+                onSubmit={(e) => handleServiceSubmit(e)}
+                style={{
+                  background: '#FFFFFF',
+                  borderRadius: '18px',
+                  border: '1.5px solid #E2E8F0',
+                  boxShadow: '0 4px 18px rgba(0, 0, 0, 0.04)',
+                  padding: '24px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '16px'
+                }}
+              >
+                {configureStep === 1 && (
+                  <>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                      <h2 style={{ margin: 0, fontSize: '19px', fontWeight: 800, color: '#0F172A' }}>Service details</h2>
+                      <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#0D9488' }}>Step 1 of 3</span>
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Service type *</label>
+                      <select
+                        value={serviceForm.category}
+                        onChange={(e) => {
+                          const cat = e.target.value;
+                          setServiceForm(prev => ({
+                            ...prev,
+                            category: cat,
+                            bookingModel: cat === 'Meals' ? 'Meal window' : cat === 'Rental' ? 'Daily rental' : cat === 'Add-ons' ? 'Add-on item' : 'Timed session',
+                            unit: cat === 'Rental' ? 'day' : cat === 'Add-ons' ? 'item' : 'person'
+                          }));
+                        }}
+                        style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', background: '#FFFFFF', color: '#0F172A', fontWeight: 600 }}
+                      >
+                        <option value="Session">Session</option>
+                        <option value="Rental">Rental</option>
+                        <option value="Meals">Meals</option>
+                        <option value="Add-ons">Add-ons</option>
+                      </select>
+                      <div style={{ fontSize: '11.5px', color: '#0D9488', marginTop: '5px', fontWeight: 600 }}>
+                        Choose a label: Session · Rental · Meals · Add-ons · Prices use INR (₹).
+                      </div>
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Service name *</label>
+                      <input
+                        type="text"
+                        required
+                        value={serviceForm.name}
+                        onChange={(e) => setServiceForm(prev => ({ ...prev, name: e.target.value }))}
+                        placeholder={
+                          serviceForm.category === 'Meals'
+                            ? 'e.g., Breakfast, Lunch, Dinner'
+                            : serviceForm.category === 'Rental'
+                              ? 'e.g., Surfboard Rental, Wetsuit Rental'
+                              : serviceForm.category === 'Add-ons'
+                                ? 'e.g., Ice Bath, Video Analysis'
+                                : 'e.g., Surf Session, Yoga Session'
+                        }
+                        style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
+                      />
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Description</label>
+                      <textarea
+                        rows={2}
+                        value={serviceForm.description}
+                        onChange={(e) => setServiceForm(prev => ({ ...prev, description: e.target.value }))}
+                        placeholder={
+                          serviceForm.category === 'Meals'
+                            ? 'Freshly prepared surfer meal with vegetarian and vegan options.'
+                            : serviceForm.category === 'Rental'
+                              ? 'Quality surfboards and gear maintained daily for all wave conditions.'
+                              : serviceForm.category === 'Add-ons'
+                                ? 'Optional recovery or coaching add-on to pair with any session.'
+                                : 'Catch your first wave or build your confidence with a small-group lesson. Board, wetsuit and insurance included.'
+                        }
+                        style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box', resize: 'vertical', fontFamily: 'inherit' }}
+                      />
+                    </div>
+
+                    {serviceForm.category === 'Session' && (
+                      <>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Booking model</label>
+                            <select
+                              value={serviceForm.bookingModel}
+                              onChange={(e) => setServiceForm(prev => ({ ...prev, bookingModel: e.target.value }))}
+                              style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', background: '#FFFFFF' }}
+                            >
+                              <option value="Timed session">Timed session</option>
+                              <option value="Private coaching">Private coaching</option>
+                              <option value="Group course">Group course</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Category tag</label>
+                            <input
+                              type="text"
+                              value={serviceForm.subCategory}
+                              onChange={(e) => setServiceForm(prev => ({ ...prev, subCategory: e.target.value }))}
+                              placeholder="e.g., Surf, Yoga"
+                              style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
+                            />
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Duration</label>
+                            <input
+                              type="text"
+                              value={serviceForm.durationOrTime}
+                              onChange={(e) => setServiceForm(prev => ({ ...prev, durationOrTime: e.target.value }))}
+                              placeholder="e.g., 120 minutes"
+                              style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
+                            />
+                          </div>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Suitable for</label>
+                            <input
+                              type="text"
+                              value={serviceForm.suitableFor}
+                              onChange={(e) => setServiceForm(prev => ({ ...prev, suitableFor: e.target.value }))}
+                              placeholder="e.g., Beginner & Intermediate"
+                              style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
+                            />
+                          </div>
+                        </div>
+                      </>
+                    )}
+
+                    {serviceForm.category === 'Add-ons' && (
+                      <div>
+                        <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Duration (Optional)</label>
+                        <input
+                          type="text"
+                          value={serviceForm.durationOrTime}
+                          onChange={(e) => setServiceForm(prev => ({ ...prev, durationOrTime: e.target.value }))}
+                          placeholder="e.g., 30 minutes"
+                          style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
+                        />
+                      </div>
+                    )}
+
+                    <div style={{ display: 'grid', gridTemplateColumns: serviceForm.category === 'Meals' ? '1fr 1fr' : '1fr 1fr 1fr', gap: '12px' }}>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                          {serviceForm.category === 'Meals' ? 'Price per person / meal · INR (₹)' : 'Price · INR (₹)'}
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={serviceForm.price}
+                          onChange={(e) => setServiceForm(prev => ({ ...prev, price: e.target.value }))}
+                          placeholder="e.g., 1500"
+                          style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
+                        />
+                      </div>
+                      {serviceForm.category !== 'Meals' && (
+                        <div>
+                          <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Charge per</label>
+                          <select
+                            value={serviceForm.unit}
+                            onChange={(e) => setServiceForm(prev => ({ ...prev, unit: e.target.value }))}
+                            style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', background: '#FFFFFF' }}
+                          >
+                            {serviceForm.category === 'Rental' ? (
+                              <>
+                                <option value="day">Day</option>
+                                <option value="hour">Hour</option>
+                                <option value="item">Item</option>
+                              </>
+                            ) : serviceForm.category === 'Add-ons' ? (
+                              <>
+                                <option value="item">Item</option>
+                                <option value="person">Person</option>
+                                <option value="session">Session</option>
+                              </>
+                            ) : (
+                              <>
+                                <option value="person">Person</option>
+                                <option value="session">Session</option>
+                              </>
+                            )}
+                          </select>
+                        </div>
+                      )}
+                      <div>
+                        <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Tax</label>
+                        <select
+                          value={serviceForm.tax}
+                          onChange={(e) => setServiceForm(prev => ({ ...prev, tax: e.target.value }))}
+                          style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', background: '#FFFFFF' }}
+                        >
+                          <option value="Included · 0%">Included · 0%</option>
+                          <option value="GST 5%">GST 5%</option>
+                          <option value="GST 12%">GST 12%</option>
+                          <option value="GST 18%">GST 18%</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {serviceForm.category !== 'Meals' && (
+                      <div style={{ display: 'grid', gridTemplateColumns: serviceForm.category === 'Session' ? '1fr 1fr' : '1fr', gap: '12px' }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Cancellation</label>
+                          <input
+                            type="text"
+                            value={serviceForm.cancellation}
+                            onChange={(e) => setServiceForm(prev => ({ ...prev, cancellation: e.target.value }))}
+                            placeholder="e.g., Free until 24h before"
+                            style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
+                          />
+                        </div>
+                        {serviceForm.category === 'Session' && (
+                          <div>
+                            <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Booking cutoff</label>
+                            <input
+                              type="text"
+                              value={serviceForm.bookingCutoff}
+                              onChange={(e) => setServiceForm(prev => ({ ...prev, bookingCutoff: e.target.value }))}
+                              placeholder="e.g., 2 hours before start"
+                              style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {serviceForm.category === 'Meals' && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '14px', background: '#FFFBEB', borderRadius: '12px', border: '1px solid #FDE68A' }}>
+                        <div style={{ fontSize: '12px', fontWeight: 800, color: '#B45309', textTransform: 'uppercase' }}>
+                          Meal Service Configuration
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Serving starts</label>
+                            <input
+                              type="time"
+                              value={serviceForm.servingStarts}
+                              onChange={(e) => setServiceForm(prev => ({ ...prev, servingStarts: e.target.value }))}
+                              style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                            />
+                          </div>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Serving ends</label>
+                            <input
+                              type="time"
+                              value={serviceForm.servingEnds}
+                              onChange={(e) => setServiceForm(prev => ({ ...prev, servingEnds: e.target.value }))}
+                              style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                            />
+                          </div>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Daily capacity (meals)</label>
+                            <input
+                              type="number"
+                              min="1"
+                              value={serviceForm.dailyCapacity}
+                              onChange={(e) => setServiceForm(prev => ({ ...prev, dailyCapacity: e.target.value }))}
+                              style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                            />
+                          </div>
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Dietary choices</label>
+                            <input
+                              type="text"
+                              value={serviceForm.dietaryChoices}
+                              onChange={(e) => setServiceForm(prev => ({ ...prev, dietaryChoices: e.target.value }))}
+                              placeholder="e.g., Standard · Vegetarian · Vegan"
+                              style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                            />
+                          </div>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Booking & cancellation cutoff</label>
+                            <input
+                              type="text"
+                              value={serviceForm.bookingCutoff}
+                              onChange={(e) => setServiceForm(prev => ({ ...prev, bookingCutoff: e.target.value }))}
+                              placeholder="e.g., 18:00 the day before"
+                              style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                            />
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px' }}>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 600, color: '#0F172A', cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={serviceForm.collectDietaryNotes}
+                              onChange={(e) => setServiceForm(prev => ({ ...prev, collectDietaryNotes: e.target.checked }))}
+                              style={{ accentColor: '#0D9488' }}
+                            />
+                            Collect allergies and dietary notes
+                          </label>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 600, color: '#0F172A', cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={serviceForm.allowStandalone}
+                              onChange={(e) => setServiceForm(prev => ({ ...prev, allowStandalone: e.target.checked }))}
+                              style={{ accentColor: '#0D9488' }}
+                            />
+                            Allow standalone bookings
+                          </label>
+                        </div>
+                      </div>
+                    )}
+
+                    {serviceForm.category === 'Rental' && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '14px', background: '#F0F9FF', borderRadius: '12px', border: '1px solid #BAE6FD' }}>
+                        <div style={{ fontSize: '12px', fontWeight: 800, color: '#0369A1', textTransform: 'uppercase' }}>
+                          Rental Equipment Configuration
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Stock available</label>
+                            <input
+                              type="number"
+                              min="1"
+                              value={serviceForm.stockAvailable}
+                              onChange={(e) => setServiceForm(prev => ({ ...prev, stockAvailable: e.target.value }))}
+                              style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                            />
+                          </div>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Return window</label>
+                            <input
+                              type="text"
+                              value={serviceForm.returnWindow}
+                              onChange={(e) => setServiceForm(prev => ({ ...prev, returnWindow: e.target.value }))}
+                              placeholder="e.g., Same day by 18:00"
+                              style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                            />
+                          </div>
+                        </div>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 600, color: '#0F172A', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={serviceForm.requireDeposit}
+                            onChange={(e) => setServiceForm(prev => ({ ...prev, requireDeposit: e.target.checked }))}
+                            style={{ accentColor: '#0D9488' }}
+                          />
+                          Require security deposit / ID at pickup
+                        </label>
+                      </div>
+                    )}
+
+                    {serviceForm.category === 'Session' && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', padding: '10px 14px', background: '#F8FAFC', borderRadius: '10px', border: '1px solid #E2E8F0', alignItems: 'center' }}>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 600, color: '#0F172A', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={serviceForm.equipmentIncluded}
+                          onChange={(e) => setServiceForm(prev => ({ ...prev, equipmentIncluded: e.target.checked }))}
+                          style={{ accentColor: '#0D9488' }}
+                        />
+                        Equipment included
+                      </label>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 600, color: '#0F172A' }}>
+                        Minimum age:
+                        <input
+                          type="number"
+                          min="0"
+                          value={serviceForm.minAge}
+                          onChange={(e) => setServiceForm(prev => ({ ...prev, minAge: e.target.value }))}
+                          style={{ width: '56px', padding: '4px 6px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px' }}
+                        />
+                      </label>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 600, color: '#0F172A', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={serviceForm.collectExperienceAndEmergency}
+                          onChange={(e) => setServiceForm(prev => ({ ...prev, collectExperienceAndEmergency: e.target.checked }))}
+                          style={{ accentColor: '#0D9488' }}
+                        />
+                        Collect experience level & emergency contact
+                      </label>
+                    </div>
+                    )}
+                  </>
+                )}
+
+                {configureStep === 2 && (
+                  <>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                      <h2 style={{ margin: 0, fontSize: '19px', fontWeight: 800, color: '#0F172A' }}>Schedule & capacity</h2>
+                      <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#0D9488' }}>Step 2 of 3</span>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Availability Label</label>
+                        <input
+                          type="text"
+                          value={serviceForm.availability}
+                          onChange={(e) => setServiceForm(prev => ({ ...prev, availability: e.target.value }))}
+                          placeholder="e.g., 12 upcoming, Daily · 20 meals"
+                          style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Max Capacity / Spots</label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={serviceForm.capacity}
+                          onChange={(e) => setServiceForm(prev => ({ ...prev, capacity: e.target.value }))}
+                          placeholder="e.g., 8"
+                          style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Operating Days / Windows</label>
+                      <input
+                        type="text"
+                        value={serviceForm.scheduleDays}
+                        onChange={(e) => setServiceForm(prev => ({ ...prev, scheduleDays: e.target.value }))}
+                        placeholder="e.g., Mon – Sun · 06:30 AM, 08:30 AM"
+                        style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
+                      />
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Cover Image URL (Optional)</label>
+                      <input
+                        type="text"
+                        value={serviceForm.coverUrl}
+                        onChange={(e) => setServiceForm(prev => ({ ...prev, coverUrl: e.target.value }))}
+                        placeholder="Leave blank to use your academy poster photo"
+                        style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
+                      />
+                    </div>
+                  </>
+                )}
+
+                {configureStep === 3 && (
+                  <>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                      <h2 style={{ margin: 0, fontSize: '19px', fontWeight: 800, color: '#0F172A' }}>Publish & visibility</h2>
+                      <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#0D9488' }}>Step 3 of 3</span>
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                      {[
+                        { val: 'Public', title: 'Public', desc: 'Visible on your landing page & open for booking.' },
+                        { val: 'Unlisted', title: 'Unlisted', desc: 'Accessible via direct link only, hidden from public directory.' },
+                        { val: 'Draft', title: 'Draft', desc: 'Not bookable yet — appears under Needs Attention in catalogue.' }
+                      ].map(opt => {
+                        const selected = serviceForm.visibility === opt.val;
+                        return (
+                          <label
+                            key={opt.val}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'flex-start',
+                              gap: '10px',
+                              padding: '12px 14px',
+                              borderRadius: '12px',
+                              border: selected ? '1.5px solid #0D9488' : '1px solid #E2E8F0',
+                              background: selected ? '#F0FDFA' : '#FFFFFF',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            <input
+                              type="radio"
+                              name="service_visibility"
+                              checked={selected}
+                              onChange={() => setServiceForm(prev => ({ ...prev, visibility: opt.val }))}
+                              style={{ marginTop: '3px', accentColor: '#0D9488' }}
+                            />
+                            <div>
+                              <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#0F172A' }}>{opt.title}</div>
+                              <div style={{ fontSize: '12px', color: '#64748B' }}>{opt.desc}</div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+
+                    <div style={{ padding: '14px', borderRadius: '12px', background: '#F8FAFC', border: '1px solid #E2E8F0', fontSize: '12.5px', color: '#334155', lineHeight: 1.6 }}>
+                      <strong>Summary:</strong> {serviceForm.name || 'Untitled Service'} ({serviceForm.category}) • ₹{Number(serviceForm.price || 0).toLocaleString('en-IN')} / {serviceForm.unit} • {serviceForm.availability || 'Available'} • Capacity: {serviceForm.capacity || '8'}
+                    </div>
+                  </>
+                )}
+
+                {/* Bottom Action Footer */}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', paddingTop: '10px', borderTop: '1px solid #E2E8F0' }}>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    {configureStep > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setConfigureStep(s => s - 1)}
+                        style={{ padding: '10px 16px', borderRadius: '10px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#0F172A', fontWeight: 700, fontSize: '13px', cursor: 'pointer' }}
+                      >
+                        ← Back
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={savingServices}
+                      onClick={(e) => handleServiceSubmit(e, 'Draft')}
+                      style={{ padding: '10px 16px', borderRadius: '10px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#334155', fontWeight: 700, fontSize: '13px', cursor: savingServices ? 'not-allowed' : 'pointer' }}
+                    >
+                      Save draft
+                    </button>
+                  </div>
+
+                  {configureStep < 3 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (configureStep === 1 && !(serviceForm.name || '').trim()) {
+                          setFeedback({ text: '⚠ Please enter a service name first.', type: 'error' });
+                          return;
+                        }
+                        setConfigureStep(s => s + 1);
+                      }}
+                      style={{ padding: '10px 22px', borderRadius: '10px', border: 'none', background: '#0D9488', color: '#FFFFFF', fontWeight: 800, fontSize: '13.5px', cursor: 'pointer', boxShadow: '0 4px 12px rgba(13, 148, 136, 0.25)' }}
+                    >
+                      {configureStep === 1 ? 'Continue to schedule →' : 'Continue to publish →'}
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={savingServices}
+                      style={{ padding: '10px 22px', borderRadius: '10px', border: 'none', background: 'linear-gradient(135deg, #0D9488 0%, #059669 100%)', color: '#FFFFFF', fontWeight: 800, fontSize: '13.5px', cursor: savingServices ? 'not-allowed' : 'pointer', boxShadow: '0 4px 14px rgba(13, 148, 136, 0.35)' }}
+                    >
+                      {savingServices ? 'Saving...' : editingServiceId ? 'Save & Update Service' : '✓ Publish Service'}
+                    </button>
+                  )}
+                </div>
+              </form>
+
+              {/* Right Column: Live Customer Preview + Different Service Rules */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                {/* Customer Preview Card */}
+                <div style={{ background: '#0F172A', borderRadius: '18px', padding: '18px', color: '#FFFFFF', boxShadow: '0 12px 28px rgba(15, 23, 42, 0.18)' }}>
+                  <div style={{ fontSize: '10.5px', fontWeight: 800, letterSpacing: '0.08em', color: '#5EEAD4', textTransform: 'uppercase', marginBottom: '12px' }}>
+                    {(serviceForm.category || 'SESSION').toUpperCase()} · CUSTOMER PREVIEW
+                  </div>
+                  <div
+                    style={{
+                      height: '155px',
+                      borderRadius: '12px',
+                      backgroundImage: `url(${serviceForm.coverUrl || posterUrl || '/surf-milestone-bg.jpg'})`,
+                      backgroundSize: 'cover',
+                      backgroundPosition: 'center',
+                      border: '1px solid rgba(255,255,255,0.14)',
+                      marginBottom: '14px'
+                    }}
+                  />
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                    <div style={{ fontSize: '18px', fontWeight: 800 }}>
+                      {serviceForm.name || 'Surf Session'}
+                    </div>
+                    <span style={{ fontSize: '10.5px', fontWeight: 800, padding: '3px 9px', borderRadius: '999px', background: 'rgba(45, 212, 191, 0.16)', color: '#5EEAD4', border: '1px solid rgba(45, 212, 191, 0.35)' }}>
+                      {serviceForm.visibility}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '12.5px', color: '#CBD5E1', marginTop: '6px' }}>
+                    {serviceForm.category === 'Meals'
+                      ? `${serviceForm.servingStarts || '08:00'}–${serviceForm.servingEnds || '10:00'} · ${serviceForm.dailyCapacity || '20'} meals/day`
+                      : serviceForm.category === 'Rental'
+                        ? `${serviceForm.durationOrTime || 'Full day'} · ${serviceForm.stockAvailable || '10'} in stock`
+                        : `${serviceForm.durationOrTime || '120 minutes'}${serviceForm.equipmentIncluded ? ' · Equipment included' : ''}`}
+                  </div>
+                  <div style={{ fontSize: '14px', fontWeight: 800, color: '#FFFFFF', marginTop: '6px' }}>
+                    From ₹{Number(serviceForm.price || 0).toLocaleString('en-IN')} / {serviceForm.unit || 'person'}
+                  </div>
+                  {(serviceForm.suitableFor || serviceForm.cancellation) && (
+                    <div style={{ fontSize: '11.5px', color: '#94A3B8', marginTop: '10px', paddingTop: '10px', borderTop: '1px solid rgba(255,255,255,0.1)' }}>
+                      {serviceForm.suitableFor ? `Suitable for: ${serviceForm.suitableFor}` : ''}
+                      {serviceForm.suitableFor && serviceForm.cancellation ? ' • ' : ''}
+                      {serviceForm.cancellation || ''}
+                    </div>
+                  )}
+                </div>
+
+                {/* Different Service Rules Reference Card */}
+                <div style={{ background: '#F8FAFC', borderRadius: '16px', padding: '18px', border: '1.5px solid #E2E8F0' }}>
+                  <div style={{ fontSize: '14.5px', fontWeight: 800, color: '#0F172A', marginBottom: '12px' }}>
+                    Different service? Different rules.
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '12px', color: '#475569', lineHeight: 1.5 }}>
+                    <div>
+                      <strong style={{ color: '#0F172A', display: 'block' }}>Session</strong>
+                      Charge per person or session. Set duration, coach capacity, and booking cutoff.
+                    </div>
+                    <div>
+                      <strong style={{ color: '#0F172A', display: 'block' }}>Rental</strong>
+                      Charge per item / hour / day. Set equipment stock and return windows.
+                    </div>
+                    <div>
+                      <strong style={{ color: '#0F172A', display: 'block' }}>Meals</strong>
+                      Charge per person / meal. Set serving windows (e.g., 08:00–10:00) and daily quantity.
+                    </div>
+                    <div>
+                      <strong style={{ color: '#0F172A', display: 'block' }}>Add-ons</strong>
+                      Label extras such as ice baths or video analysis with their own pricing and capacity.
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ══════════════════════════════════════════════════════════════════════
+            TAB 5: PUBLISH & SHARE BOOKING PAGE
+        ══════════════════════════════════════════════════════════════════════ */}
+        {activeTab === 'publish-page' && (() => {
+          const publicServices = catalogueServices.filter(s => s.visibility === 'Public' || s.visibility === 'Unlisted');
+          const cleanSlug = getDefaultSlug(bookingPage.slug || bookingPage.pageTitle || schoolName);
+          const shareUrl = `athnexlive.com/book/${cleanSlug}`;
+          const firstSvcSlug = publicServices[0]
+            ? getDefaultSlug(publicServices[0].name)
+            : 'surf-session';
+
+          const handleCopyBookingUrl = () => {
+            const fullUrl = `${window.location.origin}/book/${cleanSlug}`;
+            if (navigator.clipboard) {
+              navigator.clipboard.writeText(fullUrl).catch(() => {});
+            }
+            setCopiedBookingLink(true);
+            setTimeout(() => setCopiedBookingLink(false), 2500);
+          };
+
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+              {/* Top Breadcrumb + Back */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('catalogue')}
+                    style={{
+                      background: '#FFFFFF',
+                      border: '1.5px solid #E2E8F0',
+                      borderRadius: '10px',
+                      padding: '8px 14px',
+                      fontSize: '13px',
+                      fontWeight: 700,
+                      color: '#0F172A',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    ← Back to Catalogue
+                  </button>
+                  <span style={{ fontSize: '13px', fontWeight: 700, color: '#64748B' }}>
+                    <span style={{ cursor: 'pointer', color: '#0D9488' }} onClick={() => setActiveTab('menu')}>Our Services</span>
+                    {' / '}
+                    <span style={{ cursor: 'pointer', color: '#0D9488' }} onClick={() => setActiveTab('catalogue')}>Services Catalogue</span>
+                    {' / '}
+                    <span style={{ color: '#0F172A' }}>Publish & Share Page</span>
+                  </span>
+                </div>
+              </div>
+
+              {/* Two-Column Layout */}
+              <div className="os-configure-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.45fr) minmax(0, 1fr)', gap: '22px', alignItems: 'start' }}>
+                {/* Left Column */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                  {/* Card 1: Your page, your identity */}
+                  <div style={{ background: '#FFFFFF', borderRadius: '18px', border: '1.5px solid #E2E8F0', boxShadow: '0 4px 18px rgba(0,0,0,0.04)', padding: '24px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                    <div>
+                      <div style={{ fontSize: '11px', fontWeight: 800, color: '#0D9488', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '4px' }}>
+                        Launch Your Booking Page
+                      </div>
+                      <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>
+                        Your page, your identity
+                      </h2>
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '5px' }}>Page title</label>
+                      <input
+                        type="text"
+                        value={bookingPage.pageTitle}
+                        onChange={(e) => setBookingPage(prev => ({ ...prev, pageTitle: e.target.value }))}
+                        placeholder="e.g., North Shore Surf School"
+                        style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
+                      />
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '5px' }}>Booking page URL slug</label>
+                      <div style={{ display: 'flex', alignItems: 'center', border: '1px solid #CBD5E1', borderRadius: '10px', overflow: 'hidden', background: '#F8FAFC' }}>
+                        <span style={{ padding: '10px 12px', fontSize: '13px', color: '#64748B', fontWeight: 600, borderRight: '1px solid #CBD5E1' }}>
+                          athnexlive.com/book/
+                        </span>
+                        <input
+                          type="text"
+                          value={bookingPage.slug}
+                          onChange={(e) => setBookingPage(prev => ({ ...prev, slug: e.target.value }))}
+                          placeholder={cleanSlug}
+                          style={{ flex: 1, padding: '10px 12px', border: 'none', background: '#FFFFFF', fontSize: '13.5px', outline: 'none' }}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '5px' }}>Welcome message</label>
+                      <input
+                        type="text"
+                        value={bookingPage.welcomeMessage}
+                        onChange={(e) => setBookingPage(prev => ({ ...prev, welcomeMessage: e.target.value }))}
+                        placeholder="Surf, learn and create your perfect day by the ocean."
+                        style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
+                      />
+                    </div>
+
+                    <div>
+                      <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#475569', textTransform: 'uppercase', marginBottom: '8px' }}>Visibility</div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        {[
+                          { val: 'Public', desc: 'Discoverable and visible to everyone' },
+                          { val: 'Unlisted', desc: 'Only people with a direct link' },
+                          { val: 'Draft', desc: 'Only your team can view' }
+                        ].map(opt => (
+                          <label key={opt.val} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', color: '#0F172A', cursor: 'pointer' }}>
+                            <input
+                              type="radio"
+                              name="booking_page_vis"
+                              checked={bookingPage.visibility === opt.val}
+                              onChange={() => setBookingPage(prev => ({ ...prev, visibility: opt.val }))}
+                              style={{ accentColor: '#0D9488' }}
+                            />
+                            <span>
+                              <strong>{opt.val}</strong> · <span style={{ color: '#64748B' }}>{opt.desc}</span>
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div style={{ padding: '10px 14px', borderRadius: '10px', background: '#F0FDFA', border: '1px solid #99F6E4', fontSize: '12.5px', fontWeight: 700, color: '#0F766E' }}>
+                      {publicServices.length} published {publicServices.length === 1 ? 'service' : 'services'}
+                      {publicServices.length > 0 ? ` · ${publicServices.slice(0, 5).map(s => s.name).join(' · ')}` : ''}
+                    </div>
+                  </div>
+
+                  {/* Card 2: Booking & Payment Readiness */}
+                  <div style={{ background: '#FFFFFF', borderRadius: '18px', border: '1.5px solid #E2E8F0', boxShadow: '0 4px 18px rgba(0,0,0,0.04)', padding: '22px 24px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <h3 style={{ margin: '0 0 4px 0', fontSize: '17px', fontWeight: 800, color: '#0F172A' }}>
+                      Ready to accept bookings
+                    </h3>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', fontSize: '13px', color: '#334155' }}>
+                      <div>✓ Workspace currency · <strong>INR (₹)</strong> · Set for {schoolName}</div>
+                      <div>✓ Catalogue services · <strong>{publicServices.length} ready</strong> for customer view</div>
+                      <div>✓ Direct booking link · <strong>{shareUrl}</strong></div>
+                      <div>✓ Instant preview & unpublish anytime without losing bookings</div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginTop: '10px', paddingTop: '14px', borderTop: '1px solid #E2E8F0' }}>
+                      <button
+                        type="button"
+                        onClick={() => setShowBookingPreviewModal(true)}
+                        style={{
+                          padding: '10px 18px',
+                          borderRadius: '10px',
+                          border: '1.5px solid #CBD5E1',
+                          background: '#FFFFFF',
+                          color: '#0F172A',
+                          fontWeight: 800,
+                          fontSize: '13.5px',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        👁 Preview page
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => window.open(`/book/${cleanSlug}`, '_blank', 'noopener,noreferrer')}
+                        style={{
+                          padding: '10px 18px',
+                          borderRadius: '10px',
+                          border: '1.5px solid #0D9488',
+                          background: '#F0FDFA',
+                          color: '#0F766E',
+                          fontWeight: 800,
+                          fontSize: '13.5px',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Open Live Page ↗
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSaveBookingPage(bookingPage.visibility !== 'Draft')}
+                        style={{
+                          padding: '10px 22px',
+                          borderRadius: '10px',
+                          border: 'none',
+                          background: 'linear-gradient(135deg, #0D9488 0%, #059669 100%)',
+                          color: '#FFFFFF',
+                          fontWeight: 800,
+                          fontSize: '13.5px',
+                          cursor: 'pointer',
+                          boxShadow: '0 4px 14px rgba(13, 148, 136, 0.35)'
+                        }}
+                      >
+                        {bookingPage.visibility === 'Draft' ? 'Save Draft' : '✓ Publish booking page →'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right Column: Shareable Link Dark Card */}
+                <div style={{ background: '#0F172A', borderRadius: '18px', padding: '24px', color: '#FFFFFF', boxShadow: '0 12px 28px rgba(15, 23, 42, 0.2)', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                  <h3 style={{ margin: 0, fontSize: '21px', fontWeight: 800, lineHeight: 1.25 }}>
+                    All roads lead to your next booking.
+                  </h3>
+                  <div style={{ fontSize: '10.5px', fontWeight: 800, letterSpacing: '0.08em', color: '#5EEAD4', textTransform: 'uppercase' }}>
+                    Shareable Link
+                  </div>
+                  <div style={{ background: '#FFFFFF', color: '#0F172A', borderRadius: '12px', padding: '12px 14px', fontSize: '13.5px', fontWeight: 700, wordBreak: 'break-all' }}>
+                    {shareUrl}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCopyBookingUrl}
+                    style={{
+                      width: '100%',
+                      padding: '11px 16px',
+                      borderRadius: '10px',
+                      border: 'none',
+                      background: copiedBookingLink ? '#059669' : '#0D9488',
+                      color: '#FFFFFF',
+                      fontWeight: 800,
+                      fontSize: '13.5px',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {copiedBookingLink ? '✓ Page Link Copied!' : '📋 Copy page link'}
+                  </button>
+                  <p style={{ margin: 0, fontSize: '12.5px', color: '#CBD5E1', lineHeight: 1.55 }}>
+                    Share it on Instagram, WhatsApp, your website, or in an email. Customers can view your services without creating an account.
+                  </p>
+                  <div style={{ paddingTop: '10px', borderTop: '1px solid rgba(255,255,255,0.12)', fontSize: '12px', color: '#94A3B8' }}>
+                    <div style={{ marginBottom: '4px' }}>Share a specific service:</div>
+                    <div style={{ color: '#5EEAD4', fontWeight: 600, wordBreak: 'break-all' }}>
+                      {shareUrl}/{firstSvcSlug}
+                    </div>
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: '#94A3B8', lineHeight: 1.5 }}>
+                    <strong style={{ color: '#E2E8F0' }}>Changed your plans?</strong> Unpublish the page at any time. Existing bookings remain in your dashboard.
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Public Booking Page Live Preview Modal */}
+        {showBookingPreviewModal && (
+          <div
+            onClick={() => setShowBookingPreviewModal(false)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              backgroundColor: 'rgba(15, 23, 42, 0.65)',
+              backdropFilter: 'blur(4px)',
+              zIndex: 9995,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '20px'
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: '100%',
+                maxWidth: '720px',
+                maxHeight: '88vh',
+                background: '#FFFFFF',
+                borderRadius: '20px',
+                overflow: 'hidden',
+                display: 'flex',
+                flexDirection: 'column',
+                boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)'
+              }}
+            >
+              <div style={{ padding: '14px 20px', background: '#0F172A', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <span style={{ fontSize: '13px', fontWeight: 700 }}>
+                  👁 Public Page Preview · athnexlive.com/{getDefaultSlug(bookingPage.slug || bookingPage.pageTitle || schoolName)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowBookingPreviewModal(false)}
+                  style={{ border: '1px solid rgba(255,255,255,0.2)', background: 'transparent', color: '#FFFFFF', borderRadius: '8px', width: '30px', height: '30px', cursor: 'pointer', fontWeight: 700 }}
+                >
+                  ✕
+                </button>
+              </div>
+              <div style={{ overflowY: 'auto', padding: '24px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                <div style={{ height: '160px', borderRadius: '14px', backgroundImage: `linear-gradient(to top, rgba(15,23,42,0.82), rgba(15,23,42,0.2)), url(${posterUrl || '/surf-milestone-bg.jpg'})`, backgroundSize: 'cover', backgroundPosition: 'center', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', padding: '20px', color: '#FFFFFF' }}>
+                  <div style={{ fontSize: '22px', fontWeight: 900 }}>{bookingPage.pageTitle || schoolName}</div>
+                  <div style={{ fontSize: '13px', color: '#E2E8F0', marginTop: '4px' }}>{bookingPage.welcomeMessage}</div>
+                </div>
+                <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A' }}>
+                  Available Services ({catalogueServices.filter(s => s.visibility === 'Public').length})
+                </div>
+                {catalogueServices.filter(s => s.visibility === 'Public').length === 0 ? (
+                  <div style={{ padding: '24px', textAlign: 'center', borderRadius: '12px', background: '#F8FAFC', border: '1px dashed #CBD5E1', color: '#64748B', fontSize: '13px' }}>
+                    No Public services yet. Set services to Public in Services Catalogue to show them here.
+                  </div>
+                ) : (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '12px' }}>
+                    {catalogueServices.filter(s => s.visibility === 'Public').map(svc => (
+                      <div key={svc.id} style={{ padding: '14px', borderRadius: '12px', border: '1px solid #E2E8F0', background: '#F8FAFC', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#0D9488', textTransform: 'uppercase' }}>{svc.category}</span>
+                        <div style={{ fontSize: '15px', fontWeight: 800, color: '#0F172A' }}>{svc.name}</div>
+                        <div style={{ fontSize: '12px', color: '#64748B' }}>{svc.durationOrTime || svc.availability}</div>
+                        <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A', marginTop: '4px' }}>
+                          ₹{Number(svc.price || 0).toLocaleString('en-IN')} / {svc.unit || 'person'}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
       <style>{`
         @media (max-width: 900px) {
+          .os-configure-grid {
+            grid-template-columns: 1fr !important;
+          }
           .cert-studio-layout {
             grid-template-columns: 1fr !important;
             gap: 16px !important;

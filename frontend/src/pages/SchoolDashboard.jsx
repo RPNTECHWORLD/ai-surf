@@ -147,7 +147,7 @@ const statusBg = (s, dateStr, timeStr, durationMins) => {
   return 'rgba(0, 209, 178, 0.15)';
 };
 
-const buildDashboardTodayGroups = (sessionList) => {
+const buildDashboardTodayGroups = (sessionList, allStudentsList = []) => {
   const buckets = new Map();
 
   (sessionList || []).forEach(session => {
@@ -174,12 +174,68 @@ const buildDashboardTodayGroups = (sessionList) => {
         instructor: session.instructor || session.instructor_name || 'Assigned Coach',
         status: formatSessionStatus(session),
         location: session.location || '',
-        students: []
+        students: [],
+        _rawSessions: []
       });
     }
-    if (session.student) {
-      buckets.get(key).students.push(session.student);
-    }
+    buckets.get(key)._rawSessions.push(session);
+  });
+
+  buckets.forEach(bucket => {
+    const seenPrimaryIds = new Set();
+    const seenGuestKeys = new Set();
+    const guestOccByParent = {};
+
+    bucket._rawSessions.forEach(sess => {
+      const isGuest = Boolean(sess.is_guest || (sess.guest_name && sess.guest_name.trim()));
+      if (!isGuest && sess.student_id) {
+        const sidKey = String(sess.student_id);
+        if (seenPrimaryIds.has(sidKey)) return;
+        seenPrimaryIds.add(sidKey);
+      }
+
+      const matchSt = (allStudentsList || []).find(st => {
+        if (sess.student_id != null && (String(st.id) === String(sess.student_id) || st.id === parseInt(sess.student_id, 10))) return true;
+        const stName = (st.name || '').trim().toLowerCase();
+        const sName = (sess.student || sess.student_name || '').trim().toLowerCase();
+        return Boolean(stName && sName && stName === sName);
+      });
+
+      if (isGuest) {
+        const parentKey = String(sess.student_id || (sess.student || sess.student_name || '').trim().toLowerCase() || 'unknown');
+        const guestOccIdx = guestOccByParent[parentKey] || 0;
+        guestOccByParent[parentKey] = guestOccIdx + 1;
+
+        let parsedGuests = [];
+        if (matchSt) {
+          if (Array.isArray(matchSt.guests_details)) {
+            parsedGuests = matchSt.guests_details;
+          } else if (typeof matchSt.guests_details === 'string') {
+            try { parsedGuests = JSON.parse(matchSt.guests_details); } catch (e) { }
+          }
+        }
+
+        let gName = (sess.guest_name && sess.guest_name.trim()) ? sess.guest_name.trim() : null;
+        const parentStr = matchSt?.name || sess.student || sess.student_name || '';
+        if (!gName || (parentStr && gName.toLowerCase() === parentStr.toLowerCase()) || gName.toLowerCase() === 'guest' || gName.toLowerCase().startsWith('guest #') || gName.toLowerCase().startsWith('guest ')) {
+          if (parsedGuests.length > 0 && guestOccIdx < parsedGuests.length && parsedGuests[guestOccIdx]?.name) {
+            gName = parsedGuests[guestOccIdx].name;
+          } else if (parsedGuests[0]?.name) {
+            gName = parsedGuests[0].name;
+          }
+        }
+        const finalGName = gName || sess.guest_name || `Guest #${guestOccIdx + 1}`;
+        const gKey = `${parentKey}__${finalGName.trim().toLowerCase()}`;
+        if (!seenGuestKeys.has(gKey)) {
+          seenGuestKeys.add(gKey);
+          bucket.students.push(finalGName);
+        }
+      } else {
+        const displayName = matchSt?.name || sess.student || sess.student_name || '';
+        if (displayName) bucket.students.push(displayName);
+      }
+    });
+    delete bucket._rawSessions;
   });
 
   return Array.from(buckets.values()).sort((a, b) => {
@@ -221,6 +277,7 @@ const SchoolDashboard = () => {
   const [stats, setStats] = useState({ active_instructors: 0, active_students: 0, total_guests: 0, total_people: 0, sessions_this_month: 0, upcoming_sessions: 0 });
   const [sessions, setSessions] = useState([]);
   const [allRawSessions, setAllRawSessions] = useState([]);
+  const [allStudentsList, setAllStudentsList] = useState([]);
   const [clockTick, setClockTick] = useState(0);
   const [activity, setActivity] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -320,6 +377,7 @@ const SchoolDashboard = () => {
         const activitiesList = Array.isArray(act) ? act : [];
 
         setAllRawSessions(sessionsList);
+        setAllStudentsList(studentsList);
 
         // Today's local date
         const todayISO = getTodayYYYYMMDD();
@@ -331,7 +389,7 @@ const SchoolDashboard = () => {
           return sISO === todayISO;
         });
 
-        const groupedToday = buildDashboardTodayGroups(todaySessions);
+        const groupedToday = buildDashboardTodayGroups(todaySessions, studentsList);
 
         const sessionsThisMonthList = sessionsList.filter(s => {
           const sISO = normalizeToYYYYMMDD(s.date);
@@ -443,14 +501,14 @@ const SchoolDashboard = () => {
     if (!allRawSessions || allRawSessions.length === 0) return;
     const todayISO = getTodayYYYYMMDD();
     const todaySessions = allRawSessions.filter(s => normalizeToYYYYMMDD(s.date) === todayISO);
-    setSessions(buildDashboardTodayGroups(todaySessions));
+    setSessions(buildDashboardTodayGroups(todaySessions, allStudentsList));
     const upcomingSessionsList = allRawSessions.filter(s => formatSessionStatus(s, s.date, s.time, s.duration_mins) === 'Upcoming');
     const upcomingCount = countUniqueDashboardSessions(upcomingSessionsList);
     setStats(prev => ({
       ...prev,
       upcoming_sessions: upcomingCount
     }));
-  }, [clockTick, allRawSessions]);
+  }, [clockTick, allRawSessions, allStudentsList]);
 
   const todayFormatted = useMemo(() => {
     return new Date().toLocaleDateString('en-US', {

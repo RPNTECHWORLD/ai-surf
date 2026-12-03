@@ -296,7 +296,7 @@ const parseTimeToMinutes = (timeStr) => {
 };
 const timeStringToMinutes = parseTimeToMinutes;
 
-const resolveStudentAndGuestDisplay = (sess, allStudentsList = [], guestOccurrenceIndex = 0) => {
+const resolveStudentAndGuestDisplay = (sess, allStudentsList = [], guestOccurrenceIndex = 0, alreadyUsedGuestNames = []) => {
   if (!sess) return { displayName: 'Student', isGuest: false, parentName: null, level: 'Beginner' };
 
   // 1. Match parent student in student directory
@@ -328,8 +328,12 @@ const resolveStudentAndGuestDisplay = (sess, allStudentsList = [], guestOccurren
 
     // If guest_name is missing, generic "Guest", or same as parent name, look up from guests_details
     if (!gName || gName.toLowerCase() === parentStr.toLowerCase() || gName.toLowerCase() === 'guest' || gName.toLowerCase().startsWith('guest #') || gName.toLowerCase().startsWith('guest ')) {
-      if (parsedGuests.length > 0 && guestOccurrenceIndex < parsedGuests.length && parsedGuests[guestOccurrenceIndex]?.name) {
+      const usedSet = new Set((alreadyUsedGuestNames || []).map(n => String(n || '').trim().toLowerCase()).filter(Boolean));
+      const unusedGuest = parsedGuests.find(pg => pg?.name && !usedSet.has(pg.name.trim().toLowerCase()));
+      if (parsedGuests.length > 0 && guestOccurrenceIndex < parsedGuests.length && parsedGuests[guestOccurrenceIndex]?.name && !usedSet.has(parsedGuests[guestOccurrenceIndex].name.trim().toLowerCase())) {
         gName = parsedGuests[guestOccurrenceIndex].name;
+      } else if (unusedGuest?.name) {
+        gName = unusedGuest.name;
       } else if (parsedGuests[0]?.name) {
         gName = parsedGuests[0].name;
       }
@@ -4616,10 +4620,19 @@ const Sessions = () => {
                             // (happens when a student is added again to an already-published session)
                             const sessionList = selectedHubSession.sessions || [selectedHubSession];
                             const seenStudentIds = new Set();
+                            const seenGuestKeys = new Set();
                             let guestCounter = 0;
                             const dedupedList = sessionList.filter(s => {
                               const isGuestRow = Boolean(s.is_guest || (s.guest_name && s.guest_name.trim()));
-                              if (isGuestRow) return true; // always keep guest rows
+                              if (isGuestRow) {
+                                const rawG = (s.guest_name || '').trim().toLowerCase();
+                                if (rawG) {
+                                  const gKey = `guest_${s.student_id || '0'}_${rawG}`;
+                                  if (seenGuestKeys.has(gKey)) return false;
+                                  seenGuestKeys.add(gKey);
+                                }
+                                return true;
+                              }
                               if (!s.student_id) return true; // no id to dedup on
                               const key = String(s.student_id);
                               if (seenStudentIds.has(key)) return false; // duplicate — skip
@@ -4630,15 +4643,19 @@ const Sessions = () => {
                               const isGuestRow = Boolean(s.is_guest || (s.guest_name && s.guest_name.trim()));
                               if (isGuestRow) guestCounter++;
                               const thisGuestNum = isGuestRow ? guestCounter : 0;
-                              const prevGuestOcc = dedupedList
+                              const prevGuestRows = dedupedList
                                 .slice(0, idx)
                                 .filter(prevS =>
                                   Boolean(prevS.is_guest || (prevS.guest_name && prevS.guest_name.trim())) &&
                                   ((s.student_id != null && prevS.student_id != null && String(prevS.student_id) === String(s.student_id)) ||
                                     ((prevS.student || '').trim().toLowerCase() === (s.student || '').trim().toLowerCase()))
-                                ).length;
+                                );
+                              const prevGuestOcc = prevGuestRows.length;
+                              const prevUsedGuestNames = prevGuestRows
+                                .map(prevS => (prevS.guest_name || '').trim())
+                                .filter(Boolean);
 
-                              const { displayName, isGuest, parentName, level: studentSurfingLevel, guestId: thisGuestId, phone: guestPhone } = resolveStudentAndGuestDisplay(s, allStudentsList, prevGuestOcc);
+                              const { displayName, isGuest, parentName, level: studentSurfingLevel, guestId: thisGuestId, phone: guestPhone } = resolveStudentAndGuestDisplay(s, allStudentsList, prevGuestOcc, prevUsedGuestNames);
 
                               return (
                                 <tr key={s.id || idx} className="ses-table-row" style={{ borderBottom: '1px solid #F1F5F9' }}>
