@@ -41,18 +41,7 @@ const InstructorProfile = () => {
 
   // Auth states
   const [currentUser, setCurrentUser] = useState(null);
-  const DEFAULT_SURF_SCHOOLS = [
-    'rpn tech ac',
-    'Aquatic Indica Surf School - Mulki',
-    'Aquatic Indica Surf School - Dapoli',
-    'Togai Surf Camp/School',
-    'athnexlive',
-    'rpn surf school',
-    'samsurf',
-    'Bala Surf training center',
-    'Arun Surf training center'
-  ];
-  const [schoolsList, setSchoolsList] = useState(DEFAULT_SURF_SCHOOLS);
+  const [schoolsList, setSchoolsList] = useState([]);
   const [schoolsData, setSchoolsData] = useState([]);
 
   const getSchoolLocation = (schoolName) => {
@@ -68,9 +57,6 @@ const InstructorProfile = () => {
       if (city.toLowerCase().includes(country.toLowerCase())) return city;
       return `${city}, ${country}`;
     }
-    if (cleanName.includes('dapoli')) return 'Dapoli, Maharashtra';
-    if (cleanName.includes('mulki')) return 'Mulki / Mangalore, India';
-    if (cleanName.includes('kovalam')) return 'Kovalam / Chennai, India';
     return '';
   };
 
@@ -650,8 +636,8 @@ const InstructorProfile = () => {
       image: acc?.image || saved.image || '',
       bio: acc?.bio || saved.bio || '',
       specializations: acc?.specializations || ['S&C', 'Video Analysis'],
-      rates: acc?.rates || '$75 / hr',
-      location: acc?.location || saved.location || 'North Shore, Oahu',
+      rates: acc?.rates || '',
+      location: acc?.location || saved.location || '',
       school: coachSchool,
       reviews: []
     };

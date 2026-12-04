@@ -1841,11 +1841,6 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
           const m = String(dObj.getMonth() + 1).padStart(2, '0');
           const d = String(dObj.getDate()).padStart(2, '0');
           if (`${y}-${m}-${d}` === targetYYYYMMDD) return true;
-
-          const uy = dObj.getUTCFullYear();
-          const um = String(dObj.getUTCMonth() + 1).padStart(2, '0');
-          const ud = String(dObj.getUTCDate()).padStart(2, '0');
-          if (`${uy}-${um}-${ud}` === targetYYYYMMDD) return true;
         }
       } catch (e) { }
 
@@ -5002,11 +4997,12 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
           clusterKey = `prev__${pastDate}__${pastGroupName || 'grp'}__${resolvedCoach ? resolvedCoach.id : (cName || 'coach')}`;
           prevGroupTitle = pastGroupName || 'Previous Group';
         } else {
-          // No past session: fall back to student's initial coach or level
+          // No past session: fall back to student's initial coach, level, and course day
           resolvedCoach = resolveAuthenticCoach(null, null, null, [st]);
           const coachKey = resolvedCoach ? String(resolvedCoach.id) : 'no-coach';
           const levelKey = (st.level || 'Beginner').toLowerCase();
-          clusterKey = `new__${coachKey}__${levelKey}`;
+          const dayKey = `d${st.whichDay || 1}_${st.totalDays || 3}`;
+          clusterKey = `new__${coachKey}__${levelKey}__${dayKey}`;
           prevGroupTitle = 'New Group';
         }
 
@@ -5719,7 +5715,7 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
           : coachName;
 
         const grpSlot = slots.find(s => String(s.id) === String(grp.slotId)) || selectedSlot;
-        const slotTimeStr = grpSlot ? (grpSlot.time || grpSlot.startTime) : '08:30 AM - 10:00 AM';
+        const slotTimeStr = grpSlot ? (grpSlot.time || grpSlot.startTime || '') : (grp.time || grp.startTime || '');
         const slotDuration = grpSlot?.duration ? parseInt(grpSlot.duration, 10) : 90;
 
         const payload = {
@@ -10769,6 +10765,18 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                                 assignInstructorToGroup(targetGroup.id, inst.id);
                               } else {
                                 // 4. If all groups already have coaches or NO group exists yet in this slot:
+                                // Prevent assigning the same coach twice in the same time slot
+                                const slotConflict = getCoachSlotConflict(null, inst.id, activeSlotId);
+                                if (slotConflict) {
+                                  setUiAlert({
+                                    title: 'Coach Schedule Conflict',
+                                    message: `${inst.name} is already assigned to ${slotConflict.conflictingGroup.name} at ${slotConflict.time}. The same coach cannot be assigned to multiple groups at the same time.`,
+                                    type: 'warning',
+                                    icon: '⚠️'
+                                  });
+                                  return;
+                                }
+
                                 // Create a fresh group card for this coach!
                                 // ONLY assign students if user explicitly selected/checked them; otherwise create an EMPTY group card!
                                 const checkedToAdd = (step3CheckedStudentIds && step3CheckedStudentIds.length > 0)

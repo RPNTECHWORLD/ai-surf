@@ -293,7 +293,7 @@ export default function PublicBookingPage() {
     );
   }
 
-  const schoolLocation = [school.city, school.country].filter(Boolean).join(', ') || 'Coastal Academy';
+  const schoolLocation = [school.city, school.country].filter(Boolean).join(', ');
   const heroImage = school.poster_url || '/surf-milestone-bg.jpg';
   const cleanPhone = String(school.phone || '').replace(/[^0-9]/g, '');
 
@@ -356,16 +356,6 @@ export default function PublicBookingPage() {
                 Meals
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                setLookupResult(null);
-                setShowManageModal(true);
-              }}
-              style={{ background: 'none', border: 'none', padding: 0, fontSize: '13.5px', fontWeight: 600, color: '#334155', cursor: 'pointer' }}
-            >
-              Manage booking
-            </button>
           </nav>
         </div>
       </header>

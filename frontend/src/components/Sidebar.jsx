@@ -218,6 +218,7 @@ const Sidebar = () => {
     );
 
     if (!isStudent && !isSchoolCoach) {
+      items.push({ label: 'Finance', path: '/finance' });
       items.push({ label: 'Our Services', path: '/services' });
     }
 

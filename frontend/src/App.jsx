@@ -21,6 +21,9 @@ import MyAchievements from './pages/MyAchievements';
 import OurServices from './pages/OurServices';
 import PublicBookingPage from './pages/PublicBookingPage';
 import PublicServiceBooking from './pages/PublicServiceBooking';
+import PublicManageBooking from './pages/PublicManageBooking';
+import BookingsPage from './pages/BookingsPage';
+import FinancePage from './pages/FinancePage';
 import JudgeScoring from './pages/JudgeScoring';
 import StudentPortal from './pages/StudentPortal';
 import CoachPortal from './pages/CoachPortal';
@@ -58,6 +61,8 @@ function App() {
         <Route path="/judge/login" element={<JudgeLogin />} />
         <Route path="/judge/dashboard" element={<JudgeDashboard />} />
         <Route path="/book/:schoolSlug" element={<PublicBookingPage />} />
+        <Route path="/book/:schoolSlug/manage" element={<PublicManageBooking />} />
+        <Route path="/book/:schoolSlug/manage/:bookingRef" element={<PublicManageBooking />} />
         <Route path="/book/:schoolSlug/:serviceSlug" element={<PublicServiceBooking />} />
 
         {/* Protected Routes */}
@@ -78,6 +83,9 @@ function App() {
         <Route path="/my-achievements" element={<Navigate to="/achievements" replace />} />
         <Route path="/services" element={<PrivateRoute><OurServices /></PrivateRoute>} />
         <Route path="/our-services" element={<Navigate to="/services" replace />} />
+        <Route path="/bookings" element={<PrivateRoute><BookingsPage /></PrivateRoute>} />
+        <Route path="/bookings/:bookingRef" element={<PrivateRoute><BookingsPage /></PrivateRoute>} />
+        <Route path="/finance" element={<PrivateRoute><FinancePage /></PrivateRoute>} />
         <Route path="/analysis" element={<PrivateRoute><VideoAnalysis /></PrivateRoute>} />
         <Route path="/sessions/report" element={<PrivateRoute><CoachingReport /></PrivateRoute>} />
         <Route path="/athlete-intelligence" element={<PrivateRoute><AthleteIntelligence /></PrivateRoute>} />

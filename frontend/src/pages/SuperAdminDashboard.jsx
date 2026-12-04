@@ -244,7 +244,7 @@ const SuperAdminDashboard = () => {
       setStudentsList(Array.isArray(allStudents) ? allStudents : []);
 
       // 9. Fetch schools for management (Direct from AWS Backend)
-      const schoolsRes = await fetch(`${API}/api/schools?_t=${Date.now()}`);
+      const schoolsRes = await fetch(`${API}/api/superadmin/schools?_t=${Date.now()}`);
       if (schoolsRes.ok) {
         const schoolsData = await schoolsRes.json();
         const schools = Array.isArray(schoolsData) ? schoolsData : [];

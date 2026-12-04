@@ -168,9 +168,6 @@ const AuthPage = () => {
       if (city.toLowerCase().includes(country.toLowerCase())) return city;
       return `${city}, ${country}`;
     }
-    if (clean.includes('dapoli')) return 'Dapoli, Maharashtra';
-    if (clean.includes('mulki')) return 'Mulki / Mangalore, India';
-    if (clean.includes('kovalam')) return 'Kovalam / Chennai, India';
     return '';
   };
 

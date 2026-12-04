@@ -78,11 +78,7 @@ const StudentsManagement = () => {
   const [attendanceModal, setAttendanceModal] = useState(null); // student object to mark attendance
   const [attSaving, setAttSaving] = useState(false);
   const [attError, setAttError] = useState('');
-  const DEFAULT_SLOTS = [
-    { id: 1, time: "06:30 AM", duration: "120", maxStudents: 5, days: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], active: true },
-    { id: 2, time: "09:30 AM", duration: "120", maxStudents: 5, days: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], active: true },
-    { id: 3, time: "02:00 PM", duration: "120", maxStudents: 5, days: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], active: true },
-  ];
+  const DEFAULT_SLOTS = [];
 
   const SLOT_THEMES = [
     { name: 'Teal', primary: '#0D9488', dark: '#0F766E', light: '#ECFDF5', border: '#059669' },
@@ -2598,11 +2594,7 @@ const StudentsManagement = () => {
           }
         }
         if (!isCancelled) {
-          setModalSchoolSlots(DEFAULT_SLOTS);
-          setForm(prev => {
-            const currentMatches = prev.session_time && DEFAULT_SLOTS.some(s => formatSlotDisplayTime(s) === prev.session_time);
-            return currentMatches ? prev : { ...prev, session_time: formatSlotDisplayTime(DEFAULT_SLOTS[0]) };
-          });
+          setModalSchoolSlots([]);
         }
       } catch (err) {
         if (!isCancelled) setModalSchoolSlots(DEFAULT_SLOTS);

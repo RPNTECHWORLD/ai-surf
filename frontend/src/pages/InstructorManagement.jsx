@@ -378,9 +378,6 @@ const InstructorManagement = () => {
       if (city.toLowerCase().includes(country.toLowerCase())) return city;
       return `${city}, ${country}`;
     }
-    if (cleanName.includes('dapoli')) return 'Dapoli, Maharashtra';
-    if (cleanName.includes('mulki')) return 'Mulki / Mangalore, India';
-    if (cleanName.includes('kovalam')) return 'Kovalam / Chennai, India';
     return '';
   };
 
@@ -2347,7 +2344,7 @@ const InstructorManagement = () => {
                           )}
                         </h3>
                         <p className="im-card-details">
-                          {instructor.age} years • {instructor.location || 'Oahu, HI'}
+                          {instructor.age} years{instructor.location ? ` • ${instructor.location}` : ''}
                         </p>
                         {instructor.phone && (
                           <p style={{ margin: '3px 0 0 0', fontSize: '12px', color: '#0D9488', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>

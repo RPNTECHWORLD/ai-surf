@@ -7451,8 +7451,7 @@ def analytics_students(
 
 # ─── Schools ──────────────────────────────────────────────────────────────────
 
-@app.get("/api/schools")
-def get_schools(db: OrmSession = Depends(get_db)):
+def _build_schools_list(db: OrmSession, include_credentials: bool = False):
     schools = db.query(School).order_by(School.id.desc()).all()
     results = []
     for s in schools:
@@ -7469,7 +7468,7 @@ def get_schools(db: OrmSession = Depends(get_db)):
         created_dt = s.created_at or (user.created_at if user else None)
         created_str = created_dt.isoformat() if created_dt else None
 
-        results.append({
+        item = {
             "id": s.id,
             "name": s.name,
             "owner": s.owner,
@@ -7485,10 +7484,22 @@ def get_schools(db: OrmSession = Depends(get_db)):
             "is_active": is_active,
             "created_at": created_str,
             "user_id": user.id if user else None,
-            "password_plain": user.password_plain if (user and user.password_plain) else "-",
-            "password_hash": user.password_hash if (user and user.password_hash) else "-",
-        })
+        }
+        if include_credentials:
+            item["password_plain"] = user.password_plain if (user and user.password_plain) else "-"
+            item["password_hash"] = user.password_hash if (user and user.password_hash) else "-"
+        results.append(item)
     return JSONResponse(content=results, headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
+
+
+@app.get("/api/schools")
+def get_schools(db: OrmSession = Depends(get_db)):
+    return _build_schools_list(db, include_credentials=False)
+
+
+@app.get("/api/superadmin/schools")
+def get_superadmin_schools(db: OrmSession = Depends(get_db)):
+    return _build_schools_list(db, include_credentials=True)
 
 
 @app.patch("/api/schools/{school_id}/toggle-status")

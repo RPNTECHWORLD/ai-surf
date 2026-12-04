@@ -58,26 +58,23 @@ const buildNextDays = (startOffset = 0, count = 7) => {
   return days;
 };
 
-const getTimeSlotsForService = (svc) => {
+const getTimeSlotsForService = (svc, schoolSlots = []) => {
   if (Array.isArray(svc?.time_slots) && svc.time_slots.length > 0) {
     return svc.time_slots.map((slot, idx) => ({
       id: `slot-${idx}`,
-      label: typeof slot === 'string' ? slot : `${slot.time || '09:00'} · ${slot.spots || 6} places left`,
+      label: typeof slot === 'string' ? slot : `${slot.time || ''}${slot.spots ? ` · ${slot.spots} places left` : ''}`,
     }));
   }
   if (svc?.serving_window) {
-    return [{ id: 'slot-0', label: `${svc.serving_window} · Available` }];
+    return [{ id: 'slot-0', label: `${svc.serving_window}` }];
   }
-  if (normalizeServiceType(svc) === 'Rental') {
-    return [
-      { id: 'slot-0', label: '08:00 · Full day pickup' },
-      { id: 'slot-1', label: '13:00 · Half day pickup' },
-    ];
+  if (Array.isArray(schoolSlots) && schoolSlots.length > 0) {
+    return schoolSlots.map((slot, idx) => ({
+      id: `slot-${idx}`,
+      label: `${slot.time || slot.startTime || ''}${slot.duration ? ` (${slot.duration}m)` : ''}`,
+    }));
   }
-  return [
-    { id: 'slot-0', label: '09:00 · 6 places left' },
-    { id: 'slot-1', label: '11:00 · 8 places left' },
-  ];
+  return [];
 };
 
 export default function PublicServiceBooking() {
@@ -87,6 +84,7 @@ export default function PublicServiceBooking() {
   const [loading, setLoading] = useState(true);
   const [school, setSchool] = useState(null);
   const [services, setServices] = useState([]);
+  const [schoolSlots, setSchoolSlots] = useState([]);
   const [bookingConfig, setBookingConfig] = useState({ pageTitle: '', visibility: 'Public' });
 
   const [step, setStep] = useState(1); // 1: Choose & personalise, 2: Details & payment, 3: Confirmed
@@ -98,12 +96,31 @@ export default function PublicServiceBooking() {
   const [selectedExtras, setSelectedExtras] = useState({});
 
   const [guestForm, setGuestForm] = useState({
-    guestName: '',
-    guestEmail: '',
-    guestPhone: '',
+    firstName: '',
+    lastName: '',
+    email: '',
+    phone: '',
+    emergencyContact: '',
     notes: '',
   });
+  const [participantList, setParticipantList] = useState([
+    { name: '', level: 'Beginner' },
+    { name: '', level: 'Beginner' },
+  ]);
+  const [paymentMethod, setPaymentMethod] = useState('Card');
+  const [cardDetails, setCardDetails] = useState({ number: '', expiry: '', cvv: '' });
+  const [agreedTerms, setAgreedTerms] = useState(true);
   const [confirmedRecord, setConfirmedRecord] = useState(null);
+
+  useEffect(() => {
+    setParticipantList((prev) => {
+      const next = [];
+      for (let i = 0; i < participants; i += 1) {
+        next.push(prev[i] || { name: '', level: 'Beginner' });
+      }
+      return next;
+    });
+  }, [participants]);
 
   useEffect(() => {
     let active = true;
@@ -186,6 +203,20 @@ export default function PublicServiceBooking() {
           .filter((svc) => String(svc.status || 'Published').toLowerCase() !== 'draft');
 
         setServices(cleanServices);
+
+        try {
+          const slotsRes = await fetch(
+            `${API}/api/session-slots?school_id=${matched.id}&school_name=${encodeURIComponent(matched.name)}`
+          );
+          if (slotsRes.ok) {
+            const slotsData = await slotsRes.json();
+            if (active && Array.isArray(slotsData?.slots)) {
+              setSchoolSlots(slotsData.slots.filter((s) => s.active !== false));
+            }
+          }
+        } catch {
+          // ignore slots fetch error
+        }
       } catch {
         if (active) setSchool(null);
       } finally {
@@ -215,8 +246,8 @@ export default function PublicServiceBooking() {
     return days.find((d) => d.iso === selectedDateIso) || days[0];
   }, [days, selectedDateIso]);
 
-  const timeSlots = useMemo(() => getTimeSlotsForService(primaryService), [primaryService]);
-  const activeSlot = timeSlots.find((s) => s.id === selectedSlotId) || timeSlots[0];
+  const timeSlots = useMemo(() => getTimeSlotsForService(primaryService, schoolSlots), [primaryService, schoolSlots]);
+  const activeSlot = timeSlots.find((s) => s.id === selectedSlotId) || timeSlots[0] || null;
 
   const primaryPrice = parsePriceNumber(primaryService?.price);
   const primaryTotal = primaryPrice * participants;
@@ -248,23 +279,43 @@ export default function PublicServiceBooking() {
 
   const handleConfirmBooking = (e) => {
     e.preventDefault();
-    if (!school || !primaryService) return;
+    if (!school || !primaryService || !agreedTerms) return;
 
+    const fullGuestName = `${guestForm.firstName} ${guestForm.lastName}`.trim() || 'Guest';
+    const firstNameOnly = guestForm.firstName.trim() || fullGuestName.split(' ')[0] || 'Guest';
+    const digitsOnly = cardDetails.number.replace(/[^0-9]/g, '');
+    const cardLast4 = digitsOnly.length >= 4 ? digitsOnly.slice(-4) : '';
     const refCode = `ATH-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
     const record = {
       ref: refCode,
       schoolName: school.name,
       serviceName: getServiceName(primaryService),
       serviceType: normalizeServiceType(primaryService),
+      primaryNotes: primaryService.description || '',
+      primaryCoach: primaryService.coach_name || '',
       date: selectedDayObj.iso,
       dateLabel: selectedDayObj.fullLabel,
       timeSlot: activeSlot?.label || '',
       quantity: participants,
-      extras: chosenExtraItems.map((x) => ({ name: x.name, type: x.type, total: x.total })),
+      participants: participantList.map((p, i) => ({
+        name: p.name.trim() || (i === 0 ? fullGuestName : `Participant ${i + 1}`),
+        level: p.level,
+      })),
+      extras: chosenExtraItems.map((x) => ({
+        name: x.name,
+        type: x.type,
+        total: x.total,
+        timeLabel: x.svc?.serving_window || x.svc?.duration || 'Flexible',
+        notes: x.svc?.description || '',
+      })),
       total: grandTotal,
-      guestName: guestForm.guestName.trim(),
-      guestEmail: guestForm.guestEmail.trim(),
-      guestPhone: guestForm.guestPhone.trim(),
+      firstName: firstNameOnly,
+      guestName: fullGuestName,
+      guestEmail: guestForm.email.trim(),
+      guestPhone: guestForm.phone.trim(),
+      emergencyContact: guestForm.emergencyContact.trim(),
+      paymentMethod,
+      cardLast4,
       notes: guestForm.notes.trim(),
       createdAt: new Date().toISOString(),
     };
@@ -310,7 +361,7 @@ export default function PublicServiceBooking() {
     );
   }
 
-  const schoolLocation = [school.city, school.country].filter(Boolean).join(', ') || 'Coastal Academy';
+  const schoolLocation = [school.city, school.country].filter(Boolean).join(', ');
   const primaryType = normalizeServiceType(primaryService);
   const cleanPhone = String(school.phone || '').replace(/[^0-9]/g, '');
 
@@ -367,33 +418,35 @@ export default function PublicServiceBooking() {
       </header>
 
       <main style={{ flex: 1, maxWidth: '1140px', width: '100%', margin: '0 auto', padding: '32px 24px 48px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
-        {/* Breadcrumb + Heading + Stepper */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-          <div style={{ fontSize: '11px', fontWeight: 800, letterSpacing: '0.07em', textTransform: 'uppercase', color: '#0F766E' }}>
-            {(bookingConfig.pageTitle || school.name).toUpperCase()} / YOUR BOOKING
+        {/* Breadcrumb + Heading + Stepper (Steps 1 & 2) */}
+        {step !== 3 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div style={{ fontSize: '11px', fontWeight: 800, letterSpacing: '0.07em', textTransform: 'uppercase', color: '#0F766E' }}>
+              {step === 2 ? 'SECURE CHECKOUT' : `${(bookingConfig.pageTitle || school.name).toUpperCase()} / YOUR BOOKING`}
+            </div>
+            <h1
+              style={{
+                margin: 0,
+                padding: 0,
+                fontSize: 'clamp(28px, 3.6vw, 40px)',
+                fontWeight: 800,
+                lineHeight: 1.12,
+                letterSpacing: '-0.025em',
+                color: '#0F172A',
+                textAlign: 'left',
+              }}
+            >
+              {step === 2 ? 'One last step to your ocean day.' : 'Make it your kind of day.'}
+            </h1>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '12px', fontSize: '13px', fontWeight: 700, paddingTop: '2px' }}>
+              <span style={{ color: step === 1 ? '#0F766E' : '#64748B' }}>1 Choose &amp; personalise</span>
+              <span style={{ color: '#94A3B8' }}>→</span>
+              <span style={{ color: step === 2 ? '#0F766E' : '#64748B' }}>2 Details &amp; payment</span>
+              <span style={{ color: '#94A3B8' }}>→</span>
+              <span style={{ color: step === 3 ? '#0F766E' : '#64748B' }}>3 Confirmed</span>
+            </div>
           </div>
-          <h1
-            style={{
-              margin: 0,
-              padding: 0,
-              fontSize: 'clamp(28px, 3.6vw, 40px)',
-              fontWeight: 800,
-              lineHeight: 1.12,
-              letterSpacing: '-0.025em',
-              color: '#0F172A',
-              textAlign: 'left',
-            }}
-          >
-            Make it your kind of day.
-          </h1>
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '12px', fontSize: '13px', fontWeight: 700, paddingTop: '2px' }}>
-            <span style={{ color: step === 1 ? '#0F766E' : '#64748B' }}>1 Choose &amp; personalise</span>
-            <span style={{ color: '#94A3B8' }}>→</span>
-            <span style={{ color: step === 2 ? '#0F766E' : '#64748B' }}>2 Details &amp; payment</span>
-            <span style={{ color: '#94A3B8' }}>→</span>
-            <span style={{ color: step === 3 ? '#0F766E' : '#64748B' }}>3 Confirmed</span>
-          </div>
-        </div>
+        )}
 
         {/* STEP 1: Choose & Personalise */}
         {step === 1 && (
@@ -643,159 +696,528 @@ export default function PublicServiceBooking() {
           </div>
         )}
 
-        {/* STEP 2: Details & Payment */}
+        {/* STEP 2: Checkout and Payment (08 · Checkout and payment) */}
         {step === 2 && (
-          <div className="psb-layout-grid">
-            <form
-              onSubmit={handleConfirmBooking}
-              style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '28px', display: 'flex', flexDirection: 'column', gap: '16px' }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <h2 style={{ margin: 0, fontSize: '21px', fontWeight: 800, color: '#0F172A' }}>Guest details</h2>
-                <button
-                  type="button"
-                  onClick={() => setStep(1)}
-                  style={{ background: 'none', border: 'none', fontSize: '13px', fontWeight: 700, color: '#0F766E', cursor: 'pointer' }}
-                >
-                  ← Edit selection
-                </button>
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Full name *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Your full name"
-                  value={guestForm.guestName}
-                  onChange={(e) => setGuestForm({ ...guestForm, guestName: e.target.value })}
-                  style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
-                />
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
+          <form onSubmit={handleConfirmBooking} className="psb-layout-grid">
+            {/* Left Column: Your details + Who's joining? + Payment */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+              {/* Card 1: Your details */}
+              <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '26px', display: 'flex', flexDirection: 'column', gap: '16px', boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)' }}>
                 <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Email *</label>
+                  <h2 style={{ margin: '0 0 4px 0', fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>Your details</h2>
+                  <p style={{ margin: 0, fontSize: '13px', color: '#64748B' }}>
+                    Book as a guest. Your confirmation and management link arrive by email.
+                  </p>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>First name *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="First name"
+                      value={guestForm.firstName}
+                      onChange={(e) => setGuestForm({ ...guestForm, firstName: e.target.value })}
+                      style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Last name *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Last name"
+                      value={guestForm.lastName}
+                      onChange={(e) => setGuestForm({ ...guestForm, lastName: e.target.value })}
+                      style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Email *</label>
+                    <input
+                      type="email"
+                      required
+                      placeholder="you@example.com"
+                      value={guestForm.email}
+                      onChange={(e) => setGuestForm({ ...guestForm, email: e.target.value })}
+                      style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Phone *</label>
+                    <input
+                      type="tel"
+                      required
+                      placeholder="+91 98765 43210"
+                      value={guestForm.phone}
+                      onChange={(e) => setGuestForm({ ...guestForm, phone: e.target.value })}
+                      style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                </div>
+              </section>
+
+              {/* Card 2: Who's joining? */}
+              <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '26px', display: 'flex', flexDirection: 'column', gap: '16px', boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)' }}>
+                <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>Who&apos;s joining?</h2>
+
+                {participants > 1 && (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
+                    {participantList.slice(1).map((p, i) => {
+                      const actualIdx = i + 1;
+                      return (
+                        <div key={actualIdx} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                            <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155' }}>
+                              Participant {actualIdx} · {p.level}
+                            </label>
+                            <select
+                              value={p.level}
+                              onChange={(e) => {
+                                const lvl = e.target.value;
+                                setParticipantList((prev) => prev.map((item, idx) => (idx === actualIdx ? { ...item, level: lvl } : item)));
+                              }}
+                              style={{ fontSize: '11.5px', fontWeight: 700, color: '#0F766E', border: '1px solid #CBD5E1', borderRadius: '6px', padding: '2px 6px', background: '#F8FAFC' }}
+                            >
+                              <option value="Beginner">Beginner</option>
+                              <option value="Intermediate">Intermediate</option>
+                              <option value="Advanced">Advanced</option>
+                            </select>
+                          </div>
+                          <input
+                            type="text"
+                            required
+                            placeholder={`Participant ${actualIdx} full name`}
+                            value={p.name}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setParticipantList((prev) => prev.map((item, idx) => (idx === actualIdx ? { ...item, name: val } : item)));
+                            }}
+                            style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Emergency contact *</label>
                   <input
-                    type="email"
+                    type="text"
                     required
-                    placeholder="you@example.com"
-                    value={guestForm.guestEmail}
-                    onChange={(e) => setGuestForm({ ...guestForm, guestEmail: e.target.value })}
+                    placeholder="Name · +91 98765 00000"
+                    value={guestForm.emergencyContact}
+                    onChange={(e) => setGuestForm({ ...guestForm, emergencyContact: e.target.value })}
                     style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
                   />
                 </div>
+
                 <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>WhatsApp / Phone *</label>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                    Dietary / health notes (optional)
+                  </label>
                   <input
-                    type="tel"
-                    required
-                    placeholder="+91 98765 43210"
-                    value={guestForm.guestPhone}
-                    onChange={(e) => setGuestForm({ ...guestForm, guestPhone: e.target.value })}
+                    type="text"
+                    placeholder="Allergies, swim comfort, or notes for the coach..."
+                    value={guestForm.notes}
+                    onChange={(e) => setGuestForm({ ...guestForm, notes: e.target.value })}
                     style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
                   />
                 </div>
-              </div>
+              </section>
 
-              <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
-                  Experience level / Dietary notes (optional)
-                </label>
-                <textarea
-                  rows={3}
-                  placeholder="Any notes for your coach or team..."
-                  value={guestForm.notes}
-                  onChange={(e) => setGuestForm({ ...guestForm, notes: e.target.value })}
-                  style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box', fontFamily: 'inherit' }}
-                />
-              </div>
+              {/* Card 3: Payment */}
+              <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '26px', display: 'flex', flexDirection: 'column', gap: '16px', boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)' }}>
+                <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>Payment</h2>
 
-              <button
-                type="submit"
-                style={{ marginTop: '6px', padding: '14px 20px', borderRadius: '10px', border: 'none', background: '#0F766E', color: '#FFFFFF', fontSize: '14.5px', fontWeight: 700, cursor: 'pointer' }}
-              >
-                Confirm booking · ₹{grandTotal.toFixed(2)} →
-              </button>
-            </form>
-
-            <aside style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '26px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#0F172A' }}>Booking summary</h3>
-              <div style={{ fontSize: '13.5px', color: '#475569' }}>
-                <div>{selectedDayObj.fullLabel}</div>
-                <div>{activeSlot?.label}</div>
-                <div>{participants} {participants === 1 ? 'person' : 'people'}</div>
-              </div>
-              <div style={{ borderTop: '1px solid #E2E8F0', paddingTop: '12px', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '13.5px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span>{getServiceName(primaryService)}</span>
-                  <strong>₹{primaryTotal.toFixed(2)}</strong>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '10px' }}>
+                  {['Card', 'Apple Pay', 'Google Pay'].map((method) => {
+                    const active = paymentMethod === method;
+                    return (
+                      <button
+                        key={method}
+                        type="button"
+                        onClick={() => setPaymentMethod(method)}
+                        style={{
+                          padding: '12px 14px',
+                          borderRadius: '10px',
+                          border: active ? '1.5px solid #0F766E' : '1px solid #CBD5E1',
+                          background: active ? '#F0FDFA' : '#FFFFFF',
+                          color: '#0F172A',
+                          fontSize: '13.5px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '6px',
+                        }}
+                      >
+                        {active && <span style={{ color: '#0F766E', fontSize: '10px' }}>●</span>}
+                        {method}
+                      </button>
+                    );
+                  })}
                 </div>
+
+                {paymentMethod === 'Card' ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Card number</label>
+                      <input
+                        type="text"
+                        placeholder="4242  4242  4242  4242"
+                        value={cardDetails.number}
+                        onChange={(e) => setCardDetails({ ...cardDetails, number: e.target.value })}
+                        style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
+                      />
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Expiry</label>
+                        <input
+                          type="text"
+                          placeholder="MM / YY"
+                          value={cardDetails.expiry}
+                          onChange={(e) => setCardDetails({ ...cardDetails, expiry: e.target.value })}
+                          style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Security code</label>
+                        <input
+                          type="password"
+                          maxLength={4}
+                          placeholder="•••"
+                          value={cardDetails.cvv}
+                          onChange={(e) => setCardDetails({ ...cardDetails, cvv: e.target.value })}
+                          style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ padding: '14px', borderRadius: '10px', background: '#F8FAFC', border: '1px solid #E2E8F0', fontSize: '13.5px', color: '#475569' }}>
+                    {paymentMethod} selected. Click <strong>Pay ₹{grandTotal.toFixed(2)} &amp; book →</strong> to confirm your reservation.
+                  </div>
+                )}
+
+                <div style={{ fontSize: '12px', color: '#64748B', lineHeight: 1.5 }}>
+                  Payments are encrypted. If a payment is declined, retry with another card; your booking is only confirmed after successful payment.
+                </div>
+              </section>
+            </div>
+
+            {/* Right Column: Your booking */}
+            <aside style={{ position: 'sticky', top: '84px', background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '26px', display: 'flex', flexDirection: 'column', gap: '16px', boxShadow: '0 4px 16px rgba(15, 23, 42, 0.04)' }}>
+              <div>
+                <h2 style={{ margin: '0 0 6px 0', fontSize: '21px', fontWeight: 800, color: '#0F172A' }}>Your booking</h2>
+                <div style={{ fontSize: '13px', color: '#64748B', lineHeight: 1.5 }}>
+                  <div>{selectedDayObj.fullLabel} · {participants} {participants === 1 ? 'person' : 'people'}</div>
+                  <div>{bookingConfig.pageTitle || school.name}</div>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '13.5px' }}>
+                <div>
+                  <div style={{ fontWeight: 800, color: '#0F172A' }}>
+                    {primaryType.toUpperCase()} · {activeSlot?.label ? `${activeSlot.label} ` : ''}{getServiceName(primaryService)}
+                  </div>
+                  <div style={{ color: '#475569', marginTop: '2px' }}>
+                    {participants} × ₹{primaryPrice} = ₹{primaryTotal.toFixed(2)}
+                  </div>
+                </div>
+
                 {chosenExtraItems.map((x) => (
-                  <div key={x.key} style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span>{x.name}</span>
-                    <strong>₹{x.total.toFixed(2)}</strong>
+                  <div key={x.key}>
+                    <div style={{ fontWeight: 800, color: '#0F172A' }}>
+                      {x.type.toUpperCase()} · {x.name}
+                    </div>
+                    <div style={{ color: '#475569', marginTop: '2px' }}>
+                      {x.qty} × ₹{x.unitPrice} = ₹{x.total.toFixed(2)}
+                    </div>
                   </div>
                 ))}
               </div>
-              <div style={{ borderTop: '1px solid #E2E8F0', paddingTop: '12px', display: 'flex', justifyContent: 'space-between', fontSize: '18px', fontWeight: 800 }}>
-                <span>Total</span>
-                <span>₹{grandTotal.toFixed(2)}</span>
+
+              <div style={{ borderTop: '1px solid #E2E8F0', paddingTop: '14px', display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
+                <span style={{ fontSize: '18px', fontWeight: 800, color: '#0F172A' }}>Total</span>
+                <span style={{ fontSize: '22px', fontWeight: 800, color: '#0F172A' }}>₹{grandTotal.toFixed(2)}</span>
+              </div>
+
+              <div style={{ fontSize: '11.5px', color: '#64748B', lineHeight: 1.5, marginTop: '-8px' }}>
+                <div>Tax included: ₹0.00 · Booking fee: ₹0.00</div>
+                <div>You pay in INR. No further payment due.</div>
+              </div>
+
+              <div style={{ borderTop: '1px solid #E2E8F0', paddingTop: '14px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <div style={{ fontSize: '11px', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#0F766E' }}>
+                  CANCELLATION TERMS
+                </div>
+                <div style={{ fontSize: '12px', color: '#64748B', lineHeight: 1.5 }}>
+                  Free cancellation up to 24h before. Refunds return to the original payment method.
+                </div>
+              </div>
+
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '12.5px', fontWeight: 600, color: '#334155', cursor: 'pointer', lineHeight: 1.4 }}>
+                <input
+                  type="checkbox"
+                  required
+                  checked={agreedTerms}
+                  onChange={(e) => setAgreedTerms(e.target.checked)}
+                  style={{ marginTop: '2px', accentColor: '#0F766E', cursor: 'pointer' }}
+                />
+                <span>I agree to the service terms, cancellation policy and privacy notice.</span>
+              </label>
+
+              <button
+                type="submit"
+                style={{
+                  width: '100%',
+                  padding: '13px 18px',
+                  borderRadius: '10px',
+                  border: 'none',
+                  background: '#0F766E',
+                  color: '#FFFFFF',
+                  fontSize: '14px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  boxShadow: '0 4px 12px rgba(15, 118, 110, 0.25)',
+                }}
+              >
+                Pay ₹{grandTotal.toFixed(2)} &amp; book →
+              </button>
+
+              <div style={{ fontSize: '12px', color: '#0F766E', lineHeight: 1.6 }}>
+                <div>Availability rechecked before payment.</div>
+                <button
+                  type="button"
+                  onClick={() => setStep(1)}
+                  style={{ background: 'none', border: 'none', padding: 0, color: '#0F766E', fontSize: '12.5px', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  ← Back to your selection
+                </button>
               </div>
             </aside>
-          </div>
+          </form>
         )}
 
-        {/* STEP 3: Confirmed */}
+        {/* STEP 3: Booking Confirmed (09 · Booking confirmed) */}
         {step === 3 && confirmedRecord && (
-          <section style={{ maxWidth: '640px', background: '#EAF5F2', border: '1px solid #CFE7E0', borderRadius: '18px', padding: '32px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            <div style={{ fontSize: '11.5px', fontWeight: 800, letterSpacing: '0.07em', textTransform: 'uppercase', color: '#0F766E' }}>
-              Booking Confirmed
-            </div>
-            <h2 style={{ margin: 0, fontSize: '28px', fontWeight: 800, color: '#0F172A' }}>
-              See you in the water, {confirmedRecord.guestName}!
-            </h2>
-            <div style={{ background: '#FFFFFF', borderRadius: '12px', padding: '18px', border: '1px solid #D1FAE5', display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '14px', color: '#334155' }}>
-              <div><strong>Reference:</strong> {confirmedRecord.ref}</div>
-              <div><strong>Experience:</strong> {confirmedRecord.serviceName} ({confirmedRecord.quantity}x)</div>
-              <div><strong>Date &amp; Slot:</strong> {confirmedRecord.dateLabel} · {confirmedRecord.timeSlot}</div>
-              {confirmedRecord.extras.length > 0 && (
-                <div><strong>Extras:</strong> {confirmedRecord.extras.map((x) => x.name).join(', ')}</div>
-              )}
-              <div style={{ fontSize: '16px', fontWeight: 800, color: '#0F766E', paddingTop: '4px' }}>
-                Total: ₹{confirmedRecord.total.toFixed(2)}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
+            {/* Top Mint-Teal Banner */}
+            <section style={{ background: '#EAF5F2', border: '1px solid #CFE7E0', borderRadius: '16px', padding: '28px 32px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 800, letterSpacing: '0.07em', textTransform: 'uppercase', color: '#0F766E' }}>
+                ✓ PAID &amp; CONFIRMED
+              </div>
+              <h1
+                style={{
+                  margin: 0,
+                  padding: 0,
+                  fontSize: 'clamp(26px, 3.4vw, 36px)',
+                  fontWeight: 800,
+                  lineHeight: 1.15,
+                  letterSpacing: '-0.02em',
+                  color: '#0F172A',
+                  textAlign: 'left',
+                }}
+              >
+                You&apos;re in, {confirmedRecord.firstName}. See you by the ocean.
+              </h1>
+              <div style={{ fontSize: '13.5px', color: '#475569' }}>
+                Booking {confirmedRecord.ref} · Confirmation and receipt sent to {confirmedRecord.guestEmail}
+              </div>
+            </section>
+
+            {/* Two-Column Itinerary + Payment Summary */}
+            <div className="psb-layout-grid">
+              {/* Left Column: Itinerary Card */}
+              <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '26px', display: 'flex', flexDirection: 'column', gap: '20px', boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)' }}>
+                <h2 style={{ margin: 0, fontSize: '21px', fontWeight: 800, color: '#0F172A' }}>
+                  {confirmedRecord.dateLabel}
+                </h2>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                  {/* Primary Service Row */}
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '16px' }}>
+                    <div style={{ minWidth: '108px', padding: '8px 12px', borderRadius: '8px', background: '#F6F3EC', color: '#0F766E', fontSize: '12.5px', fontWeight: 800, textAlign: 'center', flexShrink: 0 }}>
+                      {(confirmedRecord.timeSlot || 'Scheduled').split('·')[0].trim()}
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                      <div style={{ fontSize: '15px', fontWeight: 800, color: '#0F172A' }}>
+                        {confirmedRecord.serviceType} · {confirmedRecord.serviceName} · {confirmedRecord.quantity} {confirmedRecord.quantity === 1 ? 'person' : 'people'}
+                      </div>
+                      <div style={{ fontSize: '13px', color: '#64748B', lineHeight: 1.5 }}>
+                        {[confirmedRecord.primaryCoach ? `Coach ${confirmedRecord.primaryCoach}` : '', confirmedRecord.primaryNotes]
+                          .filter(Boolean)
+                          .join(' · ') || `${bookingConfig.pageTitle || school.name} · Please arrive 15 minutes early.`}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Extras Rows */}
+                  {confirmedRecord.extras.map((ex, idx) => (
+                    <div key={`${ex.name}-${idx}`} style={{ display: 'flex', alignItems: 'flex-start', gap: '16px' }}>
+                      <div style={{ minWidth: '108px', padding: '8px 12px', borderRadius: '8px', background: '#F6F3EC', color: '#0F766E', fontSize: '12.5px', fontWeight: 800, textAlign: 'center', flexShrink: 0 }}>
+                        {ex.timeLabel || 'Flexible'}
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        <div style={{ fontSize: '15px', fontWeight: 800, color: '#0F172A' }}>
+                          {ex.type} · {ex.name} · {confirmedRecord.quantity} {confirmedRecord.quantity === 1 ? 'person' : 'people'}
+                        </div>
+                        <div style={{ fontSize: '13px', color: '#64748B', lineHeight: 1.5 }}>
+                          {ex.notes || `${bookingConfig.pageTitle || school.name}${confirmedRecord.notes ? ` · ${confirmedRecord.notes}` : ''}`}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Action Buttons: Add to calendar + Download receipt */}
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', paddingTop: '6px' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ymd = String(confirmedRecord.date || '').replace(/-/g, '');
+                      const icsContent = [
+                        'BEGIN:VCALENDAR',
+                        'VERSION:2.0',
+                        'PRODID:-//AthnexLive//Booking//EN',
+                        'BEGIN:VEVENT',
+                        `UID:${confirmedRecord.ref}@athnexlive.com`,
+                        `DTSTART;VALUE=DATE:${ymd}`,
+                        `SUMMARY:${confirmedRecord.serviceName} - ${school.name}`,
+                        `DESCRIPTION:Booking Ref: ${confirmedRecord.ref}\\nSlot: ${confirmedRecord.timeSlot}\\nGuests: ${confirmedRecord.quantity}\\nTotal Paid: INR ${confirmedRecord.total.toFixed(2)}`,
+                        `LOCATION:${schoolLocation || school.name}`,
+                        'END:VEVENT',
+                        'END:VCALENDAR',
+                      ].join('\r\n');
+                      const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `${confirmedRecord.ref}.ics`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                    style={{ padding: '11px 20px', borderRadius: '10px', border: 'none', background: '#0F766E', color: '#FFFFFF', fontSize: '13.5px', fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    Add to calendar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const receiptText = [
+                        `ATHNEXLIVE BOOKING RECEIPT`,
+                        `==========================`,
+                        `Booking Reference: ${confirmedRecord.ref}`,
+                        `Academy: ${bookingConfig.pageTitle || school.name}`,
+                        `Date: ${confirmedRecord.dateLabel}`,
+                        `Time Slot: ${confirmedRecord.timeSlot}`,
+                        `Guest: ${confirmedRecord.guestName} (${confirmedRecord.guestEmail})`,
+                        `Phone: ${confirmedRecord.guestPhone}`,
+                        `Service: ${confirmedRecord.serviceType} - ${confirmedRecord.serviceName} (${confirmedRecord.quantity}x)`,
+                        confirmedRecord.extras.length > 0
+                          ? `Extras: ${confirmedRecord.extras.map((e) => `${e.name} (INR ${e.total.toFixed(2)})`).join(', ')}`
+                          : null,
+                        `Payment Method: ${confirmedRecord.paymentMethod}${confirmedRecord.cardLast4 ? ` ending ${confirmedRecord.cardLast4}` : ''}`,
+                        `Total Paid: INR ${confirmedRecord.total.toFixed(2)}`,
+                        `Balance Due: INR 0.00`,
+                      ]
+                        .filter(Boolean)
+                        .join('\n');
+                      const blob = new Blob([receiptText], { type: 'text/plain;charset=utf-8' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `Receipt-${confirmedRecord.ref}.txt`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                    style={{ padding: '11px 20px', borderRadius: '10px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#0F172A', fontSize: '13.5px', fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    Download receipt
+                  </button>
+                </div>
+              </section>
+
+              {/* Right Column: All paid + Plans can change */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                {/* Dark Teal Summary Card */}
+                <section style={{ background: '#0B353B', color: '#FFFFFF', borderRadius: '16px', padding: '24px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#FFFFFF' }}>All paid. All set.</h2>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', color: '#E2E8F0' }}>
+                    <span>Total paid</span>
+                    <strong style={{ color: '#FFFFFF' }}>₹{confirmedRecord.total.toFixed(2)}</strong>
+                  </div>
+                  <div style={{ fontSize: '13px', color: '#CBD5E1' }}>
+                    {confirmedRecord.paymentMethod}
+                    {confirmedRecord.cardLast4 ? ` ending ${confirmedRecord.cardLast4}` : ''} · INR
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', color: '#E2E8F0' }}>
+                    <span>Balance due</span>
+                    <strong style={{ color: '#FFFFFF' }}>₹0.00</strong>
+                  </div>
+                  <div style={{ fontSize: '12px', color: '#94A3B8', paddingTop: '4px' }}>
+                    Your place is reserved. No account needed.
+                  </div>
+                </section>
+
+                {/* White Manage Card */}
+                <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '24px', display: 'flex', flexDirection: 'column', gap: '14px', boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)' }}>
+                  <h3 style={{ margin: 0, fontSize: '19px', fontWeight: 800, color: '#0F172A' }}>Plans can change.</h3>
+                  <p style={{ margin: 0, fontSize: '13px', color: '#64748B', lineHeight: 1.55 }}>
+                    Use your booking reference ({confirmedRecord.ref}) to reschedule or cancel eligible items and track any refund.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/book/${schoolSlug}/manage/${confirmedRecord.ref}`)}
+                    style={{ width: '100%', padding: '12px 18px', borderRadius: '10px', border: 'none', background: '#0F766E', color: '#FFFFFF', fontSize: '14px', fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    Manage booking →
+                  </button>
+                  {cleanPhone && (
+                    <a
+                      href={`https://wa.me/${cleanPhone}?text=${encodeURIComponent(
+                        `Hi ${school.name}, I just booked (${confirmedRecord.ref}): ${confirmedRecord.serviceName} on ${confirmedRecord.dateLabel} (${confirmedRecord.quantity}x, ₹${confirmedRecord.total.toFixed(2)}). Name: ${confirmedRecord.guestName}`
+                      )}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{ textAlign: 'center', padding: '10px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', color: '#0F766E', textDecoration: 'none', fontSize: '13px', fontWeight: 700 }}
+                    >
+                      Share on WhatsApp ↗
+                    </a>
+                  )}
+                  {(school.email || school.phone) && (
+                    <div style={{ fontSize: '12px', color: '#64748B', lineHeight: 1.6 }}>
+                      <div style={{ fontWeight: 700 }}>Need a hand?</div>
+                      {school.email && <div>{school.email}</div>}
+                      {school.phone && <div>{school.phone}</div>}
+                    </div>
+                  )}
+                </section>
               </div>
             </div>
 
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', paddingTop: '4px' }}>
-              {cleanPhone && (
-                <a
-                  href={`https://wa.me/${cleanPhone}?text=${encodeURIComponent(
-                    `Hi ${school.name}, I just booked (${confirmedRecord.ref}): ${confirmedRecord.serviceName} on ${confirmedRecord.dateLabel} (${confirmedRecord.quantity}x, ₹${confirmedRecord.total.toFixed(2)}). Name: ${confirmedRecord.guestName}`
-                  )}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  style={{ padding: '12px 22px', borderRadius: '10px', background: '#0F766E', color: '#FFFFFF', textDecoration: 'none', fontSize: '14px', fontWeight: 700 }}
-                >
-                  Send via WhatsApp ↗
-                </a>
-              )}
-              <button
-                type="button"
-                onClick={() => navigate(`/book/${schoolSlug}`)}
-                style={{ padding: '12px 22px', borderRadius: '10px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#0F172A', fontSize: '14px', fontWeight: 700, cursor: 'pointer' }}
-              >
-                Back to {bookingConfig.pageTitle || school.name}
-              </button>
-            </div>
-          </section>
+            {/* Bottom Management Link Info Card */}
+            <section style={{ background: '#F6F3EC', border: '1px solid #EAE4D9', borderRadius: '16px', padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0F172A' }}>
+                From the secure management link
+              </h3>
+              <p style={{ margin: 0, fontSize: '13px', color: '#475569', lineHeight: 1.6 }}>
+                View booking → Select service → Choose a new available time or request cancellation → Review price difference or refund → Confirm. Changes update your itinerary and notify the school. Refund status is visible here until the money reaches your original payment method.
+              </p>
+            </section>
+          </div>
         )}
       </main>
 
       {/* Bottom Footer */}
       <footer style={{ borderTop: '1px solid #E2E8F0', background: '#FFFFFF' }}>
         <div style={{ maxWidth: '1140px', margin: '0 auto', padding: '18px 24px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '12px', fontSize: '11px', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#64748B' }}>
-          <span>07 / SELECTION → CHECKOUT</span>
+          <span>{step === 3 ? '09 / CONFIRMED → MANAGE YOUR BOOKING' : step === 2 ? '08 / CHECKOUT → CONFIRMATION' : '07 / SELECTION → CHECKOUT'}</span>
           <span>POWERED BY ATHNEXLIVE</span>
         </div>
       </footer>

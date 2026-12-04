@@ -2867,6 +2867,122 @@ const OurServices = () => {
                   <span>📋</span> Open Services Catalogue →
                 </button>
               </div>
+
+              {/* Option 4: Bookings & Check-ins Menu Card */}
+              {(() => {
+                let publicBookingsCount = 0;
+                let checkedInCount = 0;
+                try {
+                  const bkList = JSON.parse(localStorage.getItem(`athnex_public_bookings_${schoolName}`) || '[]');
+                  if (Array.isArray(bkList)) {
+                    publicBookingsCount = bkList.length;
+                    checkedInCount = bkList.filter(b => b.primaryCheckedIn).length;
+                  }
+                } catch {
+                  publicBookingsCount = 0;
+                }
+                return (
+                  <div
+                    className="os-menu-card"
+                    onClick={() => navigate('/bookings')}
+                    style={{
+                      background: '#FFFFFF',
+                      borderRadius: '18px',
+                      padding: '24px',
+                      border: '1.5px solid #E2E8F0',
+                      boxShadow: '0 4px 18px rgba(0, 0, 0, 0.04)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
+                      cursor: 'pointer',
+                      transition: 'all 0.2s ease',
+                      minWidth: 0
+                    }}
+                    onMouseOver={(e) => {
+                      e.currentTarget.style.borderColor = '#0D9488';
+                      e.currentTarget.style.transform = 'translateY(-3px)';
+                      e.currentTarget.style.boxShadow = '0 10px 28px rgba(13, 148, 136, 0.12)';
+                    }}
+                    onMouseOut={(e) => {
+                      e.currentTarget.style.borderColor = '#E2E8F0';
+                      e.currentTarget.style.transform = 'translateY(0)';
+                      e.currentTarget.style.boxShadow = '0 4px 18px rgba(0, 0, 0, 0.04)';
+                    }}
+                  >
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '14px' }}>
+                        <div style={{ width: '44px', height: '44px', borderRadius: '12px', background: '#F0FDFA', color: '#0D9488', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '22px' }}>
+                          📅
+                        </div>
+                        <span style={{ background: '#CCFBF1', color: '#0F766E', fontSize: '11px', fontWeight: 800, padding: '3px 10px', borderRadius: '999px', border: '1px solid #99F6E4' }}>
+                          {publicBookingsCount} BOOKINGS
+                        </span>
+                      </div>
+
+                      <h3 style={{ margin: '0 0 6px 0', fontSize: '18px', fontWeight: 800, color: '#0F172A' }}>
+                        Customer Bookings
+                      </h3>
+                      <p style={{ margin: '0 0 16px 0', fontSize: '12.5px', color: '#64748B', lineHeight: 1.5 }}>
+                        View reservations, check in participants, mark meals served, reschedule items, and manage refunds.
+                      </p>
+
+                      <div
+                        style={{
+                          background: 'linear-gradient(135deg, #F0FDFA 0%, #E6FFFA 100%)',
+                          borderRadius: '12px',
+                          padding: '14px 16px',
+                          border: '1.5px solid #99F6E4',
+                          marginBottom: '16px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '8px'
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
+                          <span style={{ fontSize: '12px', fontWeight: 800, color: '#0F766E' }}>
+                            🎟️ Live Reservations
+                          </span>
+                          <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#0D9488' }}>
+                            {checkedInCount} Checked In
+                          </span>
+                        </div>
+
+                        <div style={{ fontSize: '11px', color: '#0D9488', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '5px', fontWeight: 600 }}>
+                          <span>✓ Check-in &amp; Meals</span>
+                          <span>•</span>
+                          <span>✓ Reschedule</span>
+                          <span>•</span>
+                          <span>✓ Refunds</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); navigate('/bookings'); }}
+                      style={{
+                        width: '100%',
+                        background: '#0D9488',
+                        color: '#FFFFFF',
+                        border: 'none',
+                        borderRadius: '10px',
+                        padding: '12px',
+                        fontSize: '13.5px',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '8px',
+                        boxShadow: '0 3px 10px rgba(13, 148, 136, 0.25)',
+                        transition: 'all 0.15s ease'
+                      }}
+                    >
+                      <span>📅</span> Open Customer Bookings →
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         )}

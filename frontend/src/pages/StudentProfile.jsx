@@ -826,9 +826,19 @@ const StudentProfile = () => {
         if (isApprovedLocally) {
           fallback.approval_status = 'approved';
         }
-        // Fetch sessions and sync coach even for fallback
+        // Fetch sessions and sync coach even for fallback (scoped strictly to this student)
         try {
-          const sessRes = await fetch(`${API}/api/sessions`);
+          const fallbackParams = new URLSearchParams();
+          const fbStudentId = fallback?.id || savedUser?.student_id;
+          const fbSchool = (fallback?.school || savedUser?.school || '').trim();
+          if (fbStudentId && !Number.isNaN(Number(fbStudentId))) {
+            fallbackParams.set('student_id', String(fbStudentId));
+          }
+          if (fbSchool && !['surf academy', 'no school selected', 'all'].includes(fbSchool.toLowerCase())) {
+            fallbackParams.set('school', fbSchool);
+          }
+          if (!fallbackParams.toString()) throw new Error('No student scope');
+          const sessRes = await fetch(`${API}/api/sessions?${fallbackParams.toString()}`);
           if (sessRes.ok) {
             const allSess = await sessRes.json();
             if (Array.isArray(allSess) && allSess.length > 0) {
@@ -946,7 +956,17 @@ const StudentProfile = () => {
       let resolvedInstructorId = data.instructor_id || null;
 
       try {
-        const sessRes = await fetch(`${API}/api/sessions`);
+        const sessParams = new URLSearchParams();
+        const targetSid = data?.id || savedUser?.student_id;
+        const targetSch = (data?.school || savedUser?.school || '').trim();
+        if (targetSid && !Number.isNaN(Number(targetSid))) {
+          sessParams.set('student_id', String(targetSid));
+        }
+        if (targetSch && !['surf academy', 'no school selected', 'all'].includes(targetSch.toLowerCase())) {
+          sessParams.set('school', targetSch);
+        }
+        if (!sessParams.toString()) throw new Error('No student scope');
+        const sessRes = await fetch(`${API}/api/sessions?${sessParams.toString()}`);
         if (sessRes.ok) {
           const allSess = await sessRes.json();
           if (Array.isArray(allSess) && allSess.length > 0) {
