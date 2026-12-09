@@ -141,7 +141,7 @@ const Sidebar = () => {
       .then(r => r.json())
       .then(data => setStats(data))
       .catch(() => {
-        setStats({ active_instructors: 12, active_students: 87, sessions_this_month: 34, upcoming_sessions: 6 });
+        setStats({ active_instructors: 0, active_students: 0, sessions_this_month: 0, upcoming_sessions: 0 });
       });
 
     return () => {
@@ -218,7 +218,7 @@ const Sidebar = () => {
     );
 
     if (!isStudent && !isSchoolCoach) {
-      items.push({ label: 'Finance', path: '/finance' });
+      items.push({ label: 'Finance', subtitle: 'BETA VERSION', path: '/finance' });
       items.push({ label: 'Our Services', path: '/services' });
     }
 

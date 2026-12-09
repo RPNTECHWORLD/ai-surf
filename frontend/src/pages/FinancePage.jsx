@@ -2,6 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Sidebar from '../components/Sidebar';
 
+const API = import.meta.env.VITE_API_URL || '';
+
 const CURRENCY_OPTIONS = [
   { code: 'INR', symbol: '₹', label: 'INR - Indian rupee (₹)' },
   { code: 'USD', symbol: '$', label: 'USD - US dollar ($)' },
@@ -40,14 +42,25 @@ export default function FinancePage() {
   const [showPayoutModal, setShowPayoutModal] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
 
+  // Razorpay Gateway Configuration State
+  const [rzpKeyId, setRzpKeyId] = useState('');
+  const [rzpKeySecret, setRzpKeySecret] = useState('');
+  const [rzpHasSecret, setRzpHasSecret] = useState(false);
+  const [rzpConfigured, setRzpConfigured] = useState(false);
+  const [rzpEnabled, setRzpEnabled] = useState(true);
+  const [rzpSaving, setRzpSaving] = useState(false);
+  const [rzpShowSecret, setRzpShowSecret] = useState(false);
+
   useEffect(() => {
     const sch = getActiveSchoolName();
     setSchoolName(sch);
 
     if (!sch) return;
+    let localSaved = [];
     try {
       const saved = JSON.parse(localStorage.getItem(`athnex_public_bookings_${sch}`) || '[]');
-      setBookings(Array.isArray(saved) ? saved : []);
+      localSaved = Array.isArray(saved) ? saved : [];
+      setBookings(localSaved);
     } catch {
       setBookings([]);
     }
@@ -61,6 +74,39 @@ export default function FinancePage() {
     } catch {
       // ignore
     }
+
+    // Fetch Razorpay payment config from backend
+    fetch(`${API}/api/school/payment-config?school_name=${encodeURIComponent(sch)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data) return;
+        setRzpKeyId(data.razorpay_key_id || '');
+        setRzpHasSecret(Boolean(data.has_secret));
+        setRzpConfigured(Boolean(data.configured));
+        setRzpEnabled(data.enabled !== false);
+        if (data.currency) {
+          setCurrencyCode(data.currency);
+          setSavedCurrencyCode(data.currency);
+        }
+      })
+      .catch(() => {});
+
+    // Fetch live DB bookings for this school
+    fetch(`${API}/api/school/bookings?school_name=${encodeURIComponent(sch)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data || !Array.isArray(data.bookings)) return;
+        const dbRows = data.bookings.map((b) => ({
+          ...b,
+          ref: b.booking_ref || b.ref,
+          total: Number(b.amount || 0),
+          guestName: b.customerName || 'Guest',
+        }));
+        const dbRefs = new Set(dbRows.map((x) => x.ref));
+        const merged = [...dbRows, ...localSaved.filter((x) => !dbRefs.has(x.ref))];
+        setBookings(merged);
+      })
+      .catch(() => {});
   }, []);
 
   const showToast = (msg) => {
@@ -71,7 +117,7 @@ export default function FinancePage() {
   const activeCurrency = CURRENCY_OPTIONS.find((c) => c.code === savedCurrencyCode) || CURRENCY_OPTIONS[0];
   const sym = activeCurrency.symbol;
 
-  const handleSaveCurrency = () => {
+  const handleSaveCurrency = async () => {
     setSavedCurrencyCode(currencyCode);
     if (schoolName) {
       try {
@@ -79,8 +125,57 @@ export default function FinancePage() {
       } catch {
         // ignore
       }
+      try {
+        await fetch(`${API}/api/school/payment-config`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ school_name: schoolName, currency: currencyCode }),
+        });
+      } catch {
+        // ignore network error; local storage saved
+      }
     }
     showToast(`Workspace currency saved: ${currencyCode}`);
+  };
+
+  const handleSaveRazorpay = async () => {
+    if (!schoolName) return;
+    if (!rzpKeyId.trim()) {
+      showToast('Please enter your Razorpay Key ID.');
+      return;
+    }
+    if (!rzpKeySecret.trim() && !rzpHasSecret) {
+      showToast('Please enter your Razorpay Key Secret.');
+      return;
+    }
+    setRzpSaving(true);
+    try {
+      const res = await fetch(`${API}/api/school/payment-config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          school_name: schoolName,
+          razorpay_key_id: rzpKeyId.trim(),
+          razorpay_key_secret: rzpKeySecret.trim() || undefined,
+          currency: currencyCode,
+          enabled: rzpEnabled,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'Failed to save Razorpay config');
+      }
+      const data = await res.json();
+      setRzpKeyId(data.razorpay_key_id || '');
+      setRzpHasSecret(Boolean(data.has_secret));
+      setRzpConfigured(Boolean(data.configured));
+      setRzpKeySecret('');
+      showToast('Razorpay keys saved! Online payments are now live.');
+    } catch (err) {
+      showToast(err.message || 'Could not save Razorpay settings.');
+    } finally {
+      setRzpSaving(false);
+    }
   };
 
   // Compute financial metrics from bookings
@@ -91,13 +186,16 @@ export default function FinancePage() {
     const txRows = [];
 
     bookings.forEach((b, idx) => {
-      const gross = Number(b.total || 0);
-      const fee = Number((gross * 0.03).toFixed(2));
+      if (b.payment_status && b.payment_status !== 'paid') return;
+      const gross = Number(b.total ?? b.amount ?? 0);
+      const refund = Number(b.refundAmount || 0);
+      const fee = Number((gross * 0.02).toFixed(2));
       const extrasList = Array.isArray(b.extras) ? b.extras : [];
       const extrasTotal = extrasList.reduce((s, e) => s + Number(e.total || 0), 0);
       const primaryAmount = Math.max(0, gross - extrasTotal);
 
       grossCollected += gross;
+      totalRefunds += refund;
 
       // Track primary service gross
       const primaryKey = `${b.serviceType || 'Session'} · ${b.serviceName || 'Session'}`;
@@ -114,10 +212,10 @@ export default function FinancePage() {
         id: `${txCode}-${b.ref}`,
         txLabel: `${txCode} · ${b.ref}`,
         bookingRef: b.ref,
-        customer: b.guestName || 'Guest',
+        customer: b.guestName || b.customerName || 'Guest',
         serviceLabel: primaryKey,
         gross,
-        refund: 0,
+        refund,
         fee,
         net: Number((gross - fee).toFixed(2)),
         status: 'Paid',
@@ -313,6 +411,95 @@ export default function FinancePage() {
           </div>
           <div style={{ fontSize: '12px', color: '#64748B' }}>
             Applies to new prices and bookings. Existing bookings retain their original currency; amounts are not converted.
+          </div>
+        </section>
+
+        {/* Razorpay Direct Settlement Setup Card */}
+        <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '24px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>Razorpay Payment Setup</h2>
+              <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: '#64748B' }}>
+                Connect your school's Razorpay account so customer payments go 100% directly to your bank account.
+              </p>
+            </div>
+            <span
+              style={{
+                padding: '6px 12px',
+                borderRadius: '999px',
+                fontSize: '12.5px',
+                fontWeight: 700,
+                background: rzpConfigured ? '#DCFCE7' : '#FEF3C7',
+                color: rzpConfigured ? '#166534' : '#92400E',
+                border: rzpConfigured ? '1px solid #BBF7D0' : '1px solid #FDE68A',
+              }}
+            >
+              {rzpConfigured ? '✓ Connected (Live)' : 'Not connected'}
+            </span>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '14px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <label style={{ fontSize: '12.5px', fontWeight: 700, color: '#334155' }}>Razorpay Key ID</label>
+              <input
+                type="text"
+                value={rzpKeyId}
+                onChange={(e) => setRzpKeyId(e.target.value)}
+                placeholder="rzp_test_... or rzp_live_..."
+                style={{ padding: '10px 13px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', color: '#0F172A' }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <label style={{ fontSize: '12.5px', fontWeight: 700, color: '#334155' }}>Razorpay Key Secret</label>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <input
+                  type={rzpShowSecret ? 'text' : 'password'}
+                  value={rzpKeySecret}
+                  onChange={(e) => setRzpKeySecret(e.target.value)}
+                  placeholder={rzpHasSecret ? '•••••••• (saved securely on server)' : 'Enter Razorpay Key Secret'}
+                  style={{ flex: 1, padding: '10px 13px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', color: '#0F172A' }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setRzpShowSecret((s) => !s)}
+                  style={{ padding: '0 12px', borderRadius: '10px', border: '1px solid #CBD5E1', background: '#F8FAFC', fontSize: '12.5px', fontWeight: 600, color: '#334155', cursor: 'pointer' }}
+                >
+                  {rzpShowSecret ? 'Hide' : 'Show'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '12px', paddingTop: '4px' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 600, color: '#334155', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={rzpEnabled}
+                onChange={(e) => setRzpEnabled(e.target.checked)}
+                style={{ width: '16px', height: '16px', accentColor: '#0F766E' }}
+              />
+              Enable online Razorpay checkout on public booking page
+            </label>
+
+            <button
+              type="button"
+              disabled={rzpSaving}
+              onClick={handleSaveRazorpay}
+              style={{
+                padding: '11px 22px',
+                borderRadius: '10px',
+                border: 'none',
+                background: '#0F766E',
+                color: '#FFFFFF',
+                fontSize: '13.5px',
+                fontWeight: 700,
+                cursor: rzpSaving ? 'not-allowed' : 'pointer',
+                opacity: rzpSaving ? 0.7 : 1,
+              }}
+            >
+              {rzpSaving ? 'Saving...' : 'Save Razorpay Keys'}
+            </button>
           </div>
         </section>
 
@@ -513,12 +700,6 @@ export default function FinancePage() {
             Refund rows show the adjustment only, not the original sale. Export includes service, booking, payment and payout references.
           </div>
         </section>
-
-        {/* Bottom Footer */}
-        <div style={{ borderTop: '1px solid #E2E8F0', paddingTop: '16px', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', fontSize: '11px', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#64748B' }}>
-          <span>13 / FINANCE → TRANSACTIONS &amp; PAYOUTS</span>
-          <span>POWERED BY ATHNEXLIVE</span>
-        </div>
       </main>
 
       {/* Payout History Modal */}

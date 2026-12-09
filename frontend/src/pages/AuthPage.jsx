@@ -33,6 +33,8 @@ const AuthPage = () => {
   const inviteToken = searchParams.get('invite');
   const rawInviteCode = searchParams.get('invite_code');
   const inviteCode = rawInviteCode ? rawInviteCode.trim().replace(/\/+$/, '') : null;
+  const rawBookingRef = searchParams.get('booking_ref');
+  const bookingRef = rawBookingRef ? rawBookingRef.trim() : null;
   const rawSchool = searchParams.get('school');
   const urlSchool = rawSchool ? rawSchool.trim().replace(/\/+$/, '') : null;
   const urlCoach = searchParams.get('coach');
@@ -43,8 +45,8 @@ const AuthPage = () => {
   const [schoolInviteData, setSchoolInviteData] = useState(null);
   const [schoolInviteLoading, setSchoolInviteLoading] = useState(!!inviteCode);
   const [schoolInviteError, setSchoolInviteError] = useState('');
-  const [isLogin, setIsLogin] = useState(!inviteToken && !inviteCode && !urlSchool); // default to register when school or invite in URL
-  const isInviteRoleLocked = !!(inviteCode || inviteToken || schoolInviteData || searchParams.get('invite_code') || searchParams.get('invite'));
+  const [isLogin, setIsLogin] = useState(!inviteToken && !inviteCode && !urlSchool && !bookingRef); // default to register when school, invite, or paid booking in URL
+  const isInviteRoleLocked = !!(inviteCode || inviteToken || bookingRef || schoolInviteData || searchParams.get('invite_code') || searchParams.get('invite'));
   const [role, setRole] = useState('athlete');
   const [loginRole, setLoginRole] = useState('athlete');
   const [loading, setLoading] = useState(false);
@@ -191,7 +193,7 @@ const AuthPage = () => {
   // Auto-fill school and land directly on Student Registration when opening via ?school=...
   useEffect(() => {
     const urlSchool = searchParams.get('school');
-    if (urlSchool && !inviteCode) {
+    if (urlSchool && !inviteCode && !bookingRef) {
       setSignupPassword('');
       setSignupConfirmPassword('');
       setFormData(prev => ({ ...prev, school: urlSchool, password: '', confirmPassword: '' }));
@@ -201,10 +203,70 @@ const AuthPage = () => {
       setOtpSent(false);
       setIsLogin(false);
     }
-  }, [searchParams, inviteCode]);
+  }, [searchParams, inviteCode, bookingRef]);
+
+  // Auto-fill and lock paid booking details when redirected after Checkout Payment (?booking_ref=...)
+  useEffect(() => {
+    if (!bookingRef) return;
+    try {
+      const raw = localStorage.getItem(`athnex_paid_booking_${bookingRef}`);
+      if (!raw) return;
+      const paid = JSON.parse(raw);
+      if (!paid) return;
+
+      const qty = Math.max(1, Number(paid.quantity) || 1);
+      const lockedGuests = Math.max(0, qty - 1);
+      const cleanSlotTime = String(paid.timeSlot || '').replace(/\s*\(\d+m\)\s*/i, '').trim();
+      const extraParticipants = Array.isArray(paid.participants) ? paid.participants.slice(1) : [];
+      const firstLevel = (Array.isArray(paid.participants) && paid.participants[0]?.level) || 'Beginner';
+
+      setSchoolInviteData({
+        valid: true,
+        remaining: 1,
+        used_count: 0,
+        isPaidBooking: true,
+        booking_ref: paid.ref,
+        total: paid.total,
+        serviceName: paid.serviceName,
+        school: paid.schoolName || urlSchool || '',
+        start_date: paid.date || '',
+        session_time: cleanSlotTime,
+        max_count: qty,
+        locked_guests: lockedGuests,
+      });
+
+      setFormData(prev => ({
+        ...prev,
+        name: paid.guestName || prev.name,
+        email: paid.guestEmail || prev.email,
+        whatsapp_number: paid.guestPhone || prev.whatsapp_number,
+        school: paid.schoolName || urlSchool || prev.school,
+        level: firstLevel,
+        start_date: paid.date || prev.start_date,
+        session_time: cleanSlotTime || prev.session_time || '',
+        guests_count: lockedGuests,
+        guests_details: Array.from({ length: lockedGuests }).map((_, i) => ({
+          name: extraParticipants[i]?.name || '',
+          whatsapp_number: '',
+          email: '',
+        })),
+        password: '',
+        confirmPassword: '',
+      }));
+
+      if (paid.schoolName) setSchoolsList(prev => Array.from(new Set([paid.schoolName, ...prev])));
+      setIsLogin(false);
+      setRole('athlete');
+      setOtpVerified(false);
+      setOtpSent(false);
+    } catch {
+      // ignore invalid booking payload
+    }
+  }, [bookingRef, urlSchool]);
 
   // Fetch school batch invite info if invite_code present in URL
   useEffect(() => {
+    if (bookingRef) return;
     if (!inviteCode) {
       setSchoolInviteData(null);
       setSchoolInviteError('');
@@ -1677,10 +1739,17 @@ const AuthPage = () => {
                         <span style={{ fontSize: '22px' }}>{(schoolInviteData.valid && schoolInviteData.remaining > 0) ? '🎟️' : '⛔'}</span>
                         <div>
                           <div style={{ fontSize: '15px', fontWeight: 800, color: (schoolInviteData.valid && schoolInviteData.remaining > 0) ? '#FFFFFF' : '#FCA5A5' }}>
-                            {(schoolInviteData.valid && schoolInviteData.remaining > 0) ? 'School Registration Invite' : 'Invite Link Already Used / Expired'}
+                            {schoolInviteData.isPaidBooking
+                              ? `Payment Confirmed · ₹${Number(schoolInviteData.total || 0).toFixed(2)} (${schoolInviteData.booking_ref})`
+                              : (schoolInviteData.valid && schoolInviteData.remaining > 0)
+                                ? 'School Registration Invite'
+                                : 'Invite Link Already Used / Expired'}
                           </div>
                           <div style={{ fontSize: '13px', color: '#E2E8F0', marginTop: '3px' }}>
                             🔒 School locked to: <strong style={{ color: '#38BDF8', fontSize: '14px' }}>{schoolInviteData.school}</strong>
+                            {schoolInviteData.isPaidBooking && schoolInviteData.serviceName && (
+                              <span> · <strong>{schoolInviteData.serviceName}</strong> ({schoolInviteData.start_date}{schoolInviteData.session_time ? ` · ${schoolInviteData.session_time}` : ''})</span>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -1733,9 +1802,14 @@ const AuthPage = () => {
                   <div className="auth-form">
                     <div className="auth-fields-row">
                       <div className="auth-field" style={{ flex: 1.5 }}>
-                        <label>Email Address</label>
+                        <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span>Email Address</span>
+                          {schoolInviteData?.isPaidBooking && formData.email && (
+                            <span style={{ color: '#10B981', fontSize: '11px', fontWeight: 800 }}>🔒 Locked</span>
+                          )}
+                        </label>
                         <input type="email" name="email" placeholder="you@example.com"
-                          value={formData.email} onChange={handleChange} required />
+                          value={formData.email} onChange={handleChange} readOnly={Boolean(schoolInviteData?.isPaidBooking && formData.email)} required />
                       </div>
                       <div className="auth-field" style={{ flex: 1 }}>
                         <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>

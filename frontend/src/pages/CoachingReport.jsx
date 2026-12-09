@@ -5,8 +5,10 @@ import Sidebar from '../components/Sidebar';
 const CoachingReport = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const studentName = searchParams.get('student') || 'Chloe Kim';
-  const sessionDate = searchParams.get('date') || '12 Jun 2025';
+  const studentName = searchParams.get('student') || '—';
+  const sessionDate = searchParams.get('date') || '—';
+  const sessionLocation = searchParams.get('location') || '—';
+  const sessionInstructor = searchParams.get('instructor') || '—';
 
   const [shareSuccess, setShareSuccess] = useState(false);
 
@@ -86,7 +88,7 @@ const CoachingReport = () => {
                 </div>
                 <div className="cr-summary-details">
                   <span className="cr-summary-label">LOCATION</span>
-                  <span className="cr-summary-value">Pipeline, Oahu</span>
+                  <span className="cr-summary-value">{sessionLocation}</span>
                 </div>
               </div>
 
@@ -96,7 +98,7 @@ const CoachingReport = () => {
                 </div>
                 <div className="cr-summary-details">
                   <span className="cr-summary-label">INSTRUCTOR</span>
-                  <span className="cr-summary-value">Kai Lenny</span>
+                  <span className="cr-summary-value">{sessionInstructor}</span>
                 </div>
               </div>
 

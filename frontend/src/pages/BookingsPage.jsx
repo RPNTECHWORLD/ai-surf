@@ -44,12 +44,53 @@ export default function BookingsPage() {
     setSchoolName(sch);
 
     if (!sch) return;
+    let localSaved = [];
     try {
       const saved = JSON.parse(localStorage.getItem(`athnex_public_bookings_${sch}`) || '[]');
-      setBookings(Array.isArray(saved) ? saved : []);
+      localSaved = Array.isArray(saved) ? saved : [];
+      setBookings(localSaved);
     } catch {
       setBookings([]);
     }
+
+    fetch(`${API}/api/school/bookings?school_name=${encodeURIComponent(sch)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data || !Array.isArray(data.bookings)) return;
+        const dbRows = data.bookings
+          .filter((b) => !b.payment_status || b.payment_status === 'paid')
+          .map((b) => ({
+            ref: b.booking_ref || b.ref,
+            schoolName: b.school_name || sch,
+            serviceName: b.serviceName || b.service_name || 'Session',
+            serviceType: b.serviceType || b.service_type || 'Session',
+            date: b.date || b.date_str || '',
+            dateLabel: b.date || b.date_str || '',
+            timeSlot: b.time || b.time_str || '',
+            quantity: b.people || 1,
+            studentId: b.student_id || null,
+            participants: Array.isArray(b.participants) ? b.participants : [],
+            extras: [],
+            total: Number(b.amount || 0),
+            guestName: b.customerName || 'Guest',
+            guestEmail: b.customerEmail || '',
+            guestPhone: b.customerPhone || '',
+            emergencyContact: b.emergencyContact || '',
+            paymentMethod: b.paymentMethod || 'Razorpay',
+            primaryCheckedIn: Boolean(b.checkedIn),
+            primaryCancelled: b.status === 'cancelled',
+            refundAmount: Number(b.refundAmount || 0),
+            refundStatus: b.refundStatus || '',
+            notes: b.notes || '',
+            activity: Array.isArray(b.activity)
+              ? b.activity.map((a) => (typeof a === 'string' ? a : `${a.at ? a.at.slice(0, 16).replace('T', ' ') : ''}  ${a.text || ''}`))
+              : [],
+            createdAt: b.createdAt,
+          }));
+        const dbRefs = new Set(dbRows.map((x) => x.ref));
+        setBookings([...dbRows, ...localSaved.filter((x) => !dbRefs.has(x.ref))]);
+      })
+      .catch(() => {});
 
     fetch(`${API}/api/session-slots?school_name=${encodeURIComponent(sch)}`)
       .then((r) => (r.ok ? r.json() : null))
@@ -73,6 +114,24 @@ export default function BookingsPage() {
       localStorage.setItem(`athnex_public_bookings_${schoolName}`, JSON.stringify(nextList));
     } catch {
       // ignore
+    }
+    if (bookingRef) {
+      const updated = nextList.find((b) => String(b.ref || '').toLowerCase() === String(bookingRef).toLowerCase());
+      if (updated) {
+        fetch(`${API}/api/school/bookings/${encodeURIComponent(updated.ref)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            date: updated.date,
+            time: updated.timeSlot,
+            checked_in: Boolean(updated.primaryCheckedIn),
+            status: updated.primaryCancelled ? 'cancelled' : 'confirmed',
+            refundAmount: updated.refundAmount || 0,
+            refundStatus: updated.refundStatus || '',
+            activity: updated.activity || [],
+          }),
+        }).catch(() => {});
+      }
     }
   };
 
@@ -635,7 +694,6 @@ export default function BookingsPage() {
 
                 {/* Bottom Footer Strip */}
                 <div style={{ borderTop: '1px solid #E2E8F0', paddingTop: '16px', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', fontSize: '11px', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#64748B' }}>
-                  <span>12 / BOOKING DETAILS → CHECK-IN, CHANGE OR REFUND</span>
                   <span>POWERED BY ATHNEXLIVE</span>
                 </div>
               </div>

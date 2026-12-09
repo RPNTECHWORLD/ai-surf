@@ -338,6 +338,7 @@ class School(Base):
     poster_url = Column(String(500), nullable=True, default="")
     services_json = Column(Text, nullable=True, default="[]")
     certificate_json = Column(Text, nullable=True, default="{}")
+    payment_config_json = Column(Text, nullable=True, default="{}")
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
@@ -717,6 +718,41 @@ class SessionDraft(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class PublicBooking(Base):
+    __tablename__ = "public_bookings"
+    id = Column(Integer, primary_key=True, index=True)
+    booking_ref = Column(String(40), unique=True, index=True, nullable=False)
+    school_id = Column(Integer, nullable=True, index=True)
+    school_name = Column(String(150), nullable=True, index=True)
+    student_id = Column(Integer, nullable=True, index=True)
+    service_type = Column(String(50), nullable=False, default="Session")
+    service_name = Column(String(150), nullable=False, default="")
+    date_str = Column(String(20), nullable=False, default="")
+    time_str = Column(String(50), nullable=False, default="")
+    duration_mins = Column(Integer, nullable=True, default=120)
+    people = Column(Integer, nullable=False, default=1)
+    amount = Column(Float, nullable=False, default=0.0)
+    currency = Column(String(10), nullable=False, default="INR")
+    payment_method = Column(String(40), nullable=False, default="razorpay")
+    payment_status = Column(String(30), nullable=False, default="pending")
+    status = Column(String(30), nullable=False, default="pending")
+    checked_in = Column(Boolean, default=False)
+    razorpay_order_id = Column(String(100), nullable=True, index=True)
+    razorpay_payment_id = Column(String(100), nullable=True)
+    razorpay_signature = Column(String(200), nullable=True)
+    customer_name = Column(String(150), nullable=False, default="")
+    customer_email = Column(String(150), nullable=False, default="")
+    customer_phone = Column(String(50), nullable=False, default="")
+    participants_json = Column(Text, nullable=True, default="[]")
+    emergency_contact = Column(String(200), nullable=True, default="")
+    notes = Column(Text, nullable=True, default="")
+    refund_amount = Column(Float, nullable=True, default=0.0)
+    refund_status = Column(String(50), nullable=True, default="")
+    activity_json = Column(Text, nullable=True, default="[]")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 # ─── Create tables ────────────────────────────────────────────────────────────
 Base.metadata.create_all(bind=engine)
 
@@ -829,6 +865,16 @@ try:
             db_migrate.rollback()
         try:
             db_migrate.execute(text("ALTER TABLE schools ADD COLUMN services_json TEXT DEFAULT '[]'"))
+            db_migrate.commit()
+        except Exception:
+            db_migrate.rollback()
+        try:
+            db_migrate.execute(text("ALTER TABLE schools ADD COLUMN IF NOT EXISTS payment_config_json TEXT DEFAULT '{}'"))
+            db_migrate.commit()
+        except Exception:
+            db_migrate.rollback()
+        try:
+            db_migrate.execute(text("ALTER TABLE schools ADD COLUMN payment_config_json TEXT DEFAULT '{}'"))
             db_migrate.commit()
         except Exception:
             db_migrate.rollback()
@@ -4794,6 +4840,19 @@ def update_instructor(instructor_id: int, data: InstructorUpdate, request: Reque
                     status_code=400,
                     detail=f"Coach {i.name} is currently Active at '{current_school}'. Active coaches cannot switch to another school. Please set status to Inactive before transferring."
                 )
+        if target_school.lower() != current_school.lower():
+            if target_school.lower() == "individual / freelance coach":
+                i.is_active = True
+                i.approval_status = "approved"
+                i.is_head_coach = False
+                if i.user_rel:
+                    i.user_rel.is_active = True
+            else:
+                i.approval_status = "pending"
+                i.is_active = True
+                i.is_head_coach = False
+                if i.user_rel:
+                    i.user_rel.is_active = True
         i.school = data.school
     if data.image is not None:
         i.image = data.image
@@ -8711,6 +8770,409 @@ def proxy_image(url: str):
             )
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Failed to fetch image: {e}")
+
+
+# ─── Razorpay & Public Booking Endpoints ─────────────────────────────────────
+
+def _resolve_school_for_payment(db: OrmSession, school_id: Optional[int] = None, school_name: Optional[str] = None):
+    if school_id:
+        s = db.query(School).filter(School.id == school_id).first()
+        if s:
+            return s
+    if school_name:
+        clean = school_name.strip()
+        s = db.query(School).filter(func.lower(School.name) == clean.lower()).first()
+        if s:
+            return s
+        s = db.query(School).filter(School.name.ilike(f"%{clean}%")).first()
+        if s:
+            return s
+    return None
+
+
+def _parse_payment_config(school: Optional[School]) -> Dict[str, Any]:
+    if not school or not school.payment_config_json:
+        return {}
+    try:
+        data = json.loads(school.payment_config_json)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _serialize_public_booking(b: PublicBooking) -> Dict[str, Any]:
+    try:
+        participants = json.loads(b.participants_json or "[]")
+    except Exception:
+        participants = []
+    try:
+        activity = json.loads(b.activity_json or "[]")
+    except Exception:
+        activity = []
+    return {
+        "id": b.id,
+        "ref": b.booking_ref,
+        "booking_ref": b.booking_ref,
+        "school_id": b.school_id,
+        "school_name": b.school_name,
+        "student_id": b.student_id,
+        "serviceType": b.service_type,
+        "service_type": b.service_type,
+        "serviceName": b.service_name,
+        "service_name": b.service_name,
+        "date": b.date_str,
+        "date_str": b.date_str,
+        "time": b.time_str,
+        "time_str": b.time_str,
+        "durationMins": b.duration_mins,
+        "duration_mins": b.duration_mins,
+        "people": b.people,
+        "amount": b.amount,
+        "currency": b.currency,
+        "paymentMethod": b.payment_method,
+        "payment_status": b.payment_status,
+        "status": b.status,
+        "checkedIn": bool(b.checked_in),
+        "checked_in": bool(b.checked_in),
+        "razorpay_order_id": b.razorpay_order_id,
+        "razorpay_payment_id": b.razorpay_payment_id,
+        "customerName": b.customer_name,
+        "customerEmail": b.customer_email,
+        "customerPhone": b.customer_phone,
+        "participants": participants,
+        "emergencyContact": b.emergency_contact,
+        "notes": b.notes,
+        "refundAmount": b.refund_amount or 0.0,
+        "refundStatus": b.refund_status or "",
+        "activity": activity,
+        "createdAt": b.created_at.isoformat() if b.created_at else None,
+        "updatedAt": b.updated_at.isoformat() if b.updated_at else None,
+    }
+
+
+@app.get("/api/school/payment-config")
+def get_school_payment_config(
+    school_id: Optional[int] = None,
+    school_name: Optional[str] = None,
+    db: OrmSession = Depends(get_db),
+):
+    school = _resolve_school_for_payment(db, school_id=school_id, school_name=school_name)
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found")
+    cfg = _parse_payment_config(school)
+    key_id = (cfg.get("razorpay_key_id") or "").strip()
+    key_secret = (cfg.get("razorpay_key_secret") or "").strip()
+    enabled = cfg.get("enabled", True)
+    currency = (cfg.get("currency") or "INR").upper()
+    return {
+        "school_id": school.id,
+        "school_name": school.name,
+        "configured": bool(key_id and key_secret and enabled),
+        "enabled": bool(enabled),
+        "gateway": "razorpay",
+        "razorpay_key_id": key_id,
+        "has_secret": bool(key_secret),
+        "currency": currency,
+    }
+
+
+@app.post("/api/school/payment-config")
+async def save_school_payment_config(request: Request, db: OrmSession = Depends(get_db)):
+    body = await request.json()
+    school = _resolve_school_for_payment(
+        db,
+        school_id=body.get("school_id"),
+        school_name=body.get("school_name"),
+    )
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found")
+    existing = _parse_payment_config(school)
+    key_id = (body.get("razorpay_key_id") if body.get("razorpay_key_id") is not None else existing.get("razorpay_key_id") or "").strip()
+    incoming_secret = body.get("razorpay_key_secret")
+    key_secret = (incoming_secret.strip() if isinstance(incoming_secret, str) and incoming_secret.strip() else (existing.get("razorpay_key_secret") or "").strip())
+    currency = (body.get("currency") or existing.get("currency") or "INR").strip().upper()
+    enabled = body.get("enabled") if body.get("enabled") is not None else existing.get("enabled", True)
+
+    new_cfg = {
+        "gateway": "razorpay",
+        "razorpay_key_id": key_id,
+        "razorpay_key_secret": key_secret,
+        "currency": currency,
+        "enabled": bool(enabled),
+        "updated_at": datetime.utcnow().isoformat(),
+    }
+    school.payment_config_json = json.dumps(new_cfg)
+    db.commit()
+    return {
+        "school_id": school.id,
+        "school_name": school.name,
+        "configured": bool(key_id and key_secret and enabled),
+        "enabled": bool(enabled),
+        "gateway": "razorpay",
+        "razorpay_key_id": key_id,
+        "has_secret": bool(key_secret),
+        "currency": currency,
+    }
+
+
+@app.get("/api/public/payment-config")
+def get_public_payment_config(
+    school_id: Optional[int] = None,
+    school_name: Optional[str] = None,
+    db: OrmSession = Depends(get_db),
+):
+    school = _resolve_school_for_payment(db, school_id=school_id, school_name=school_name)
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found")
+    cfg = _parse_payment_config(school)
+    key_id = (cfg.get("razorpay_key_id") or "").strip()
+    key_secret = (cfg.get("razorpay_key_secret") or "").strip()
+    enabled = cfg.get("enabled", True)
+    configured = bool(key_id and key_secret and enabled)
+    return {
+        "school_id": school.id,
+        "school_name": school.name,
+        "configured": configured,
+        "gateway": "razorpay",
+        "razorpay_key_id": key_id if configured else "",
+        "currency": (cfg.get("currency") or "INR").upper(),
+    }
+
+
+@app.post("/api/public/razorpay/create-order")
+async def create_public_razorpay_order(request: Request, db: OrmSession = Depends(get_db)):
+    import base64
+    import urllib.request
+    import urllib.error
+
+    body = await request.json()
+    school = _resolve_school_for_payment(
+        db,
+        school_id=body.get("school_id"),
+        school_name=body.get("school_name"),
+    )
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found")
+
+    cfg = _parse_payment_config(school)
+    key_id = (cfg.get("razorpay_key_id") or "").strip()
+    key_secret = (cfg.get("razorpay_key_secret") or "").strip()
+    enabled = cfg.get("enabled", True)
+    if not (key_id and key_secret and enabled):
+        raise HTTPException(status_code=400, detail="Online payment is not configured for this school yet.")
+
+    amount_val = float(body.get("amount") or 0)
+    amount_subunits = int(round(amount_val * 100))
+    if amount_subunits < 100:
+        raise HTTPException(status_code=400, detail="Invalid booking amount")
+
+    currency = (body.get("currency") or cfg.get("currency") or "INR").strip().upper()
+    booking_ref = (body.get("booking_ref") or f"ATH-{uuid.uuid4().hex[:6].upper()}").strip()
+
+    order_payload = json.dumps({
+        "amount": amount_subunits,
+        "currency": currency,
+        "receipt": booking_ref[:40],
+        "notes": {
+            "school_name": school.name,
+            "service_name": str(body.get("service_name") or ""),
+            "customer_email": str(body.get("customer_email") or ""),
+        },
+    }).encode("utf-8")
+
+    auth_token = base64.b64encode(f"{key_id}:{key_secret}".encode("utf-8")).decode("ascii")
+    req = urllib.request.Request(
+        "https://api.razorpay.com/v1/orders",
+        data=order_payload,
+        headers={
+            "Authorization": f"Basic {auth_token}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            rzp_order = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="ignore")
+        raise HTTPException(status_code=502, detail=f"Razorpay order creation failed: {err_body}")
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Razorpay connection error: {e}")
+
+    participants = body.get("participants") or []
+    activity = [{"at": datetime.utcnow().isoformat(), "text": "Booking initiated — awaiting Razorpay payment"}]
+    booking = PublicBooking(
+        booking_ref=booking_ref,
+        school_id=school.id,
+        school_name=school.name,
+        service_type=str(body.get("service_type") or "Session"),
+        service_name=str(body.get("service_name") or ""),
+        date_str=str(body.get("date_str") or ""),
+        time_str=str(body.get("time_str") or ""),
+        duration_mins=int(body.get("duration_mins") or 120),
+        people=int(body.get("people") or 1),
+        amount=amount_val,
+        currency=currency,
+        payment_method="razorpay",
+        payment_status="pending",
+        status="pending",
+        razorpay_order_id=rzp_order.get("id"),
+        customer_name=str(body.get("customer_name") or ""),
+        customer_email=str(body.get("customer_email") or ""),
+        customer_phone=str(body.get("customer_phone") or ""),
+        participants_json=json.dumps(participants),
+        emergency_contact=str(body.get("emergency_contact") or ""),
+        notes=str(body.get("notes") or ""),
+        activity_json=json.dumps(activity),
+    )
+    db.add(booking)
+    db.commit()
+    db.refresh(booking)
+
+    return {
+        "order_id": rzp_order.get("id"),
+        "amount": rzp_order.get("amount"),
+        "currency": rzp_order.get("currency"),
+        "key_id": key_id,
+        "booking_ref": booking.booking_ref,
+    }
+
+
+@app.post("/api/public/razorpay/verify")
+async def verify_public_razorpay_payment(request: Request, db: OrmSession = Depends(get_db)):
+    import hmac
+    import hashlib
+
+    body = await request.json()
+    order_id = (body.get("razorpay_order_id") or "").strip()
+    payment_id = (body.get("razorpay_payment_id") or "").strip()
+    signature = (body.get("razorpay_signature") or "").strip()
+    booking_ref = (body.get("booking_ref") or "").strip()
+
+    if not order_id or not payment_id or not signature:
+        raise HTTPException(status_code=400, detail="Missing Razorpay verification fields")
+
+    booking = None
+    if order_id:
+        booking = db.query(PublicBooking).filter(PublicBooking.razorpay_order_id == order_id).first()
+    if not booking and booking_ref:
+        booking = db.query(PublicBooking).filter(PublicBooking.booking_ref == booking_ref).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+
+    school = _resolve_school_for_payment(db, school_id=booking.school_id, school_name=booking.school_name)
+    cfg = _parse_payment_config(school)
+    key_secret = (cfg.get("razorpay_key_secret") or "").strip()
+    if not key_secret:
+        raise HTTPException(status_code=400, detail="School payment secret missing")
+
+    expected = hmac.new(
+        key_secret.encode("utf-8"),
+        f"{order_id}|{payment_id}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+    if not hmac.compare_digest(expected, signature):
+        booking.payment_status = "failed"
+        db.commit()
+        raise HTTPException(status_code=400, detail="Payment signature verification failed")
+
+    booking.payment_status = "paid"
+    booking.status = "confirmed"
+    booking.razorpay_payment_id = payment_id
+    booking.razorpay_signature = signature
+    if body.get("student_id"):
+        booking.student_id = int(body["student_id"])
+    try:
+        act = json.loads(booking.activity_json or "[]")
+    except Exception:
+        act = []
+    act.append({"at": datetime.utcnow().isoformat(), "text": f"Payment verified via Razorpay ({payment_id})"})
+    booking.activity_json = json.dumps(act)
+    db.commit()
+    db.refresh(booking)
+
+    return {"status": "paid", "booking": _serialize_public_booking(booking)}
+
+
+@app.get("/api/school/bookings")
+def list_school_bookings(
+    school_id: Optional[int] = None,
+    school_name: Optional[str] = None,
+    db: OrmSession = Depends(get_db),
+):
+    q = db.query(PublicBooking)
+    if school_id:
+        q = q.filter(PublicBooking.school_id == school_id)
+    elif school_name:
+        q = q.filter(func.lower(PublicBooking.school_name) == school_name.strip().lower())
+    rows = q.order_by(PublicBooking.created_at.desc()).all()
+    return {"bookings": [_serialize_public_booking(b) for b in rows]}
+
+
+@app.get("/api/public/bookings/{ref}")
+def get_public_booking(ref: str, db: OrmSession = Depends(get_db)):
+    b = db.query(PublicBooking).filter(func.lower(PublicBooking.booking_ref) == ref.strip().lower()).first()
+    if not b:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    return {"booking": _serialize_public_booking(b)}
+
+
+@app.patch("/api/school/bookings/{ref}")
+async def update_school_booking(ref: str, request: Request, db: OrmSession = Depends(get_db)):
+    body = await request.json()
+    b = db.query(PublicBooking).filter(func.lower(PublicBooking.booking_ref) == ref.strip().lower()).first()
+    if not b:
+        raise HTTPException(status_code=404, detail="Booking not found")
+
+    if body.get("status") is not None:
+        b.status = str(body["status"])
+    if body.get("payment_status") is not None:
+        b.payment_status = str(body["payment_status"])
+    if body.get("checked_in") is not None:
+        b.checked_in = bool(body["checked_in"])
+    elif body.get("checkedIn") is not None:
+        b.checked_in = bool(body["checkedIn"])
+    if body.get("student_id") is not None:
+        b.student_id = int(body["student_id"])
+    if body.get("date") is not None:
+        b.date_str = str(body["date"])
+    if body.get("time") is not None:
+        b.time_str = str(body["time"])
+    if body.get("refundAmount") is not None:
+        b.refund_amount = float(body["refundAmount"])
+    if body.get("refundStatus") is not None:
+        b.refund_status = str(body["refundStatus"])
+    if body.get("notes") is not None:
+        b.notes = str(body["notes"])
+    if body.get("activity") is not None and isinstance(body["activity"], list):
+        b.activity_json = json.dumps(body["activity"])
+    elif body.get("activity_note"):
+        try:
+            act = json.loads(b.activity_json or "[]")
+        except Exception:
+            act = []
+        act.append({"at": datetime.utcnow().isoformat(), "text": str(body["activity_note"])})
+        b.activity_json = json.dumps(act)
+
+    db.commit()
+    db.refresh(b)
+    return {"booking": _serialize_public_booking(b)}
+
+
+@app.get("/api/public/check-email")
+def check_public_email_availability(email: str, db: OrmSession = Depends(get_db)):
+    clean_email = (email or "").lower().strip()
+    if not clean_email or "@" not in clean_email:
+        raise HTTPException(status_code=400, detail="Valid email is required")
+    existing = db.query(User).filter(func.lower(User.email) == clean_email).first()
+    if existing and not getattr(existing, "deletion_scheduled_at", None):
+        role_label = "Student" if existing.role == "athlete" else ("Coach" if existing.role == "coach" else "School Admin")
+        return {
+            "available": False,
+            "message": f"This email is already registered as {role_label}. Please log in or use a different email.",
+        }
+    return {"available": True, "message": "Email is available"}
 
 
 

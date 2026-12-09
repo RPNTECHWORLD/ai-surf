@@ -548,7 +548,17 @@ const OurServices = () => {
     allowStandalone: true,
     stockAvailable: '10',
     returnWindow: 'Same day by 18:00',
-    requireDeposit: false
+    requireDeposit: false,
+    roomType: 'Private Room',
+    roomsAvailable: '5',
+    roomUnitLabel: 'rooms',
+    guestsPerRoom: '2',
+    checkInTime: '14:00',
+    checkOutTime: '11:00',
+    roomAmenities: 'AC · WiFi · Ocean View',
+    stayRooms: [
+      { id: 'room_1', name: 'Room 101', roomType: 'Private Room', guests: '2', price: '', available: true }
+    ]
   });
   const [bookingPage, setBookingPage] = useState({
     pageTitle: '',
@@ -1319,7 +1329,17 @@ const OurServices = () => {
       allowStandalone: true,
       stockAvailable: '10',
       returnWindow: 'Same day by 18:00',
-      requireDeposit: false
+      requireDeposit: false,
+      roomType: 'Private Room',
+      roomsAvailable: '5',
+      roomUnitLabel: 'rooms',
+      guestsPerRoom: '2',
+      checkInTime: '14:00',
+      checkOutTime: '11:00',
+      roomAmenities: 'AC · WiFi · Ocean View',
+      stayRooms: [
+        { id: `room_${Date.now()}`, name: 'Room 101', roomType: 'Private Room', guests: '2', price: '', available: true }
+      ]
     });
     setActiveTab('configure-service');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1357,7 +1377,17 @@ const OurServices = () => {
       allowStandalone: svc.allowStandalone !== undefined ? Boolean(svc.allowStandalone) : true,
       stockAvailable: svc.stockAvailable !== undefined && svc.stockAvailable !== null ? String(svc.stockAvailable) : '10',
       returnWindow: svc.returnWindow || 'Same day by 18:00',
-      requireDeposit: svc.requireDeposit !== undefined ? Boolean(svc.requireDeposit) : false
+      requireDeposit: svc.requireDeposit !== undefined ? Boolean(svc.requireDeposit) : false,
+      roomType: svc.roomType || 'Private Room',
+      roomsAvailable: svc.roomsAvailable !== undefined && svc.roomsAvailable !== null ? String(svc.roomsAvailable) : '5',
+      roomUnitLabel: svc.roomUnitLabel || 'rooms',
+      guestsPerRoom: svc.guestsPerRoom !== undefined && svc.guestsPerRoom !== null ? String(svc.guestsPerRoom) : '2',
+      checkInTime: svc.checkInTime || '14:00',
+      checkOutTime: svc.checkOutTime || '11:00',
+      roomAmenities: svc.roomAmenities || 'AC · WiFi · Ocean View',
+      stayRooms: Array.isArray(svc.stayRooms) && svc.stayRooms.length > 0
+        ? svc.stayRooms
+        : [{ id: `room_${Date.now()}`, name: svc.roomType || 'Room 101', roomType: svc.roomType || 'Private Room', guests: svc.guestsPerRoom || '2', price: '', available: true }]
     });
     setActiveTab('configure-service');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1365,6 +1395,14 @@ const OurServices = () => {
 
   const handleServiceSubmit = async (e, overrideVisibility = null) => {
     if (e && e.preventDefault) e.preventDefault();
+    if (configureStep < 3 && overrideVisibility !== 'Draft') {
+      if (configureStep === 1 && !(serviceForm.name || '').trim()) {
+        setFeedback({ text: '⚠ Please enter a service name first.', type: 'error' });
+        return;
+      }
+      setConfigureStep(s => Math.min(3, s + 1));
+      return;
+    }
     const cleanName = (serviceForm.name || '').trim();
     if (!cleanName) {
       setFeedback({ text: '⚠ Please enter a service name before saving.', type: 'error' });
@@ -1375,9 +1413,14 @@ const OurServices = () => {
     const cleanPrice = serviceForm.price === '' ? 0 : Number(serviceForm.price);
     const isMealCat = serviceForm.category === 'Meals';
     const isRentalCat = serviceForm.category === 'Rental';
+    const isStayCat = serviceForm.category === 'Stay';
     const computedDuration = isMealCat && serviceForm.servingStarts && serviceForm.servingEnds
       ? `${serviceForm.servingStarts}–${serviceForm.servingEnds}`
-      : (serviceForm.durationOrTime || '').trim();
+      : isStayCat && serviceForm.checkInTime && serviceForm.checkOutTime
+        ? `Check-in ${serviceForm.checkInTime} · Out ${serviceForm.checkOutTime}`
+        : (serviceForm.durationOrTime || '').trim();
+    const stayRoomsClean = Array.isArray(serviceForm.stayRooms) ? serviceForm.stayRooms : [];
+    const stayAvailCount = stayRoomsClean.filter(r => r.available !== false).length;
     const computedAvailability = (serviceForm.availability || '').trim() || (
       finalVisibility === 'Draft'
         ? 'Not scheduled'
@@ -1385,7 +1428,11 @@ const OurServices = () => {
           ? `Daily · ${serviceForm.dailyCapacity} meals`
           : isRentalCat && serviceForm.stockAvailable
             ? `${serviceForm.stockAvailable} available`
-            : 'Available'
+            : isStayCat && stayRoomsClean.length > 0
+              ? `${stayAvailCount} of ${stayRoomsClean.length} ${serviceForm.roomUnitLabel || 'rooms'} available`
+              : isStayCat && serviceForm.roomsAvailable
+                ? `${serviceForm.roomsAvailable} ${serviceForm.roomUnitLabel || 'rooms'} available${serviceForm.guestsPerRoom ? ` · max ${serviceForm.guestsPerRoom}/room` : ''}`
+                : 'Available'
     );
 
     const serviceObj = {
@@ -1409,6 +1456,7 @@ const OurServices = () => {
       capacity: (serviceForm.capacity || '').trim(),
       scheduleDays: (serviceForm.scheduleDays || '').trim(),
       visibility: finalVisibility,
+      status: finalVisibility === 'Draft' ? 'Draft' : 'Published',
       description: (serviceForm.description || '').trim(),
       servingStarts: (serviceForm.servingStarts || '').trim(),
       servingEnds: (serviceForm.servingEnds || '').trim(),
@@ -1419,6 +1467,14 @@ const OurServices = () => {
       stockAvailable: (serviceForm.stockAvailable || '').trim(),
       returnWindow: (serviceForm.returnWindow || '').trim(),
       requireDeposit: Boolean(serviceForm.requireDeposit),
+      roomType: (serviceForm.roomType || '').trim(),
+      roomUnitLabel: (serviceForm.roomUnitLabel || 'rooms').trim(),
+      guestsPerRoom: (serviceForm.guestsPerRoom || '').trim(),
+      checkInTime: (serviceForm.checkInTime || '').trim(),
+      checkOutTime: (serviceForm.checkOutTime || '').trim(),
+      roomAmenities: (serviceForm.roomAmenities || '').trim(),
+      stayRooms: stayRoomsClean,
+      roomsAvailable: isStayCat && stayRoomsClean.length > 0 ? String(stayAvailCount) : (serviceForm.roomsAvailable || '').trim(),
       updatedAt: new Date().toISOString()
     };
 
@@ -2815,7 +2871,7 @@ const OurServices = () => {
                     </div>
 
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                      {['Session', 'Rental', 'Meals', 'Add-ons'].map(cat => (
+                      {['Session', 'Rental', 'Meals', 'Add-ons', 'Stay'].map(cat => (
                         <span
                           key={cat}
                           style={{
@@ -5901,6 +5957,7 @@ const OurServices = () => {
             if (cat === 'Session') return { bg: '#CCFBF1', color: '#0F766E' };
             if (cat === 'Rental') return { bg: '#E0F2FE', color: '#0369A1' };
             if (cat === 'Meals') return { bg: '#FEF3C7', color: '#B45309' };
+            if (cat === 'Stay') return { bg: '#FCE7F3', color: '#BE185D' };
             return { bg: '#EDE9FE', color: '#6D28D9' };
           };
 
@@ -5963,7 +6020,7 @@ const OurServices = () => {
               <div style={{ background: '#FFFFFF', borderRadius: '18px', border: '1.5px solid #E2E8F0', boxShadow: '0 4px 18px rgba(0, 0, 0, 0.04)', overflow: 'hidden' }}>
                 <div style={{ padding: '16px 22px', borderBottom: '1px solid #E2E8F0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    {['All', 'Session', 'Rental', 'Meals', 'Add-ons'].map(cat => {
+                    {['All', 'Session', 'Rental', 'Meals', 'Add-ons', 'Stay'].map(cat => {
                       const active = catalogueCategoryFilter === cat;
                       const label = cat === 'All' ? 'All services' : cat;
                       return (
@@ -6251,8 +6308,8 @@ const OurServices = () => {
                           setServiceForm(prev => ({
                             ...prev,
                             category: cat,
-                            bookingModel: cat === 'Meals' ? 'Meal window' : cat === 'Rental' ? 'Daily rental' : cat === 'Add-ons' ? 'Add-on item' : 'Timed session',
-                            unit: cat === 'Rental' ? 'day' : cat === 'Add-ons' ? 'item' : 'person'
+                            bookingModel: cat === 'Meals' ? 'Meal window' : cat === 'Rental' ? 'Daily rental' : cat === 'Add-ons' ? 'Add-on item' : cat === 'Stay' ? 'Room / Stay' : 'Timed session',
+                            unit: cat === 'Rental' ? 'day' : cat === 'Add-ons' ? 'item' : cat === 'Stay' ? 'night' : 'person'
                           }));
                         }}
                         style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', background: '#FFFFFF', color: '#0F172A', fontWeight: 600 }}
@@ -6261,9 +6318,10 @@ const OurServices = () => {
                         <option value="Rental">Rental</option>
                         <option value="Meals">Meals</option>
                         <option value="Add-ons">Add-ons</option>
+                        <option value="Stay">Stay</option>
                       </select>
                       <div style={{ fontSize: '11.5px', color: '#0D9488', marginTop: '5px', fontWeight: 600 }}>
-                        Choose a label: Session · Rental · Meals · Add-ons · Prices use INR (₹).
+                        Choose a label: Session · Rental · Meals · Add-ons · Stay · Prices use INR (₹).
                       </div>
                     </div>
 
@@ -6575,6 +6633,160 @@ const OurServices = () => {
                       </div>
                     )}
 
+                    {serviceForm.category === 'Stay' && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '14px', background: '#FDF2F8', borderRadius: '12px', border: '1px solid #FBCFE8' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                          <div style={{ fontSize: '12px', fontWeight: 800, color: '#BE185D', textTransform: 'uppercase' }}>
+                            Stay &amp; Room Availability ({(serviceForm.stayRooms || []).filter(r => r.available !== false).length}/{(serviceForm.stayRooms || []).length} Available)
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextIdx = (serviceForm.stayRooms || []).length + 1;
+                              setServiceForm(prev => ({
+                                ...prev,
+                                stayRooms: [
+                                  ...(prev.stayRooms || []),
+                                  { id: `room_${Date.now()}_${nextIdx}`, name: `Room 10${nextIdx}`, roomType: prev.roomType || 'Private Room', guests: prev.guestsPerRoom || '2', price: '', available: true }
+                                ]
+                              }));
+                            }}
+                            style={{ padding: '6px 12px', borderRadius: '8px', border: 'none', background: '#BE185D', color: '#FFFFFF', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                          >
+                            + Add Room
+                          </button>
+                        </div>
+
+                        {/* Individual Rooms List */}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                          {(serviceForm.stayRooms || []).map((room, rIdx) => (
+                            <div
+                              key={room.id || rIdx}
+                              style={{
+                                display: 'grid',
+                                gridTemplateColumns: 'minmax(120px, 1.3fr) minmax(120px, 1.3fr) 80px auto auto',
+                                gap: '8px',
+                                alignItems: 'center',
+                                background: '#FFFFFF',
+                                padding: '8px 10px',
+                                borderRadius: '10px',
+                                border: room.available !== false ? '1px solid #FBCFE8' : '1px solid #E2E8F0',
+                                opacity: room.available !== false ? 1 : 0.75,
+                              }}
+                            >
+                              <input
+                                type="text"
+                                placeholder="Room name (e.g. 101)"
+                                value={room.name}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setServiceForm(prev => ({
+                                    ...prev,
+                                    stayRooms: prev.stayRooms.map((item, idx) => idx === rIdx ? { ...item, name: val } : item)
+                                  }));
+                                }}
+                                style={{ padding: '7px 9px', borderRadius: '7px', border: '1px solid #CBD5E1', fontSize: '12.5px', fontWeight: 600, width: '100%', boxSizing: 'border-box' }}
+                              />
+                              <input
+                                type="text"
+                                placeholder="Type (Private/Dorm)"
+                                value={room.roomType}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setServiceForm(prev => ({
+                                    ...prev,
+                                    stayRooms: prev.stayRooms.map((item, idx) => idx === rIdx ? { ...item, roomType: val } : item)
+                                  }));
+                                }}
+                                style={{ padding: '7px 9px', borderRadius: '7px', border: '1px solid #CBD5E1', fontSize: '12.5px', width: '100%', boxSizing: 'border-box' }}
+                              />
+                              <input
+                                type="number"
+                                min="1"
+                                title="Max guests"
+                                placeholder="Guests"
+                                value={room.guests}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setServiceForm(prev => ({
+                                    ...prev,
+                                    stayRooms: prev.stayRooms.map((item, idx) => idx === rIdx ? { ...item, guests: val } : item)
+                                  }));
+                                }}
+                                style={{ padding: '7px 8px', borderRadius: '7px', border: '1px solid #CBD5E1', fontSize: '12.5px', width: '100%', boxSizing: 'border-box' }}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setServiceForm(prev => ({
+                                    ...prev,
+                                    stayRooms: prev.stayRooms.map((item, idx) => idx === rIdx ? { ...item, available: item.available === false } : item)
+                                  }));
+                                }}
+                                style={{
+                                  padding: '6px 10px',
+                                  borderRadius: '7px',
+                                  border: 'none',
+                                  fontSize: '11.5px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                  background: room.available !== false ? '#DCFCE7' : '#FEE2E2',
+                                  color: room.available !== false ? '#166534' : '#B91C1C',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {room.available !== false ? '✓ Available' : '✕ Booked'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setServiceForm(prev => ({
+                                    ...prev,
+                                    stayRooms: prev.stayRooms.filter((_, idx) => idx !== rIdx)
+                                  }));
+                                }}
+                                style={{ padding: '6px 8px', borderRadius: '7px', border: '1px solid #FECACA', background: '#FEF2F2', color: '#DC2626', fontSize: '12px', cursor: 'pointer' }}
+                                title="Remove room"
+                              >
+                                🗑
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Amenities</label>
+                            <input
+                              type="text"
+                              value={serviceForm.roomAmenities}
+                              onChange={(e) => setServiceForm(prev => ({ ...prev, roomAmenities: e.target.value }))}
+                              placeholder="e.g., AC · WiFi · Ocean View"
+                              style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                            />
+                          </div>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Check-in time</label>
+                            <input
+                              type="time"
+                              value={serviceForm.checkInTime}
+                              onChange={(e) => setServiceForm(prev => ({ ...prev, checkInTime: e.target.value }))}
+                              style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                            />
+                          </div>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Check-out time</label>
+                            <input
+                              type="time"
+                              value={serviceForm.checkOutTime}
+                              onChange={(e) => setServiceForm(prev => ({ ...prev, checkOutTime: e.target.value }))}
+                              style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
                     {serviceForm.category === 'Session' && (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', padding: '10px 14px', background: '#F8FAFC', borderRadius: '10px', border: '1px solid #E2E8F0', alignItems: 'center' }}>
                       <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 600, color: '#0F172A', cursor: 'pointer' }}>
@@ -6739,13 +6951,15 @@ const OurServices = () => {
 
                   {configureStep < 3 ? (
                     <button
+                      key="next-step-btn"
                       type="button"
-                      onClick={() => {
+                      onClick={(ev) => {
+                        ev.preventDefault();
                         if (configureStep === 1 && !(serviceForm.name || '').trim()) {
                           setFeedback({ text: '⚠ Please enter a service name first.', type: 'error' });
                           return;
                         }
-                        setConfigureStep(s => s + 1);
+                        setConfigureStep(s => Math.min(3, s + 1));
                       }}
                       style={{ padding: '10px 22px', borderRadius: '10px', border: 'none', background: '#0D9488', color: '#FFFFFF', fontWeight: 800, fontSize: '13.5px', cursor: 'pointer', boxShadow: '0 4px 12px rgba(13, 148, 136, 0.25)' }}
                     >
@@ -6753,6 +6967,7 @@ const OurServices = () => {
                     </button>
                   ) : (
                     <button
+                      key="publish-submit-btn"
                       type="submit"
                       disabled={savingServices}
                       style={{ padding: '10px 22px', borderRadius: '10px', border: 'none', background: 'linear-gradient(135deg, #0D9488 0%, #059669 100%)', color: '#FFFFFF', fontWeight: 800, fontSize: '13.5px', cursor: savingServices ? 'not-allowed' : 'pointer', boxShadow: '0 4px 14px rgba(13, 148, 136, 0.35)' }}

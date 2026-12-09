@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import Sidebar from '../components/Sidebar';
-import { normalizeTimeString, getNextAvailableSlotTime } from './SessionConfigure';
+import { normalizeTimeString, getNextAvailableSlotTime, time12To24, time24To12 } from './SessionConfigure';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -11013,10 +11013,9 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                     Start Time
                   </label>
                   <input
-                    type="text"
-                    value={editingSlotModal.time}
-                    onChange={(e) => setEditingSlotModal({ ...editingSlotModal, time: e.target.value })}
-                    placeholder="e.g. 08:30 AM"
+                    type="time"
+                    value={time12To24(editingSlotModal.time)}
+                    onChange={(e) => setEditingSlotModal({ ...editingSlotModal, time: time24To12(e.target.value) })}
                     className="ns-modal-input"
                     style={modalTimeIsDuplicate ? { border: '2px solid #EF4444', background: '#FEF2F2', color: '#B91C1C' } : {}}
                   />

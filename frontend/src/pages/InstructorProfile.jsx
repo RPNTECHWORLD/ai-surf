@@ -647,10 +647,13 @@ const InstructorProfile = () => {
     try {
       const saved = JSON.parse(sessionStorage.getItem('user') || '{}');
 
-      // 1. Try direct fetch by ID
+      // 1. Try direct fetch by ID (with 8s timeout so UI never hangs)
       let data = null;
       try {
-        const res = await fetch(`${API}/api/instructors/${id}`);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8000);
+        const res = await fetch(`${API}/api/instructors/${id}`, { signal: controller.signal });
+        clearTimeout(timer);
         if (res.ok) {
           data = await res.json();
         }
@@ -2042,45 +2045,58 @@ const InstructorProfile = () => {
                   </div>
 
                   <div className="sp-form-field">
-                    <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span>Affiliation / Surf School <span style={{ color: '#EF4444' }}>*</span></span>
-                      {instructor?.is_active !== false && (
-                        <span style={{ fontSize: '11px', color: '#D97706', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                          🔒 Active Coach (School Locked)
-                        </span>
-                      )}
-                    </label>
-                    <select
-                      value={editForm.school || 'Individual / Freelance Coach'}
-                      disabled={instructor?.is_active !== false}
-                      style={instructor?.is_active !== false ? { background: '#F1F5F9', color: '#64748B', cursor: 'not-allowed', borderColor: '#CBD5E1' } : {}}
-                      onChange={(e) => {
-                        const chosen = e.target.value;
-                        const isAff = chosen && chosen !== 'Individual / Freelance Coach';
-                        setEditForm({
-                          ...editForm,
-                          school: chosen,
-                          location: isAff ? (getSchoolLocation(chosen) || editForm.location) : ''
-                        });
-                      }}
-                      required
-                    >
-                      <option value="Individual / Freelance Coach">👤 Individual / Freelance Coach (Independent)</option>
-                      {Array.from(new Set([
-                        ...schoolsList,
-                        instructor?.school,
-                        editForm.school,
-                        currentUser?.school,
-                        'rpn tech ac'
-                      ])).filter(Boolean).filter(s => s !== 'Individual / Freelance Coach').map(s => (
-                        <option key={s} value={s}>🏫 {s}</option>
-                      ))}
-                    </select>
-                    {instructor?.is_active !== false && (
-                      <p style={{ margin: '4px 0 0 0', fontSize: '11px', color: '#B45309', fontWeight: 500 }}>
-                        Active coaches cannot switch schools. Your School Admin must set your status to Inactive before transferring to another school.
-                      </p>
-                    )}
+                    {(() => {
+                      const currentInstSchool = (instructor?.school || '').trim();
+                      const isAffiliatedToSchool = Boolean(currentInstSchool && currentInstSchool.toLowerCase() !== 'individual / freelance coach');
+                      const isAffiliationLocked = isAffiliatedToSchool && instructor?.is_active !== false;
+                      return (
+                        <>
+                          <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <span>Affiliation / Surf School <span style={{ color: '#EF4444' }}>*</span></span>
+                            {isAffiliationLocked && (
+                              <span style={{ fontSize: '11px', color: '#D97706', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+                                🔒 Active Coach (School Locked)
+                              </span>
+                            )}
+                          </label>
+                          <select
+                            value={editForm.school || 'Individual / Freelance Coach'}
+                            disabled={isAffiliationLocked}
+                            style={isAffiliationLocked ? { background: '#F1F5F9', color: '#64748B', cursor: 'not-allowed', borderColor: '#CBD5E1' } : {}}
+                            onChange={(e) => {
+                              const chosen = e.target.value;
+                              const isAff = chosen && chosen !== 'Individual / Freelance Coach';
+                              setEditForm({
+                                ...editForm,
+                                school: chosen,
+                                location: isAff ? (getSchoolLocation(chosen) || editForm.location) : ''
+                              });
+                            }}
+                            required
+                          >
+                            <option value="Individual / Freelance Coach">👤 Individual / Freelance Coach (Independent)</option>
+                            {Array.from(new Set([
+                              ...schoolsList,
+                              instructor?.school,
+                              editForm.school,
+                              currentUser?.school
+                            ])).filter(Boolean).filter(s => s !== 'Individual / Freelance Coach').map(s => (
+                              <option key={s} value={s}>🏫 {s}</option>
+                            ))}
+                          </select>
+                          {isAffiliationLocked && (
+                            <p style={{ margin: '4px 0 0 0', fontSize: '11px', color: '#B45309', fontWeight: 500 }}>
+                              Active coaches cannot switch schools. Your School Admin must set your status to Inactive before transferring to another school or returning to Individual mode.
+                            </p>
+                          )}
+                          {!isAffiliationLocked && isAffiliatedToSchool && instructor?.is_active === false && (
+                            <p style={{ margin: '4px 0 0 0', fontSize: '11px', color: '#0F766E', fontWeight: 600 }}>
+                              ✓ You are Inactive at {currentInstSchool}. You can switch back to Individual / Freelance Coach or request to join another school without losing any data.
+                            </p>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
 
                   <div className="sp-form-field">

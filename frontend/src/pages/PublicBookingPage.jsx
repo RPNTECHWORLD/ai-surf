@@ -149,8 +149,14 @@ export default function PublicBookingPage() {
         }
 
         const cleanServices = parsedServices
-          .filter((svc) => svc && !isStayService(svc))
-          .filter((svc) => String(svc.status || 'Published').toLowerCase() !== 'draft');
+          .filter((svc) => Boolean(svc))
+          .filter((svc) => {
+            const vis = String(svc.visibility || '').trim().toLowerCase();
+            const st = String(svc.status || '').trim().toLowerCase();
+            if (vis === 'draft' || st === 'draft') return false;
+            if (vis === 'unlisted' || st === 'unlisted') return false;
+            return true;
+          });
 
         setServices(cleanServices);
 
@@ -443,7 +449,7 @@ export default function PublicBookingPage() {
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
-            {['All services', 'Session', 'Rental', 'Meals', 'Add-ons'].map((tab) => {
+            {['All services', 'Session', 'Rental', 'Meals', 'Add-ons', 'Stay'].map((tab) => {
               const active = activeFilter === tab;
               return (
                 <button
@@ -649,7 +655,6 @@ export default function PublicBookingPage() {
       {/* Bottom Footer */}
       <footer style={{ borderTop: '1px solid #E2E8F0', background: '#FFFFFF' }}>
         <div style={{ maxWidth: '1140px', margin: '0 auto', padding: '18px 24px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '12px', fontSize: '11px', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#64748B' }}>
-          <span>06 / PUBLIC PAGE → SELECT &amp; BOOK</span>
           <span>POWERED BY ATHNEXLIVE</span>
         </div>
       </footer>

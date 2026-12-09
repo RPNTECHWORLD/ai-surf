@@ -87,14 +87,53 @@ export default function PublicManageBooking() {
           // ignore
         }
 
-        // Load saved bookings for this school from localStorage
+        // Load saved bookings for this school from DB + localStorage
         try {
           const saved = JSON.parse(localStorage.getItem(`athnex_public_bookings_${matched.name}`) || '[]');
           const list = Array.isArray(saved) ? saved : [];
           setAllBookings(list);
 
+          let found = null;
           if (bookingRef) {
-            const found = list.find((b) => String(b.ref || '').toLowerCase() === String(bookingRef).toLowerCase());
+            try {
+              const dbRes = await fetch(`${API}/api/public/bookings/${encodeURIComponent(bookingRef)}`);
+              if (dbRes.ok) {
+                const dbJson = await dbRes.json();
+                const b = dbJson?.booking;
+                if (b && active) {
+                  found = {
+                    ref: b.booking_ref || b.ref,
+                    schoolName: b.school_name || matched.name,
+                    serviceName: b.serviceName || b.service_name || 'Session',
+                    serviceType: b.serviceType || b.service_type || 'Session',
+                    date: b.date || b.date_str || '',
+                    dateLabel: b.date || b.date_str || '',
+                    timeSlot: b.time || b.time_str || '',
+                    quantity: b.people || 1,
+                    participants: Array.isArray(b.participants) ? b.participants : [],
+                    extras: [],
+                    total: Number(b.amount || 0),
+                    guestName: b.customerName || 'Guest',
+                    guestEmail: b.customerEmail || '',
+                    guestPhone: b.customerPhone || '',
+                    emergencyContact: b.emergencyContact || '',
+                    paymentMethod: b.paymentMethod || 'Razorpay',
+                    primaryCancelled: b.status === 'cancelled',
+                    refundAmount: Number(b.refundAmount || 0),
+                    refundStatus: b.refundStatus || '',
+                    activity: Array.isArray(b.activity)
+                      ? b.activity.map((a) => (typeof a === 'string' ? a : `${a.at ? a.at.slice(0, 16).replace('T', ' ') : ''}  ${a.text || ''}`))
+                      : [],
+                  };
+                }
+              }
+            } catch {
+              // fallback to localStorage
+            }
+
+            if (!found) {
+              found = list.find((b) => String(b.ref || '').toLowerCase() === String(bookingRef).toLowerCase()) || null;
+            }
             if (found) {
               setActiveBooking(found);
               setNewDate(found.date || '');
@@ -182,6 +221,20 @@ export default function PublicManageBooking() {
       localStorage.setItem(`athnex_public_bookings_${school.name}`, JSON.stringify(nextList));
     } catch {
       // ignore
+    }
+    if (updated?.ref) {
+      fetch(`${API}/api/school/bookings/${encodeURIComponent(updated.ref)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          date: updated.date,
+          time: updated.timeSlot,
+          status: updated.primaryCancelled ? 'cancelled' : 'confirmed',
+          refundAmount: updated.refundAmount || 0,
+          refundStatus: updated.refundStatus || '',
+          activity: updated.activity || [],
+        }),
+      }).catch(() => {});
     }
   };
 
@@ -633,8 +686,7 @@ export default function PublicManageBooking() {
 
       {/* Bottom Footer */}
       <footer style={{ borderTop: '1px solid #E2E8F0', background: '#FFFFFF' }}>
-        <div style={{ maxWidth: '1140px', margin: '0 auto', padding: '18px 24px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '12px', fontSize: '11px', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#64748B' }}>
-          <span>09A / CUSTOMER SELF-SERVICE → REVIEW &amp; CONFIRM</span>
+        <div style={{ maxWidth: '1140px', margin: '0 auto', padding: '18px 24px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '12px', fontSize: '11px', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#64748B' }}> 
           <span>POWERED BY ATHNEXLIVE</span>
         </div>
       </footer>

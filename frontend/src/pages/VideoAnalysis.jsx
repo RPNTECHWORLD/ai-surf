@@ -7,11 +7,11 @@ const API = import.meta.env.VITE_API_URL || '';
 const DEFAULT_CLIPS = [
   { 
     id: 1, 
-    name: 'Clip 1', 
-    waveName: 'Demo Surfing Video', 
+    name: 'No Video Uploaded', 
+    waveName: '', 
     startTime: 0, 
-    duration: '0:15',
-    url: 'https://assets.mixkit.co/videos/preview/mixkit-surfer-riding-a-wave-in-the-sea-39828-large.mp4', 
+    duration: '0:00',
+    url: '', 
     bg: '',
     isSessionClip: true
   }

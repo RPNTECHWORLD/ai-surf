@@ -2735,31 +2735,40 @@ const InstructorManagement = () => {
                       <option value={currentSchool}>🏫 {currentSchool}</option>
                     </select>
                   ) : (
-                    <select
-                      value={form.school || 'Individual / Freelance Coach'}
-                      disabled={selected && selected.is_active !== false}
-                      style={selected && selected.is_active !== false ? { background: '#F1F5F9', color: '#64748B', cursor: 'not-allowed' } : {}}
-                      onChange={e => {
-                        const chosen = e.target.value;
-                        const isAff = chosen && chosen !== 'Individual / Freelance Coach';
-                        setForm({
-                          ...form,
-                          school: chosen,
-                          location: isAff ? (getSchoolLocation(chosen) || form.location) : ''
-                        });
-                      }}
-                      required
-                    >
-                      <option value="Individual / Freelance Coach">👤 Individual / Freelance Coach (Independent)</option>
-                      {schoolsList.filter(s => s !== 'Individual / Freelance Coach').map(s => (
-                        <option key={s} value={s}>🏫 {s}</option>
-                      ))}
-                    </select>
-                  )}
-                  {selected && selected.is_active !== false && (
-                    <p style={{ margin: '4px 0 0 0', fontSize: '11px', color: '#B45309', fontWeight: 500 }}>
-                      Active coaches cannot switch schools. Toggle to Inactive on the coach card to allow school change.
-                    </p>
+                    (() => {
+                      const selSch = (selected?.school || '').trim();
+                      const selIsAff = Boolean(selSch && selSch.toLowerCase() !== 'individual / freelance coach');
+                      const isSelLocked = Boolean(selected && selIsAff && selected.is_active !== false);
+                      return (
+                        <>
+                          <select
+                            value={form.school || 'Individual / Freelance Coach'}
+                            disabled={isSelLocked}
+                            style={isSelLocked ? { background: '#F1F5F9', color: '#64748B', cursor: 'not-allowed' } : {}}
+                            onChange={e => {
+                              const chosen = e.target.value;
+                              const isAff = chosen && chosen !== 'Individual / Freelance Coach';
+                              setForm({
+                                ...form,
+                                school: chosen,
+                                location: isAff ? (getSchoolLocation(chosen) || form.location) : ''
+                              });
+                            }}
+                            required
+                          >
+                            <option value="Individual / Freelance Coach">👤 Individual / Freelance Coach (Independent)</option>
+                            {schoolsList.filter(s => s !== 'Individual / Freelance Coach').map(s => (
+                              <option key={s} value={s}>🏫 {s}</option>
+                            ))}
+                          </select>
+                          {isSelLocked && (
+                            <p style={{ margin: '4px 0 0 0', fontSize: '11px', color: '#B45309', fontWeight: 500 }}>
+                              Active coaches cannot switch schools. Toggle to Inactive on the coach card to allow school change.
+                            </p>
+                          )}
+                        </>
+                      );
+                    })()
                   )}
                 </div>
 

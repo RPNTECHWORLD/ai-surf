@@ -100,23 +100,42 @@ export default function PublicServiceBooking() {
     lastName: '',
     email: '',
     phone: '',
+    dob: '',
+    gender: '',
+    level: 'Beginner',
+    swimmingAbility: 'Swimmer',
+    stance: 'regular',
+    courseDuration: '1 Day Course',
+    customCourseDuration: '',
+    password: '',
+    confirmPassword: '',
     emergencyContact: '',
     notes: '',
   });
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [emailOtpSent, setEmailOtpSent] = useState(false);
+  const [emailOtpInput, setEmailOtpInput] = useState('');
+  const [emailVerified, setEmailVerified] = useState(false);
+  const [emailOtpLoading, setEmailOtpLoading] = useState(false);
+  const [emailOtpMsg, setEmailOtpMsg] = useState('');
+  const [checkoutError, setCheckoutError] = useState('');
+  const [isSubmittingCheckout, setIsSubmittingCheckout] = useState(false);
   const [participantList, setParticipantList] = useState([
-    { name: '', level: 'Beginner' },
-    { name: '', level: 'Beginner' },
+    { name: '', level: 'Beginner', whatsapp_number: '', email: '' },
+    { name: '', level: 'Beginner', whatsapp_number: '', email: '' },
   ]);
-  const [paymentMethod, setPaymentMethod] = useState('Card');
+  const [paymentMethod, setPaymentMethod] = useState('Razorpay');
   const [cardDetails, setCardDetails] = useState({ number: '', expiry: '', cvv: '' });
   const [agreedTerms, setAgreedTerms] = useState(true);
   const [confirmedRecord, setConfirmedRecord] = useState(null);
+  const [paymentConfig, setPaymentConfig] = useState({ configured: false, razorpay_key_id: '', currency: 'INR', loading: true });
 
   useEffect(() => {
     setParticipantList((prev) => {
       const next = [];
       for (let i = 0; i < participants; i += 1) {
-        next.push(prev[i] || { name: '', level: 'Beginner' });
+        next.push(prev[i] || { name: '', level: 'Beginner', whatsapp_number: '', email: '' });
       }
       return next;
     });
@@ -199,8 +218,12 @@ export default function PublicServiceBooking() {
         }
 
         const cleanServices = parsedServices
-          .filter((svc) => svc && !isStayService(svc))
-          .filter((svc) => String(svc.status || 'Published').toLowerCase() !== 'draft');
+          .filter((svc) => Boolean(svc))
+          .filter((svc) => {
+            const vis = String(svc.visibility || '').trim().toLowerCase();
+            const st = String(svc.status || '').trim().toLowerCase();
+            return vis !== 'draft' && st !== 'draft';
+          });
 
         setServices(cleanServices);
 
@@ -216,6 +239,27 @@ export default function PublicServiceBooking() {
           }
         } catch {
           // ignore slots fetch error
+        }
+
+        try {
+          const payRes = await fetch(
+            `${API}/api/public/payment-config?school_id=${matched.id}&school_name=${encodeURIComponent(matched.name)}`
+          );
+          if (payRes.ok) {
+            const payData = await payRes.json();
+            if (active) {
+              setPaymentConfig({
+                configured: Boolean(payData.configured),
+                razorpay_key_id: payData.razorpay_key_id || '',
+                currency: payData.currency || 'INR',
+                loading: false,
+              });
+            }
+          } else if (active) {
+            setPaymentConfig((prev) => ({ ...prev, loading: false }));
+          }
+        } catch {
+          if (active) setPaymentConfig((prev) => ({ ...prev, loading: false }));
         }
       } catch {
         if (active) setSchool(null);
@@ -277,60 +321,362 @@ export default function PublicServiceBooking() {
     setSelectedExtras((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const handleConfirmBooking = (e) => {
+  const calculateAgeFromDob = (dobString) => {
+    if (!dobString) return null;
+    const birthDate = new Date(dobString);
+    if (Number.isNaN(birthDate.getTime())) return null;
+    const today = new Date();
+    let age = today.getFullYear() - birthDate.getFullYear();
+    const m = today.getMonth() - birthDate.getMonth();
+    if (m < 0 || (m === 0 && today.getDate() < birthDate.getDate())) age -= 1;
+    return age >= 0 ? age : null;
+  };
+
+  const loadRazorpayScript = () =>
+    new Promise((resolve) => {
+      if (window.Razorpay) {
+        resolve(true);
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      script.async = true;
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      document.body.appendChild(script);
+    });
+
+  const handleSendEmailOtp = async () => {
+    const cleanEmail = guestForm.email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setCheckoutError('Please enter a valid email address first.');
+      return;
+    }
+    setCheckoutError('');
+    setEmailOtpMsg('');
+    setEmailOtpLoading(true);
+    try {
+      const res = await fetch(`${API}/api/auth/send-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail, purpose: 'signup', role: 'athlete' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setCheckoutError(data.detail || data.message || 'Could not send OTP to this email.');
+        return;
+      }
+      setEmailOtpSent(true);
+      setEmailOtpMsg(`OTP sent to ${cleanEmail}. Check your inbox.`);
+    } catch {
+      setCheckoutError('Network error while sending OTP.');
+    } finally {
+      setEmailOtpLoading(false);
+    }
+  };
+
+  const handleVerifyEmailOtp = async () => {
+    const cleanEmail = guestForm.email.trim().toLowerCase();
+    if (!emailOtpInput.trim()) {
+      setCheckoutError('Please enter the 6-digit OTP.');
+      return;
+    }
+    setCheckoutError('');
+    setEmailOtpLoading(true);
+    try {
+      const res = await fetch(`${API}/api/auth/verify-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: cleanEmail,
+          otp: emailOtpInput.trim(),
+          role: 'athlete',
+          name: `${guestForm.firstName} ${guestForm.lastName}`.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setCheckoutError(data.detail || 'Invalid or expired OTP.');
+        return;
+      }
+      setEmailVerified(true);
+      setEmailOtpSent(false);
+      setEmailOtpMsg('Email verified!');
+    } catch {
+      setCheckoutError('Network error while verifying OTP.');
+    } finally {
+      setEmailOtpLoading(false);
+    }
+  };
+
+  const handleConfirmBooking = async (e) => {
     e.preventDefault();
     if (!school || !primaryService || !agreedTerms) return;
+    setCheckoutError('');
+
+    if (!emailVerified) {
+      setCheckoutError('Please verify your email with the OTP code before proceeding to payment.');
+      return;
+    }
+
+    const phoneDigits = guestForm.phone.replace(/\D/g, '');
+    if (phoneDigits.length < 10) {
+      setCheckoutError('Please enter a valid 10-digit WhatsApp / phone number.');
+      return;
+    }
+    if (!guestForm.dob) {
+      setCheckoutError('Please select your Date of Birth.');
+      return;
+    }
+    if (!guestForm.gender) {
+      setCheckoutError('Please select your Gender.');
+      return;
+    }
+    if (!guestForm.password || guestForm.password.length < 6) {
+      setCheckoutError('Password must be at least 6 characters.');
+      return;
+    }
+    if (guestForm.password !== guestForm.confirmPassword) {
+      setCheckoutError('Passwords do not match.');
+      return;
+    }
+    if (!paymentConfig.configured || !paymentConfig.razorpay_key_id) {
+      setCheckoutError('Online payment is not configured by this school yet. Please contact the school admin.');
+      return;
+    }
 
     const fullGuestName = `${guestForm.firstName} ${guestForm.lastName}`.trim() || 'Guest';
     const firstNameOnly = guestForm.firstName.trim() || fullGuestName.split(' ')[0] || 'Guest';
-    const digitsOnly = cardDetails.number.replace(/[^0-9]/g, '');
-    const cardLast4 = digitsOnly.length >= 4 ? digitsOnly.slice(-4) : '';
+    const cleanSlotTime = String(activeSlot?.label || '').replace(/\s*\(\d+m\)\s*/i, '').trim();
+    const chosenCourseDuration =
+      guestForm.courseDuration === 'CUSTOM'
+        ? guestForm.customCourseDuration.trim() || primaryService.duration || '1 Day Course'
+        : guestForm.courseDuration || primaryService.duration || '1 Day Course';
+    const extraGuestsDetails = participantList.slice(1).map((p, i) => ({
+      name: p.name.trim() || `Participant ${i + 1}`,
+      level: p.level || 'Beginner',
+      whatsapp_number: (p.whatsapp_number || '').trim(),
+      email: (p.email || '').trim(),
+    }));
     const refCode = `ATH-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
-    const record = {
-      ref: refCode,
-      schoolName: school.name,
-      serviceName: getServiceName(primaryService),
-      serviceType: normalizeServiceType(primaryService),
-      primaryNotes: primaryService.description || '',
-      primaryCoach: primaryService.coach_name || '',
-      date: selectedDayObj.iso,
-      dateLabel: selectedDayObj.fullLabel,
-      timeSlot: activeSlot?.label || '',
-      quantity: participants,
-      participants: participantList.map((p, i) => ({
-        name: p.name.trim() || (i === 0 ? fullGuestName : `Participant ${i + 1}`),
-        level: p.level,
-      })),
-      extras: chosenExtraItems.map((x) => ({
-        name: x.name,
-        type: x.type,
-        total: x.total,
-        timeLabel: x.svc?.serving_window || x.svc?.duration || 'Flexible',
-        notes: x.svc?.description || '',
-      })),
-      total: grandTotal,
-      firstName: firstNameOnly,
-      guestName: fullGuestName,
-      guestEmail: guestForm.email.trim(),
-      guestPhone: guestForm.phone.trim(),
-      emergencyContact: guestForm.emergencyContact.trim(),
-      paymentMethod,
-      cardLast4,
-      notes: guestForm.notes.trim(),
-      createdAt: new Date().toISOString(),
-    };
 
+    setIsSubmittingCheckout(true);
+
+    // Pre-payment check: ensure email isn't already registered before charging customer
     try {
-      const key = `athnex_public_bookings_${school.name}`;
-      const existing = JSON.parse(localStorage.getItem(key) || '[]');
-      localStorage.setItem(key, JSON.stringify([record, ...(Array.isArray(existing) ? existing : [])]));
+      const chkRes = await fetch(`${API}/api/public/check-email?email=${encodeURIComponent(guestForm.email.trim().toLowerCase())}`);
+      if (chkRes.ok) {
+        const chkData = await chkRes.json();
+        if (chkData && chkData.available === false) {
+          setCheckoutError(chkData.message || 'This email is already registered. Please use another email.');
+          setIsSubmittingCheckout(false);
+          return;
+        }
+      }
     } catch {
-      // ignore storage quota errors
+      // ignore check error and proceed
     }
 
-    setConfirmedRecord(record);
-    setStep(3);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    const sdkReady = await loadRazorpayScript();
+    if (!sdkReady || !window.Razorpay) {
+      setCheckoutError('Could not load Razorpay Checkout. Please check your internet connection.');
+      setIsSubmittingCheckout(false);
+      return;
+    }
+
+    let orderData;
+    try {
+      const orderRes = await fetch(`${API}/api/public/razorpay/create-order`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          school_id: school.id,
+          school_name: school.name,
+          service_type: normalizeServiceType(primaryService),
+          service_name: getServiceName(primaryService),
+          date_str: selectedDayObj.iso,
+          time_str: activeSlot?.label || '',
+          duration_mins: Number(primaryService.duration_mins || 120),
+          people: participants,
+          amount: grandTotal,
+          currency: paymentConfig.currency || 'INR',
+          customer_name: fullGuestName,
+          customer_email: guestForm.email.trim().toLowerCase(),
+          customer_phone: guestForm.phone.trim(),
+          participants: [
+            { name: fullGuestName, level: guestForm.level || 'Beginner' },
+            ...extraGuestsDetails.map((g) => ({ name: g.name, level: g.level })),
+          ],
+          emergency_contact: guestForm.emergencyContact.trim(),
+          notes: guestForm.notes.trim(),
+          booking_ref: refCode,
+        }),
+      });
+      orderData = await orderRes.json().catch(() => ({}));
+      if (!orderRes.ok || !orderData.order_id) {
+        throw new Error(orderData.detail || 'Could not initiate Razorpay order.');
+      }
+    } catch (err) {
+      setCheckoutError(err.message || 'Could not initiate payment. Please try again.');
+      setIsSubmittingCheckout(false);
+      return;
+    }
+
+    const rzp = new window.Razorpay({
+      key: orderData.key_id,
+      amount: orderData.amount,
+      currency: orderData.currency || 'INR',
+      name: school.name,
+      description: `${getServiceName(primaryService)} (${participants} ${participants === 1 ? 'person' : 'people'})`,
+      order_id: orderData.order_id,
+      prefill: {
+        name: fullGuestName,
+        email: guestForm.email.trim().toLowerCase(),
+        contact: guestForm.phone.trim(),
+      },
+      theme: { color: '#0F766E' },
+      modal: {
+        ondismiss: () => {
+          setIsSubmittingCheckout(false);
+          setCheckoutError('Payment was cancelled. Your account and booking were not created.');
+        },
+      },
+      handler: async (rzpResponse) => {
+        try {
+          const verifyRes = await fetch(`${API}/api/public/razorpay/verify`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              booking_ref: refCode,
+              razorpay_order_id: rzpResponse.razorpay_order_id,
+              razorpay_payment_id: rzpResponse.razorpay_payment_id,
+              razorpay_signature: rzpResponse.razorpay_signature,
+            }),
+          });
+          const verifyData = await verifyRes.json().catch(() => ({}));
+          if (!verifyRes.ok || verifyData.status !== 'paid') {
+            throw new Error(verifyData.detail || 'Payment verification failed.');
+          }
+
+          let createdStudentId = null;
+          const signupRes = await fetch(`${API}/api/auth/signup`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              email: guestForm.email.trim().toLowerCase(),
+              password: guestForm.password,
+              role: 'athlete',
+              name: fullGuestName,
+              dob: guestForm.dob,
+              age: calculateAgeFromDob(guestForm.dob),
+              gender: guestForm.gender,
+              level: guestForm.level || 'Beginner',
+              swimming_ability: guestForm.swimmingAbility || 'Swimmer',
+              stance: guestForm.stance || 'regular',
+              phone: guestForm.phone.trim(),
+              whatsapp_number: guestForm.phone.trim(),
+              course_duration: chosenCourseDuration,
+              start_date: selectedDayObj.iso,
+              session_time: cleanSlotTime,
+              reminder_preference: 'WhatsApp Text',
+              guests_count: Math.max(0, participants - 1),
+              guests_details: extraGuestsDetails,
+              school: school.name,
+            }),
+          });
+
+          const signupData = await signupRes.json().catch(() => ({}));
+          if (!signupRes.ok) {
+            setCheckoutError(
+              signupData.detail ||
+                signupData.message ||
+                `Payment succeeded (${rzpResponse.razorpay_payment_id}), but account creation hit an issue. Reference: ${refCode}`
+            );
+          } else {
+            if (signupData.access_token || signupData.token) {
+              const tok = signupData.access_token || signupData.token;
+              sessionStorage.setItem('token', tok);
+              localStorage.setItem('token', tok);
+            }
+            if (signupData.user) {
+              const uObj = { ...signupData.user, school: school.name, school_name: school.name };
+              sessionStorage.setItem('user', JSON.stringify(uObj));
+              localStorage.setItem('user', JSON.stringify(uObj));
+              createdStudentId = uObj.student_id || signupData.student?.id || null;
+            } else if (signupData.student?.id) {
+              createdStudentId = signupData.student.id;
+            }
+
+            if (createdStudentId) {
+              fetch(`${API}/api/school/bookings/${encodeURIComponent(refCode)}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ student_id: createdStudentId }),
+              }).catch(() => {});
+            }
+          }
+
+          const record = {
+            ref: refCode,
+            schoolName: school.name,
+            serviceName: getServiceName(primaryService),
+            serviceType: normalizeServiceType(primaryService),
+            primaryNotes: primaryService.description || '',
+            primaryCoach: primaryService.coach_name || '',
+            date: selectedDayObj.iso,
+            dateLabel: selectedDayObj.fullLabel,
+            timeSlot: activeSlot?.label || '',
+            quantity: participants,
+            studentId: createdStudentId,
+            razorpayPaymentId: rzpResponse.razorpay_payment_id,
+            participants: [
+              { name: fullGuestName, level: guestForm.level || 'Beginner' },
+              ...extraGuestsDetails.map((g) => ({ name: g.name, level: g.level })),
+            ],
+            extras: chosenExtraItems.map((x) => ({
+              name: x.name,
+              type: x.type,
+              total: x.total,
+              timeLabel: x.svc?.serving_window || x.svc?.duration || 'Flexible',
+              notes: x.svc?.description || '',
+            })),
+            total: grandTotal,
+            firstName: firstNameOnly,
+            guestName: fullGuestName,
+            guestEmail: guestForm.email.trim(),
+            guestPhone: guestForm.phone.trim(),
+            emergencyContact: guestForm.emergencyContact.trim(),
+            paymentMethod: 'Razorpay',
+            cardLast4: '',
+            notes: guestForm.notes.trim(),
+            createdAt: new Date().toISOString(),
+          };
+
+          try {
+            const key = `athnex_public_bookings_${school.name}`;
+            const existing = JSON.parse(localStorage.getItem(key) || '[]');
+            localStorage.setItem(key, JSON.stringify([record, ...(Array.isArray(existing) ? existing : [])]));
+          } catch {
+            // ignore storage quota errors
+          }
+
+          setIsSubmittingCheckout(false);
+          setConfirmedRecord(record);
+          setStep(3);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } catch (err) {
+          setCheckoutError(err.message || 'Payment verification error. Please contact the school.');
+          setIsSubmittingCheckout(false);
+        }
+      },
+    });
+
+    rzp.on('payment.failed', (resp) => {
+      setIsSubmittingCheckout(false);
+      setCheckoutError(resp?.error?.description || 'Payment failed. Please try again with another payment method.');
+    });
+
+    rzp.open();
   };
 
   if (loading) {
@@ -704,17 +1050,25 @@ export default function PublicServiceBooking() {
               {/* Card 1: Your details */}
               <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '26px', display: 'flex', flexDirection: 'column', gap: '16px', boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)' }}>
                 <div>
-                  <h2 style={{ margin: '0 0 4px 0', fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>Your details</h2>
+                  <h2 style={{ margin: '0 0 4px 0', fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>Your details &amp; student account</h2>
                   <p style={{ margin: 0, fontSize: '13px', color: '#64748B' }}>
-                    Book as a guest. Your confirmation and management link arrive by email.
+                    Complete your profile and password below — your account and session booking are created together on payment.
                   </p>
                 </div>
+
+                {checkoutError && (
+                  <div style={{ background: '#FEF2F2', border: '1px solid #FECACA', color: '#B91C1C', borderRadius: '10px', padding: '12px 14px', fontSize: '13px', fontWeight: 700 }}>
+                    ⚠ {checkoutError}
+                  </div>
+                )}
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>First name *</label>
                     <input
                       type="text"
+                      name="firstName"
+                      autoComplete="given-name"
                       required
                       placeholder="First name"
                       value={guestForm.firstName}
@@ -726,6 +1080,8 @@ export default function PublicServiceBooking() {
                     <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Last name *</label>
                     <input
                       type="text"
+                      name="lastName"
+                      autoComplete="family-name"
                       required
                       placeholder="Last name"
                       value={guestForm.lastName}
@@ -733,27 +1089,212 @@ export default function PublicServiceBooking() {
                       style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
                     />
                   </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Email *</label>
-                    <input
-                      type="email"
-                      required
-                      placeholder="you@example.com"
-                      value={guestForm.email}
-                      onChange={(e) => setGuestForm({ ...guestForm, email: e.target.value })}
-                      style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
-                    />
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                      Email * {emailVerified && <span style={{ color: '#0F766E', fontWeight: 800, marginLeft: '6px' }}>✓ Verified</span>}
+                    </label>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      <input
+                        type="email"
+                        name="email"
+                        id="checkout-email"
+                        autoComplete="email"
+                        required
+                        placeholder="you@example.com"
+                        value={guestForm.email}
+                        onChange={(e) => {
+                          setGuestForm({ ...guestForm, email: e.target.value });
+                          if (emailVerified || emailOtpSent) {
+                            setEmailVerified(false);
+                            setEmailOtpSent(false);
+                            setEmailOtpInput('');
+                            setEmailOtpMsg('');
+                          }
+                        }}
+                        style={{ flex: '1 1 240px', padding: '11px 14px', borderRadius: '10px', border: emailVerified ? '1.5px solid #0F766E' : '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
+                      />
+                      {!emailVerified && (
+                        <button
+                          type="button"
+                          disabled={emailOtpLoading}
+                          onClick={handleSendEmailOtp}
+                          style={{ padding: '11px 16px', borderRadius: '10px', border: '1px solid #0F766E', background: '#F0FDFA', color: '#0F766E', fontSize: '13px', fontWeight: 700, cursor: emailOtpLoading ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap' }}
+                        >
+                          {emailOtpLoading ? 'Sending...' : emailOtpSent ? 'Resend OTP' : 'Verify Email'}
+                        </button>
+                      )}
+                    </div>
+                    {emailOtpMsg && (
+                      <div style={{ marginTop: '6px', fontSize: '12px', color: '#0F766E', fontWeight: 600 }}>{emailOtpMsg}</div>
+                    )}
+                    {emailOtpSent && !emailVerified && (
+                      <div style={{ display: 'flex', gap: '8px', marginTop: '8px', alignItems: 'center' }}>
+                        <input
+                          type="text"
+                          placeholder="Enter 6-digit OTP"
+                          value={emailOtpInput}
+                          onChange={(e) => setEmailOtpInput(e.target.value)}
+                          style={{ width: '180px', padding: '9px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
+                        />
+                        <button
+                          type="button"
+                          disabled={emailOtpLoading}
+                          onClick={handleVerifyEmailOtp}
+                          style={{ padding: '9px 16px', borderRadius: '10px', border: 'none', background: '#0F766E', color: '#FFFFFF', fontSize: '13px', fontWeight: 700, cursor: emailOtpLoading ? 'not-allowed' : 'pointer' }}
+                        >
+                          Confirm OTP
+                        </button>
+                      </div>
+                    )}
                   </div>
                   <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Phone *</label>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>WhatsApp / Phone *</label>
                     <input
                       type="tel"
+                      name="phone"
+                      id="checkout-phone"
+                      autoComplete="tel"
                       required
                       placeholder="+91 98765 43210"
                       value={guestForm.phone}
                       onChange={(e) => setGuestForm({ ...guestForm, phone: e.target.value })}
                       style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
                     />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Course Duration *</label>
+                    <select
+                      value={guestForm.courseDuration}
+                      onChange={(e) => setGuestForm({ ...guestForm, courseDuration: e.target.value })}
+                      style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                    >
+                      <option value="1 Day Course">1 Day Course</option>
+                      <option value="3 Days Course">3 Days Course</option>
+                      <option value="5 Days Course">5 Days Course</option>
+                      <option value="7 Days Course">7 Days Course</option>
+                      <option value="14 Days Course">14 Days Course</option>
+                      <option value="30 Days Course">30 Days Course</option>
+                      <option value="CUSTOM">Type Manually...</option>
+                    </select>
+                    {guestForm.courseDuration === 'CUSTOM' && (
+                      <input
+                        type="text"
+                        placeholder="e.g. 10 Days Course"
+                        value={guestForm.customCourseDuration}
+                        onChange={(e) => setGuestForm({ ...guestForm, customCourseDuration: e.target.value })}
+                        style={{ width: '100%', marginTop: '8px', padding: '10px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
+                      />
+                    )}
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Date of Birth (DOB) *</label>
+                    <input
+                      type="date"
+                      required
+                      value={guestForm.dob}
+                      onChange={(e) => setGuestForm({ ...guestForm, dob: e.target.value })}
+                      style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Gender *</label>
+                    <select
+                      required
+                      value={guestForm.gender}
+                      onChange={(e) => setGuestForm({ ...guestForm, gender: e.target.value })}
+                      style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                    >
+                      <option value="">-- Select Gender --</option>
+                      <option value="Male">Male</option>
+                      <option value="Female">Female</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Surf Level *</label>
+                    <select
+                      required
+                      value={guestForm.level}
+                      onChange={(e) => setGuestForm({ ...guestForm, level: e.target.value })}
+                      style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                    >
+                      <option value="Beginner">Beginner</option>
+                      <option value="Advance Beginner">Advance Beginner</option>
+                      <option value="Intermediate">Intermediate</option>
+                      <option value="Advance Intermediate">Advance Intermediate</option>
+                      <option value="Pro">Pro</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Swimming Ability *</label>
+                    <select
+                      required
+                      value={guestForm.swimmingAbility}
+                      onChange={(e) => setGuestForm({ ...guestForm, swimmingAbility: e.target.value })}
+                      style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                    >
+                      <option value="Swimmer">Swimmer</option>
+                      <option value="Non-Swimmer">Non-Swimmer</option>
+                    </select>
+                  </div>
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Surf Stance</label>
+                    <select
+                      value={guestForm.stance}
+                      onChange={(e) => setGuestForm({ ...guestForm, stance: e.target.value })}
+                      style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                    >
+                      <option value="regular">Regular (Left foot forward)</option>
+                      <option value="goofy">Goofy (Right foot forward)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Password *</label>
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        name="new-password"
+                        id="checkout-new-password"
+                        autoComplete="new-password"
+                        required
+                        minLength={6}
+                        placeholder="Min 6 characters"
+                        value={guestForm.password}
+                        onChange={(e) => setGuestForm({ ...guestForm, password: e.target.value })}
+                        style={{ flex: 1, padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((s) => !s)}
+                        style={{ padding: '0 12px', borderRadius: '10px', border: '1px solid #CBD5E1', background: '#F8FAFC', fontSize: '12px', fontWeight: 600, color: '#334155', cursor: 'pointer' }}
+                      >
+                        {showPassword ? 'Hide' : 'Show'}
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Confirm Password *</label>
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <input
+                        type={showConfirmPassword ? 'text' : 'password'}
+                        name="confirm-password"
+                        id="checkout-confirm-password"
+                        autoComplete="new-password"
+                        required
+                        minLength={6}
+                        placeholder="Re-enter password"
+                        value={guestForm.confirmPassword}
+                        onChange={(e) => setGuestForm({ ...guestForm, confirmPassword: e.target.value })}
+                        style={{ flex: 1, padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword((s) => !s)}
+                        style={{ padding: '0 12px', borderRadius: '10px', border: '1px solid #CBD5E1', background: '#F8FAFC', fontSize: '12px', fontWeight: 600, color: '#334155', cursor: 'pointer' }}
+                      >
+                        {showConfirmPassword ? 'Hide' : 'Show'}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </section>
@@ -781,8 +1322,10 @@ export default function PublicServiceBooking() {
                               style={{ fontSize: '11.5px', fontWeight: 700, color: '#0F766E', border: '1px solid #CBD5E1', borderRadius: '6px', padding: '2px 6px', background: '#F8FAFC' }}
                             >
                               <option value="Beginner">Beginner</option>
+                              <option value="Advance Beginner">Advance Beginner</option>
                               <option value="Intermediate">Intermediate</option>
-                              <option value="Advanced">Advanced</option>
+                              <option value="Advance Intermediate">Advance Intermediate</option>
+                              <option value="Pro">Pro</option>
                             </select>
                           </div>
                           <input
@@ -796,6 +1339,28 @@ export default function PublicServiceBooking() {
                             }}
                             style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
                           />
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                            <input
+                              type="tel"
+                              placeholder="WhatsApp (optional)"
+                              value={p.whatsapp_number || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setParticipantList((prev) => prev.map((item, idx) => (idx === actualIdx ? { ...item, whatsapp_number: val } : item)));
+                              }}
+                              style={{ width: '100%', padding: '9px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13px', boxSizing: 'border-box' }}
+                            />
+                            <input
+                              type="email"
+                              placeholder="Email (optional)"
+                              value={p.email || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setParticipantList((prev) => prev.map((item, idx) => (idx === actualIdx ? { ...item, email: val } : item)));
+                              }}
+                              style={{ width: '100%', padding: '9px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13px', boxSizing: 'border-box' }}
+                            />
+                          </div>
                         </div>
                       );
                     })}
@@ -830,82 +1395,30 @@ export default function PublicServiceBooking() {
 
               {/* Card 3: Payment */}
               <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '26px', display: 'flex', flexDirection: 'column', gap: '16px', boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)' }}>
-                <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>Payment</h2>
-
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '10px' }}>
-                  {['Card', 'Apple Pay', 'Google Pay'].map((method) => {
-                    const active = paymentMethod === method;
-                    return (
-                      <button
-                        key={method}
-                        type="button"
-                        onClick={() => setPaymentMethod(method)}
-                        style={{
-                          padding: '12px 14px',
-                          borderRadius: '10px',
-                          border: active ? '1.5px solid #0F766E' : '1px solid #CBD5E1',
-                          background: active ? '#F0FDFA' : '#FFFFFF',
-                          color: '#0F172A',
-                          fontSize: '13.5px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          gap: '6px',
-                        }}
-                      >
-                        {active && <span style={{ color: '#0F766E', fontSize: '10px' }}>●</span>}
-                        {method}
-                      </button>
-                    );
-                  })}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+                  <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>Payment</h2>
+                  <span style={{ padding: '4px 10px', borderRadius: '999px', fontSize: '11.5px', fontWeight: 700, background: '#F0FDFA', color: '#0F766E', border: '1px solid #99F6E4' }}>
+                    Secured by Razorpay
+                  </span>
                 </div>
 
-                {paymentMethod === 'Card' ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                    <div>
-                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Card number</label>
-                      <input
-                        type="text"
-                        placeholder="4242  4242  4242  4242"
-                        value={cardDetails.number}
-                        onChange={(e) => setCardDetails({ ...cardDetails, number: e.target.value })}
-                        style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
-                      />
+                {paymentConfig.configured ? (
+                  <div style={{ padding: '16px', borderRadius: '12px', background: '#F8FAFC', border: '1px solid #E2E8F0', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A' }}>
+                      UPI · GPay · PhonePe · Cards · NetBanking
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
-                      <div>
-                        <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Expiry</label>
-                        <input
-                          type="text"
-                          placeholder="MM / YY"
-                          value={cardDetails.expiry}
-                          onChange={(e) => setCardDetails({ ...cardDetails, expiry: e.target.value })}
-                          style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
-                        />
-                      </div>
-                      <div>
-                        <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Security code</label>
-                        <input
-                          type="password"
-                          maxLength={4}
-                          placeholder="•••"
-                          value={cardDetails.cvv}
-                          onChange={(e) => setCardDetails({ ...cardDetails, cvv: e.target.value })}
-                          style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
-                        />
-                      </div>
+                    <div style={{ fontSize: '13px', color: '#475569', lineHeight: 1.5 }}>
+                      Click <strong>Pay ₹{grandTotal.toFixed(2)} &amp; create account →</strong> to open Razorpay Checkout. Payment settles directly to <strong>{school?.name}</strong>.
                     </div>
                   </div>
                 ) : (
-                  <div style={{ padding: '14px', borderRadius: '10px', background: '#F8FAFC', border: '1px solid #E2E8F0', fontSize: '13.5px', color: '#475569' }}>
-                    {paymentMethod} selected. Click <strong>Pay ₹{grandTotal.toFixed(2)} &amp; book →</strong> to confirm your reservation.
+                  <div style={{ padding: '14px 16px', borderRadius: '12px', background: '#FFFBEB', border: '1px solid #FDE68A', fontSize: '13px', color: '#92400E', lineHeight: 1.5 }}>
+                    Online payments are not configured by <strong>{school?.name}</strong> yet. Ask the school admin to add their Razorpay keys in Finance.
                   </div>
                 )}
 
                 <div style={{ fontSize: '12px', color: '#64748B', lineHeight: 1.5 }}>
-                  Payments are encrypted. If a payment is declined, retry with another card; your booking is only confirmed after successful payment.
+                  Payments are encrypted. Your student account and session booking are created only after Razorpay confirms your payment.
                 </div>
               </section>
             </div>
@@ -974,20 +1487,21 @@ export default function PublicServiceBooking() {
 
               <button
                 type="submit"
+                disabled={isSubmittingCheckout}
                 style={{
                   width: '100%',
                   padding: '13px 18px',
                   borderRadius: '10px',
                   border: 'none',
-                  background: '#0F766E',
+                  background: isSubmittingCheckout ? '#64748B' : '#0F766E',
                   color: '#FFFFFF',
                   fontSize: '14px',
                   fontWeight: 700,
-                  cursor: 'pointer',
+                  cursor: isSubmittingCheckout ? 'wait' : 'pointer',
                   boxShadow: '0 4px 12px rgba(15, 118, 110, 0.25)',
                 }}
               >
-                Pay ₹{grandTotal.toFixed(2)} &amp; book →
+                {isSubmittingCheckout ? 'Creating account & confirming...' : `Pay ₹${grandTotal.toFixed(2)} & create account →`}
               </button>
 
               <div style={{ fontSize: '12px', color: '#0F766E', lineHeight: 1.6 }}>
@@ -1173,8 +1687,15 @@ export default function PublicServiceBooking() {
                   </p>
                   <button
                     type="button"
-                    onClick={() => navigate(`/book/${schoolSlug}/manage/${confirmedRecord.ref}`)}
+                    onClick={() => navigate(`/students/${confirmedRecord.studentId || 'me'}`)}
                     style={{ width: '100%', padding: '12px 18px', borderRadius: '10px', border: 'none', background: '#0F766E', color: '#FFFFFF', fontSize: '14px', fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    Open My Student Profile →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/book/${schoolSlug}/manage/${confirmedRecord.ref}`)}
+                    style={{ width: '100%', padding: '10px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#0F172A', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
                   >
                     Manage booking →
                   </button>
@@ -1217,7 +1738,6 @@ export default function PublicServiceBooking() {
       {/* Bottom Footer */}
       <footer style={{ borderTop: '1px solid #E2E8F0', background: '#FFFFFF' }}>
         <div style={{ maxWidth: '1140px', margin: '0 auto', padding: '18px 24px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '12px', fontSize: '11px', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#64748B' }}>
-          <span>{step === 3 ? '09 / CONFIRMED → MANAGE YOUR BOOKING' : step === 2 ? '08 / CHECKOUT → CONFIRMATION' : '07 / SELECTION → CHECKOUT'}</span>
           <span>POWERED BY ATHNEXLIVE</span>
         </div>
       </footer>
