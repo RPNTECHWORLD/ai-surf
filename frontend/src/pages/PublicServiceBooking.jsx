@@ -129,7 +129,18 @@ export default function PublicServiceBooking() {
   const [cardDetails, setCardDetails] = useState({ number: '', expiry: '', cvv: '' });
   const [agreedTerms, setAgreedTerms] = useState(true);
   const [confirmedRecord, setConfirmedRecord] = useState(null);
-  const [paymentConfig, setPaymentConfig] = useState({ configured: false, razorpay_key_id: '', currency: 'INR', loading: true });
+  const [paymentConfig, setPaymentConfig] = useState({
+    configured: false,
+    mode: 'none',
+    razorpay_key_id: '',
+    upi_id: '',
+    upi_qr_url: '',
+    currency: 'INR',
+    loading: true,
+  });
+  const [upiUtr, setUpiUtr] = useState('');
+  const [upiProofUrl, setUpiProofUrl] = useState('');
+  const [upiCopied, setUpiCopied] = useState(false);
 
   useEffect(() => {
     setParticipantList((prev) => {
@@ -250,7 +261,10 @@ export default function PublicServiceBooking() {
             if (active) {
               setPaymentConfig({
                 configured: Boolean(payData.configured),
+                mode: payData.mode || (payData.configured ? 'razorpay' : 'none'),
                 razorpay_key_id: payData.razorpay_key_id || '',
+                upi_id: payData.upi_id || '',
+                upi_qr_url: payData.upi_qr_url || '',
                 currency: payData.currency || 'INR',
                 loading: false,
               });
@@ -440,8 +454,16 @@ export default function PublicServiceBooking() {
       setCheckoutError('Passwords do not match.');
       return;
     }
-    if (!paymentConfig.configured || !paymentConfig.razorpay_key_id) {
+    if (!paymentConfig.configured || paymentConfig.mode === 'none') {
       setCheckoutError('Online payment is not configured by this school yet. Please contact the school admin.');
+      return;
+    }
+    if (paymentConfig.mode === 'razorpay' && !paymentConfig.razorpay_key_id) {
+      setCheckoutError('Razorpay key is missing for this school. Please contact the school admin.');
+      return;
+    }
+    if (paymentConfig.mode === 'upi_manual' && !upiUtr.trim()) {
+      setCheckoutError('Please enter your UPI UTR / Transaction Reference ID after paying.');
       return;
     }
 
@@ -462,19 +484,190 @@ export default function PublicServiceBooking() {
 
     setIsSubmittingCheckout(true);
 
-    // Pre-payment check: ensure email isn't already registered before charging customer
+    // Pre-payment check: if email is already registered, auto-verify via login with their password
+    let existingAuthData = null;
     try {
       const chkRes = await fetch(`${API}/api/public/check-email?email=${encodeURIComponent(guestForm.email.trim().toLowerCase())}`);
       if (chkRes.ok) {
         const chkData = await chkRes.json();
         if (chkData && chkData.available === false) {
-          setCheckoutError(chkData.message || 'This email is already registered. Please use another email.');
-          setIsSubmittingCheckout(false);
-          return;
+          const loginRes = await fetch(`${API}/api/auth/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              email: guestForm.email.trim().toLowerCase(),
+              password: guestForm.password,
+              role: 'athlete',
+            }),
+          });
+          if (loginRes.ok) {
+            existingAuthData = await loginRes.json().catch(() => null);
+          } else {
+            setCheckoutError('This email is already registered. Enter your existing account password to continue, or use a different email.');
+            setIsSubmittingCheckout(false);
+            return;
+          }
         }
       }
     } catch {
       // ignore check error and proceed
+    }
+
+    // Branch A: Direct UPI / QR Manual Verification Flow (ONLY when Razorpay is not configured)
+    if (paymentConfig.mode === 'upi_manual') {
+      try {
+        let createdStudentId = null;
+        if (existingAuthData) {
+          if (existingAuthData.access_token || existingAuthData.token) {
+            const tok = existingAuthData.access_token || existingAuthData.token;
+            sessionStorage.setItem('token', tok);
+            localStorage.setItem('token', tok);
+          }
+          createdStudentId = existingAuthData.user?.student_id || existingAuthData.student?.id || null;
+          if (existingAuthData.user) {
+            const uObj = {
+              ...existingAuthData.user,
+              student_id: createdStudentId,
+              school: school.name,
+              school_name: school.name,
+            };
+            sessionStorage.setItem('user', JSON.stringify(uObj));
+            localStorage.setItem('user', JSON.stringify(uObj));
+            window.dispatchEvent(new Event('user_updated'));
+          }
+        } else {
+          const signupRes = await fetch(`${API}/api/auth/signup`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              email: guestForm.email.trim().toLowerCase(),
+              password: guestForm.password,
+              role: 'athlete',
+              name: fullGuestName,
+              dob: guestForm.dob,
+              age: calculateAgeFromDob(guestForm.dob),
+              gender: guestForm.gender,
+              level: guestForm.level || 'Beginner',
+              swimming_ability: guestForm.swimmingAbility || 'Swimmer',
+              stance: guestForm.stance || 'regular',
+              phone: guestForm.phone.trim(),
+              whatsapp_number: guestForm.phone.trim(),
+              course_duration: chosenCourseDuration,
+              start_date: selectedDayObj.iso,
+              session_time: cleanSlotTime,
+              reminder_preference: 'WhatsApp Text',
+              guests_count: Math.max(0, participants - 1),
+              guests_details: extraGuestsDetails,
+              school: school.name,
+            }),
+          });
+          const signupData = await signupRes.json().catch(() => ({}));
+          if (!signupRes.ok) {
+            throw new Error(signupData.detail || signupData.message || 'Could not create student profile.');
+          }
+          if (signupData.access_token || signupData.token) {
+            const tok = signupData.access_token || signupData.token;
+            sessionStorage.setItem('token', tok);
+            localStorage.setItem('token', tok);
+          }
+          createdStudentId = signupData.user?.student_id || signupData.student?.id || null;
+          if (signupData.user) {
+            const uObj = {
+              ...signupData.user,
+              student_id: createdStudentId,
+              school: school.name,
+              school_name: school.name,
+              approval_status: 'pending',
+            };
+            sessionStorage.setItem('user', JSON.stringify(uObj));
+            localStorage.setItem('user', JSON.stringify(uObj));
+            window.dispatchEvent(new Event('user_updated'));
+          }
+        }
+
+        const upiRes = await fetch(`${API}/api/public/upi/submit-request`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            school_id: school.id,
+            school_name: school.name,
+            student_id: createdStudentId,
+            service_type: normalizeServiceType(primaryService),
+            service_name: getServiceName(primaryService),
+            date_str: selectedDayObj.iso,
+            time_str: activeSlot?.label || '',
+            duration_mins: Number(primaryService.duration_mins || 120),
+            people: participants,
+            amount: grandTotal,
+            currency: paymentConfig.currency || 'INR',
+            customer_name: fullGuestName,
+            customer_email: guestForm.email.trim().toLowerCase(),
+            customer_phone: guestForm.phone.trim(),
+            participants: [
+              { name: fullGuestName, level: guestForm.level || 'Beginner' },
+              ...extraGuestsDetails.map((g) => ({ name: g.name, level: g.level })),
+            ],
+            emergency_contact: guestForm.emergencyContact.trim(),
+            notes: guestForm.notes.trim(),
+            booking_ref: refCode,
+            upi_utr: upiUtr.trim(),
+            upi_proof_url: upiProofUrl,
+          }),
+        });
+        const upiData = await upiRes.json().catch(() => ({}));
+        if (!upiRes.ok) {
+          throw new Error(upiData.detail || 'Could not submit UPI payment request.');
+        }
+
+        const record = {
+          ref: refCode,
+          schoolName: school.name,
+          serviceName: getServiceName(primaryService),
+          serviceType: normalizeServiceType(primaryService),
+          primaryNotes: primaryService.description || '',
+          primaryCoach: primaryService.coach_name || '',
+          date: selectedDayObj.iso,
+          dateLabel: selectedDayObj.fullLabel,
+          timeSlot: activeSlot?.label || '',
+          quantity: participants,
+          studentId: createdStudentId,
+          isPendingUpi: true,
+          upiUtr: upiUtr.trim(),
+          participants: [
+            { name: fullGuestName, level: guestForm.level || 'Beginner' },
+            ...extraGuestsDetails.map((g) => ({ name: g.name, level: g.level })),
+          ],
+          extras: chosenExtraItems.map((x) => ({
+            name: x.name,
+            type: x.type,
+            total: x.total,
+            timeLabel: x.svc?.serving_window || x.svc?.duration || 'Flexible',
+            notes: x.svc?.description || '',
+          })),
+          total: grandTotal,
+          firstName: firstNameOnly,
+          guestName: fullGuestName,
+          guestEmail: guestForm.email.trim(),
+          guestPhone: guestForm.phone.trim(),
+          emergencyContact: guestForm.emergencyContact.trim(),
+          paymentMethod: 'UPI (Pending Verification)',
+          notes: guestForm.notes.trim(),
+          createdAt: new Date().toISOString(),
+        };
+        try {
+          const key = `athnex_public_bookings_${school.name}`;
+          const existing = JSON.parse(localStorage.getItem(key) || '[]');
+          localStorage.setItem(key, JSON.stringify([record, ...(Array.isArray(existing) ? existing : [])]));
+        } catch {
+          // ignore
+        }
+        setIsSubmittingCheckout(false);
+        navigate(createdStudentId ? `/students/${createdStudentId}` : '/');
+      } catch (err) {
+        setCheckoutError(err.message || 'Could not submit UPI payment request.');
+        setIsSubmittingCheckout(false);
+      }
+      return;
     }
 
     const sdkReady = await loadRazorpayScript();
@@ -724,6 +917,13 @@ export default function PublicServiceBooking() {
           display: grid;
           grid-template-columns: repeat(7, minmax(0, 1fr));
           gap: 10px;
+        }
+        @media (min-width: 961px) {
+          .psb-left-scroll {
+            max-height: calc(100vh - 200px);
+            overflow-y: auto;
+            padding-right: 8px;
+          }
         }
         @media (max-width: 960px) {
           .psb-layout-grid {
@@ -1046,7 +1246,7 @@ export default function PublicServiceBooking() {
         {step === 2 && (
           <form onSubmit={handleConfirmBooking} className="psb-layout-grid">
             {/* Left Column: Your details + Who's joining? + Payment */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+            <div className="psb-left-scroll" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
               {/* Card 1: Your details */}
               <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '26px', display: 'flex', flexDirection: 'column', gap: '16px', boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)' }}>
                 <div>
@@ -1397,12 +1597,19 @@ export default function PublicServiceBooking() {
               <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '26px', display: 'flex', flexDirection: 'column', gap: '16px', boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
                   <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>Payment</h2>
-                  <span style={{ padding: '4px 10px', borderRadius: '999px', fontSize: '11.5px', fontWeight: 700, background: '#F0FDFA', color: '#0F766E', border: '1px solid #99F6E4' }}>
-                    Secured by Razorpay
-                  </span>
+                  {paymentConfig.mode === 'razorpay' && (
+                    <span style={{ padding: '4px 10px', borderRadius: '999px', fontSize: '11.5px', fontWeight: 700, background: '#F0FDFA', color: '#0F766E', border: '1px solid #99F6E4' }}>
+                      Secured by Razorpay
+                    </span>
+                  )}
+                  {paymentConfig.mode === 'upi_manual' && (
+                    <span style={{ padding: '4px 10px', borderRadius: '999px', fontSize: '11.5px', fontWeight: 700, background: '#EFF6FF', color: '#1D4ED8', border: '1px solid #BFDBFE' }}>
+                      Direct UPI / QR
+                    </span>
+                  )}
                 </div>
 
-                {paymentConfig.configured ? (
+                {paymentConfig.mode === 'razorpay' && (
                   <div style={{ padding: '16px', borderRadius: '12px', background: '#F8FAFC', border: '1px solid #E2E8F0', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                     <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A' }}>
                       UPI · GPay · PhonePe · Cards · NetBanking
@@ -1411,14 +1618,105 @@ export default function PublicServiceBooking() {
                       Click <strong>Pay ₹{grandTotal.toFixed(2)} &amp; create account →</strong> to open Razorpay Checkout. Payment settles directly to <strong>{school?.name}</strong>.
                     </div>
                   </div>
-                ) : (
+                )}
+
+                {paymentConfig.mode === 'upi_manual' && (() => {
+                  const upiUri = paymentConfig.upi_id
+                    ? `upi://pay?pa=${encodeURIComponent(paymentConfig.upi_id)}&pn=${encodeURIComponent(school?.name || 'Surf School')}&am=${grandTotal.toFixed(2)}&cu=${paymentConfig.currency || 'INR'}`
+                    : '';
+                  const qrImgSrc =
+                    paymentConfig.upi_qr_url ||
+                    (upiUri ? `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(upiUri)}` : '');
+
+                  return (
+                    <div style={{ padding: '18px', borderRadius: '12px', background: '#F8FAFC', border: '1px solid #CBD5E1', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '18px', alignItems: 'center' }}>
+                        {qrImgSrc && (
+                          <div style={{ background: '#FFFFFF', padding: '10px', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
+                            <img src={qrImgSrc} alt="School UPI QR" style={{ width: '150px', height: '150px', objectFit: 'contain', display: 'block' }} />
+                          </div>
+                        )}
+                        <div style={{ flex: '1 1 220px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                          <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A' }}>
+                            Scan QR or Pay ₹{grandTotal.toFixed(2)} via UPI
+                          </div>
+                          {paymentConfig.upi_id && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                              <code style={{ background: '#FFFFFF', padding: '6px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', fontWeight: 700, color: '#0F766E' }}>
+                                {paymentConfig.upi_id}
+                              </code>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(paymentConfig.upi_id);
+                                  setUpiCopied(true);
+                                  setTimeout(() => setUpiCopied(false), 2000);
+                                }}
+                                style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '12px', fontWeight: 700, cursor: 'pointer', color: '#0F172A' }}
+                              >
+                                {upiCopied ? '✓ Copied' : 'Copy UPI ID'}
+                              </button>
+                            </div>
+                          )}
+                          {upiUri && (
+                            <a
+                              href={upiUri}
+                              style={{ display: 'inline-block', alignSelf: 'flex-start', padding: '7px 14px', borderRadius: '8px', background: '#0F766E', color: '#FFFFFF', fontSize: '12.5px', fontWeight: 700, textDecoration: 'none' }}
+                            >
+                              Open UPI App (GPay / PhonePe) ↗
+                            </a>
+                          )}
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', paddingTop: '6px', borderTop: '1px solid #E2E8F0' }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                            UPI UTR / Transaction Reference ID *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            placeholder="e.g. 432198765432"
+                            value={upiUtr}
+                            onChange={(e) => setUpiUtr(e.target.value)}
+                            style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box', background: '#FFFFFF' }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                            Payment Screenshot (Optional)
+                          </label>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (!file) return;
+                              const reader = new FileReader();
+                              reader.onload = () => {
+                                if (typeof reader.result === 'string') setUpiProofUrl(reader.result);
+                              };
+                              reader.readAsDataURL(file);
+                            }}
+                            style={{ fontSize: '12.5px', color: '#334155' }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {paymentConfig.mode === 'none' && (
                   <div style={{ padding: '14px 16px', borderRadius: '12px', background: '#FFFBEB', border: '1px solid #FDE68A', fontSize: '13px', color: '#92400E', lineHeight: 1.5 }}>
-                    Online payments are not configured by <strong>{school?.name}</strong> yet. Ask the school admin to add their Razorpay keys in Finance.
+                    Online payments are not configured by <strong>{school?.name}</strong> yet. Ask the school admin to add Razorpay or UPI details in Finance.
                   </div>
                 )}
 
                 <div style={{ fontSize: '12px', color: '#64748B', lineHeight: 1.5 }}>
-                  Payments are encrypted. Your student account and session booking are created only after Razorpay confirms your payment.
+                  {paymentConfig.mode === 'upi_manual'
+                    ? 'After you submit your UTR, the school admin will verify the payment and approve your booking & student account.'
+                    : 'Payments are encrypted. Your student account and session booking are created only after Razorpay confirms your payment.'}
                 </div>
               </section>
             </div>
@@ -1501,7 +1799,11 @@ export default function PublicServiceBooking() {
                   boxShadow: '0 4px 12px rgba(15, 118, 110, 0.25)',
                 }}
               >
-                {isSubmittingCheckout ? 'Creating account & confirming...' : `Pay ₹${grandTotal.toFixed(2)} & create account →`}
+                {isSubmittingCheckout
+                  ? 'Submitting...'
+                  : paymentConfig.mode === 'upi_manual'
+                    ? `Submit ₹${grandTotal.toFixed(2)} UPI Request →`
+                    : `Pay ₹${grandTotal.toFixed(2)} & create account →`}
               </button>
 
               <div style={{ fontSize: '12px', color: '#0F766E', lineHeight: 1.6 }}>
@@ -1521,10 +1823,10 @@ export default function PublicServiceBooking() {
         {/* STEP 3: Booking Confirmed (09 · Booking confirmed) */}
         {step === 3 && confirmedRecord && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
-            {/* Top Mint-Teal Banner */}
-            <section style={{ background: '#EAF5F2', border: '1px solid #CFE7E0', borderRadius: '16px', padding: '28px 32px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              <div style={{ fontSize: '11px', fontWeight: 800, letterSpacing: '0.07em', textTransform: 'uppercase', color: '#0F766E' }}>
-                ✓ PAID &amp; CONFIRMED
+            {/* Top Mint-Teal / Pending Banner */}
+            <section style={{ background: confirmedRecord.isPendingUpi ? '#FFFBEB' : '#EAF5F2', border: confirmedRecord.isPendingUpi ? '1px solid #FCD34D' : '1px solid #CFE7E0', borderRadius: '16px', padding: '28px 32px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 800, letterSpacing: '0.07em', textTransform: 'uppercase', color: confirmedRecord.isPendingUpi ? '#B45309' : '#0F766E' }}>
+                {confirmedRecord.isPendingUpi ? '⏳ PAYMENT REQUEST SUBMITTED · PENDING SCHOOL VERIFICATION' : '✓ PAID & CONFIRMED'}
               </div>
               <h1
                 style={{
@@ -1538,10 +1840,14 @@ export default function PublicServiceBooking() {
                   textAlign: 'left',
                 }}
               >
-                You&apos;re in, {confirmedRecord.firstName}. See you by the ocean.
+                {confirmedRecord.isPendingUpi
+                  ? `Request received, ${confirmedRecord.firstName}. Waiting for verification.`
+                  : `You're in, ${confirmedRecord.firstName}. See you by the ocean.`}
               </h1>
               <div style={{ fontSize: '13.5px', color: '#475569' }}>
-                Booking {confirmedRecord.ref} · Confirmation and receipt sent to {confirmedRecord.guestEmail}
+                {confirmedRecord.isPendingUpi
+                  ? `Booking ${confirmedRecord.ref} · UTR ${confirmedRecord.upiUtr} sent to ${school?.name} for approval.`
+                  : `Booking ${confirmedRecord.ref} · Confirmation and receipt sent to ${confirmedRecord.guestEmail}`}
               </div>
             </section>
 
@@ -1691,6 +1997,13 @@ export default function PublicServiceBooking() {
                     style={{ width: '100%', padding: '12px 18px', borderRadius: '10px', border: 'none', background: '#0F766E', color: '#FFFFFF', fontSize: '14px', fontWeight: 700, cursor: 'pointer' }}
                   >
                     Open My Student Profile →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate(confirmedRecord.studentId ? `/students/${confirmedRecord.studentId}` : '/')}
+                    style={{ width: '100%', padding: '12px 16px', borderRadius: '10px', border: 'none', background: '#0F172A', color: '#FFFFFF', fontSize: '13.5px', fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    Open My Account →
                   </button>
                   <button
                     type="button"

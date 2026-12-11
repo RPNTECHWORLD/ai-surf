@@ -740,6 +740,8 @@ class PublicBooking(Base):
     razorpay_order_id = Column(String(100), nullable=True, index=True)
     razorpay_payment_id = Column(String(100), nullable=True)
     razorpay_signature = Column(String(200), nullable=True)
+    upi_utr = Column(String(120), nullable=True)
+    upi_proof_url = Column(Text, nullable=True)
     customer_name = Column(String(150), nullable=False, default="")
     customer_email = Column(String(150), nullable=False, default="")
     customer_phone = Column(String(50), nullable=False, default="")
@@ -878,6 +880,17 @@ try:
             db_migrate.commit()
         except Exception:
             db_migrate.rollback()
+        for col_sql in [
+            "ALTER TABLE public_bookings ADD COLUMN IF NOT EXISTS upi_utr VARCHAR(120) DEFAULT ''",
+            "ALTER TABLE public_bookings ADD COLUMN IF NOT EXISTS upi_proof_url TEXT DEFAULT ''",
+            "ALTER TABLE public_bookings ADD COLUMN upi_utr VARCHAR(120) DEFAULT ''",
+            "ALTER TABLE public_bookings ADD COLUMN upi_proof_url TEXT DEFAULT ''",
+        ]:
+            try:
+                db_migrate.execute(text(col_sql))
+                db_migrate.commit()
+            except Exception:
+                db_migrate.rollback()
         try:
             db_migrate.execute(text("UPDATE users SET is_active = TRUE WHERE is_active IS NULL"))
             db_migrate.execute(text("UPDATE schools SET is_active = TRUE WHERE is_active IS NULL"))
@@ -4785,9 +4798,9 @@ def update_instructor(instructor_id: int, data: InstructorUpdate, request: Reque
                     status_code=403,
                     detail="School admins are not permitted to edit coach details. Coach profiles can only be updated by the coach or platform super admin."
                 )
-    i = db.query(Instructor).filter(
-        (Instructor.id == instructor_id) | (Instructor.user_id == instructor_id)
-    ).first()
+    i = db.query(Instructor).filter(Instructor.id == instructor_id).first()
+    if not i:
+        i = db.query(Instructor).filter(Instructor.user_id == instructor_id).first()
     if not i:
         raise HTTPException(status_code=404, detail="Instructor not found")
 
@@ -4854,6 +4867,8 @@ def update_instructor(instructor_id: int, data: InstructorUpdate, request: Reque
                 if i.user_rel:
                     i.user_rel.is_active = True
         i.school = data.school
+        if i.user_rel:
+            i.user_rel.school_name = data.school
     if data.image is not None:
         i.image = data.image
     if data.certifications is not None:
@@ -4993,9 +5008,9 @@ def toggle_head_coach(
 @app.patch("/api/instructors/{instructor_id}/toggle-status")
 @app.put("/api/instructors/{instructor_id}/status")
 async def toggle_instructor_status(instructor_id: int, request: Request, db: OrmSession = Depends(get_db)):
-    i = db.query(Instructor).filter(
-        (Instructor.id == instructor_id) | (Instructor.user_id == instructor_id)
-    ).first()
+    i = db.query(Instructor).filter(Instructor.id == instructor_id).first()
+    if not i:
+        i = db.query(Instructor).filter(Instructor.user_id == instructor_id).first()
     if not i:
         raise HTTPException(status_code=404, detail="Instructor not found")
 
@@ -5022,10 +5037,10 @@ async def toggle_instructor_status(instructor_id: int, request: Request, db: Orm
 
 @app.delete("/api/instructors/{instructor_id}")
 def delete_instructor(instructor_id: int, db: OrmSession = Depends(get_db)):
-    # Resolve instructor record (by Instructor.id or Instructor.user_id)
-    i = db.query(Instructor).filter(
-        (Instructor.id == instructor_id) | (Instructor.user_id == instructor_id)
-    ).first()
+    # Resolve instructor record (prefer Instructor.id, fallback to Instructor.user_id)
+    i = db.query(Instructor).filter(Instructor.id == instructor_id).first()
+    if not i:
+        i = db.query(Instructor).filter(Instructor.user_id == instructor_id).first()
 
     # If not found by instructor table, try resolving via User table
     if not i:
@@ -8688,7 +8703,19 @@ def update_user_profile(
             if data.location is not None:
                 inst.location = data.location
             if data.school is not None:
-                inst.school = data.school
+                new_sch = data.school.strip()
+                old_sch = (inst.school or "").strip()
+                if new_sch.lower() != old_sch.lower():
+                    if new_sch.lower() == "individual / freelance coach":
+                        inst.is_active = True
+                        inst.approval_status = "approved"
+                        inst.is_head_coach = False
+                    else:
+                        inst.approval_status = "pending"
+                        inst.is_active = True
+                        inst.is_head_coach = False
+                inst.school = new_sch
+                user.school_name = new_sch
             if data.languages is not None:
                 inst.languages = json.dumps(data.languages) if isinstance(data.languages, list) else str(data.languages)
             if data.specializations is not None:
@@ -8836,6 +8863,8 @@ def _serialize_public_booking(b: PublicBooking) -> Dict[str, Any]:
         "checked_in": bool(b.checked_in),
         "razorpay_order_id": b.razorpay_order_id,
         "razorpay_payment_id": b.razorpay_payment_id,
+        "upi_utr": b.upi_utr or "",
+        "upi_proof_url": b.upi_proof_url or "",
         "customerName": b.customer_name,
         "customerEmail": b.customer_email,
         "customerPhone": b.customer_phone,
@@ -8864,15 +8893,25 @@ def get_school_payment_config(
     key_secret = (cfg.get("razorpay_key_secret") or "").strip()
     enabled = cfg.get("enabled", True)
     currency = (cfg.get("currency") or "INR").upper()
+    upi_id = (cfg.get("upi_id") or "").strip()
+    upi_qr_url = (cfg.get("upi_qr_url") or "").strip()
+    upi_enabled = cfg.get("upi_enabled", True)
+    rzp_ready = bool(key_id and key_secret and enabled)
+    upi_ready = bool((upi_id or upi_qr_url) and upi_enabled)
     return {
         "school_id": school.id,
         "school_name": school.name,
-        "configured": bool(key_id and key_secret and enabled),
+        "configured": rzp_ready,
         "enabled": bool(enabled),
         "gateway": "razorpay",
         "razorpay_key_id": key_id,
         "has_secret": bool(key_secret),
         "currency": currency,
+        "upi_id": upi_id,
+        "upi_qr_url": upi_qr_url,
+        "upi_enabled": bool(upi_enabled),
+        "upi_configured": upi_ready,
+        "active_mode": "razorpay" if rzp_ready else ("upi_manual" if upi_ready else "none"),
     }
 
 
@@ -8892,6 +8931,9 @@ async def save_school_payment_config(request: Request, db: OrmSession = Depends(
     key_secret = (incoming_secret.strip() if isinstance(incoming_secret, str) and incoming_secret.strip() else (existing.get("razorpay_key_secret") or "").strip())
     currency = (body.get("currency") or existing.get("currency") or "INR").strip().upper()
     enabled = body.get("enabled") if body.get("enabled") is not None else existing.get("enabled", True)
+    upi_id = (body.get("upi_id") if body.get("upi_id") is not None else existing.get("upi_id") or "").strip()
+    upi_qr_url = (body.get("upi_qr_url") if body.get("upi_qr_url") is not None else existing.get("upi_qr_url") or "").strip()
+    upi_enabled = body.get("upi_enabled") if body.get("upi_enabled") is not None else existing.get("upi_enabled", True)
 
     new_cfg = {
         "gateway": "razorpay",
@@ -8899,19 +8941,29 @@ async def save_school_payment_config(request: Request, db: OrmSession = Depends(
         "razorpay_key_secret": key_secret,
         "currency": currency,
         "enabled": bool(enabled),
+        "upi_id": upi_id,
+        "upi_qr_url": upi_qr_url,
+        "upi_enabled": bool(upi_enabled),
         "updated_at": datetime.utcnow().isoformat(),
     }
     school.payment_config_json = json.dumps(new_cfg)
     db.commit()
+    rzp_ready = bool(key_id and key_secret and enabled)
+    upi_ready = bool((upi_id or upi_qr_url) and upi_enabled)
     return {
         "school_id": school.id,
         "school_name": school.name,
-        "configured": bool(key_id and key_secret and enabled),
+        "configured": rzp_ready,
         "enabled": bool(enabled),
         "gateway": "razorpay",
         "razorpay_key_id": key_id,
         "has_secret": bool(key_secret),
         "currency": currency,
+        "upi_id": upi_id,
+        "upi_qr_url": upi_qr_url,
+        "upi_enabled": bool(upi_enabled),
+        "upi_configured": upi_ready,
+        "active_mode": "razorpay" if rzp_ready else ("upi_manual" if upi_ready else "none"),
     }
 
 
@@ -8928,13 +8980,29 @@ def get_public_payment_config(
     key_id = (cfg.get("razorpay_key_id") or "").strip()
     key_secret = (cfg.get("razorpay_key_secret") or "").strip()
     enabled = cfg.get("enabled", True)
-    configured = bool(key_id and key_secret and enabled)
+    rzp_ready = bool(key_id and key_secret and enabled)
+    upi_id = (cfg.get("upi_id") or "").strip()
+    upi_qr_url = (cfg.get("upi_qr_url") or "").strip()
+    upi_enabled = cfg.get("upi_enabled", True)
+    upi_ready = bool((upi_id or upi_qr_url) and upi_enabled)
+
+    # Priority 1: Razorpay if configured; Priority 2: Manual UPI/QR fallback ONLY if no Razorpay
+    if rzp_ready:
+        mode = "razorpay"
+    elif upi_ready:
+        mode = "upi_manual"
+    else:
+        mode = "none"
+
     return {
         "school_id": school.id,
         "school_name": school.name,
-        "configured": configured,
-        "gateway": "razorpay",
-        "razorpay_key_id": key_id if configured else "",
+        "configured": mode != "none",
+        "mode": mode,
+        "gateway": mode,
+        "razorpay_key_id": key_id if rzp_ready else "",
+        "upi_id": upi_id if mode == "upi_manual" else "",
+        "upi_qr_url": upi_qr_url if mode == "upi_manual" else "",
         "currency": (cfg.get("currency") or "INR").upper(),
     }
 
@@ -9173,6 +9241,123 @@ def check_public_email_availability(email: str, db: OrmSession = Depends(get_db)
             "message": f"This email is already registered as {role_label}. Please log in or use a different email.",
         }
     return {"available": True, "message": "Email is available"}
+
+
+@app.post("/api/public/upi/submit-request")
+async def submit_public_upi_request(request: Request, db: OrmSession = Depends(get_db)):
+    body = await request.json()
+    school = _resolve_school_for_payment(
+        db,
+        school_id=body.get("school_id"),
+        school_name=body.get("school_name"),
+    )
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found")
+
+    upi_utr = (body.get("upi_utr") or "").strip()
+    if not upi_utr:
+        raise HTTPException(status_code=400, detail="UPI UTR / Transaction Reference ID is required")
+
+    booking_ref = (body.get("booking_ref") or f"ATH-{uuid.uuid4().hex[:6].upper()}").strip()
+    participants = body.get("participants") or []
+    student_id = body.get("student_id")
+    if student_id:
+        st = db.query(Student).filter(Student.id == int(student_id)).first()
+        if st:
+            st.approval_status = "pending"
+            if st.user_id:
+                usr = db.query(User).filter(User.id == st.user_id).first()
+                if usr:
+                    usr.approval_status = "pending"
+
+    activity = [
+        {"at": datetime.utcnow().isoformat(), "text": f"UPI payment request submitted (UTR: {upi_utr}) — awaiting school verification"}
+    ]
+    booking = PublicBooking(
+        booking_ref=booking_ref,
+        school_id=school.id,
+        school_name=school.name,
+        student_id=int(student_id) if student_id else None,
+        service_type=str(body.get("service_type") or "Session"),
+        service_name=str(body.get("service_name") or ""),
+        date_str=str(body.get("date_str") or ""),
+        time_str=str(body.get("time_str") or ""),
+        duration_mins=int(body.get("duration_mins") or 120),
+        people=int(body.get("people") or 1),
+        amount=float(body.get("amount") or 0),
+        currency=str(body.get("currency") or "INR").upper(),
+        payment_method="upi_manual",
+        payment_status="pending_verification",
+        status="pending_approval",
+        upi_utr=upi_utr,
+        upi_proof_url=str(body.get("upi_proof_url") or ""),
+        customer_name=str(body.get("customer_name") or ""),
+        customer_email=str(body.get("customer_email") or ""),
+        customer_phone=str(body.get("customer_phone") or ""),
+        participants_json=json.dumps(participants),
+        emergency_contact=str(body.get("emergency_contact") or ""),
+        notes=str(body.get("notes") or ""),
+        activity_json=json.dumps(activity),
+    )
+    db.add(booking)
+    db.commit()
+    db.refresh(booking)
+    return {"status": "pending_verification", "booking": _serialize_public_booking(booking)}
+
+
+@app.post("/api/school/bookings/{ref}/approve-upi")
+def approve_school_upi_booking(ref: str, db: OrmSession = Depends(get_db)):
+    b = db.query(PublicBooking).filter(func.lower(PublicBooking.booking_ref) == ref.strip().lower()).first()
+    if not b:
+        raise HTTPException(status_code=404, detail="Booking not found")
+
+    b.payment_status = "paid"
+    b.status = "confirmed"
+    if b.student_id:
+        st = db.query(Student).filter(Student.id == b.student_id).first()
+        if st:
+            st.approval_status = "approved"
+            if st.user_id:
+                usr = db.query(User).filter(User.id == st.user_id).first()
+                if usr:
+                    usr.approval_status = "approved"
+                    usr.is_active = True
+
+    try:
+        act = json.loads(b.activity_json or "[]")
+    except Exception:
+        act = []
+    act.append({"at": datetime.utcnow().isoformat(), "text": f"UPI payment verified & approved (UTR: {b.upi_utr or 'N/A'})"})
+    b.activity_json = json.dumps(act)
+    db.commit()
+    db.refresh(b)
+    return {"status": "paid", "booking": _serialize_public_booking(b)}
+
+
+@app.post("/api/school/bookings/{ref}/reject-upi")
+async def reject_school_upi_booking(ref: str, request: Request, db: OrmSession = Depends(get_db)):
+    b = db.query(PublicBooking).filter(func.lower(PublicBooking.booking_ref) == ref.strip().lower()).first()
+    if not b:
+        raise HTTPException(status_code=404, detail="Booking not found")
+
+    reason = ""
+    try:
+        body = await request.json()
+        reason = (body.get("reason") or "").strip()
+    except Exception:
+        pass
+
+    b.payment_status = "rejected"
+    b.status = "cancelled"
+    try:
+        act = json.loads(b.activity_json or "[]")
+    except Exception:
+        act = []
+    act.append({"at": datetime.utcnow().isoformat(), "text": f"UPI payment rejected{f': {reason}' if reason else ''}"})
+    b.activity_json = json.dumps(act)
+    db.commit()
+    db.refresh(b)
+    return {"status": "rejected", "booking": _serialize_public_booking(b)}
 
 
 

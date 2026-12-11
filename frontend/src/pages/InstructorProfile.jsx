@@ -61,6 +61,7 @@ const InstructorProfile = () => {
   };
 
   const [showEditModal, setShowEditModal] = useState(false);
+  const [schoolTouched, setSchoolTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [photoPreview, setPhotoPreview] = useState('');
@@ -724,13 +725,18 @@ const InstructorProfile = () => {
   };
 
   useEffect(() => {
-    const saved = sessionStorage.getItem('user');
-    if (saved) {
-      try {
-        setCurrentUser(JSON.parse(saved));
-      } catch (e) {}
-    }
-    fetchInstructor();
+    const syncAndFetch = () => {
+      const saved = sessionStorage.getItem('user');
+      if (saved) {
+        try {
+          setCurrentUser(JSON.parse(saved));
+        } catch (e) {}
+      }
+      fetchInstructor();
+    };
+    syncAndFetch();
+    window.addEventListener('user_updated', syncAndFetch);
+    return () => window.removeEventListener('user_updated', syncAndFetch);
   }, [id]);
 
   const handlePhotoUpload = async (e) => {
@@ -796,7 +802,7 @@ const InstructorProfile = () => {
       fitness_level: instructor.fitness_level || 'Elite',
       rates: instructor.rates || '',
       location: instructor.location || '',
-      school: instructor.school || 'Individual / Freelance Coach',
+      school: (instructor.school || 'Individual / Freelance Coach').trim(),
       image: (instructor.image && !instructor.image.startsWith('blob:')) ? instructor.image : '',
       specializations: instructor.specializations || [],
       languages: initLangs,
@@ -804,6 +810,7 @@ const InstructorProfile = () => {
     });
     setCustomEditLangInput('');
     setPhotoPreview('');
+    setSchoolTouched(false);
     setShowEditModal(true);
   };
 
@@ -829,16 +836,26 @@ const InstructorProfile = () => {
       const safeImage = (editForm.image && !editForm.image.startsWith('blob:')) ? editForm.image : '';
       const calcAge = calculateAge(editForm.dob);
 
-      // School switch restriction if coach is active
-      if (instructor?.is_active !== false) {
-        const origSchool = (instructor?.school || 'Individual / Freelance Coach').trim().toLowerCase();
+      // School switch restriction if coach is active (only when dropdown is unlocked & changed)
+      const origSchoolCheck = (instructor?.school || 'Individual / Freelance Coach').trim().toLowerCase();
+      const isSchoolLockedCheck = instructor?.is_active !== false && origSchoolCheck && origSchoolCheck !== 'individual / freelance coach';
+      if (!isSchoolLockedCheck && instructor?.is_active !== false) {
         const newSchool = (editForm.school || 'Individual / Freelance Coach').trim().toLowerCase();
-        if (origSchool && origSchool !== 'individual / freelance coach' && origSchool !== newSchool) {
+        if (origSchoolCheck && origSchoolCheck !== 'individual / freelance coach' && origSchoolCheck !== newSchool) {
           alert(`Coach "${instructor.name}" is currently Active at "${instructor.school}". An Active coach cannot switch to another school. Please set status to Inactive before transferring.`);
           setSaving(false);
           return;
         }
       }
+      const origSchoolVal = (instructor?.school || 'Individual / Freelance Coach').trim();
+      const isCurrentlyLockedToSchool = Boolean(
+        instructor?.is_active !== false &&
+        origSchoolVal &&
+        origSchoolVal.toLowerCase() !== 'individual / freelance coach'
+      );
+      const nextSchoolVal = isCurrentlyLockedToSchool ? origSchoolVal : (editForm.school || 'Individual / Freelance Coach').trim();
+      const schoolChanged = schoolTouched && !isCurrentlyLockedToSchool && origSchoolVal.toLowerCase() !== nextSchoolVal.toLowerCase();
+
       const payload = {
         name: editForm.name,
         phone: editForm.phone || '',
@@ -852,7 +869,7 @@ const InstructorProfile = () => {
         languages: editForm.languages && editForm.languages.length > 0 ? editForm.languages : ['English'],
         rates: editForm.rates,
         location: isSchoolAffiliated ? (getSchoolLocation(editForm.school) || editForm.location) : editForm.location,
-        school: editForm.school || 'Individual / Freelance Coach',
+        ...(schoolChanged ? { school: nextSchoolVal } : {}),
         certifications: Array.isArray(editForm.certifications)
           ? editForm.certifications
           : String(editForm.certifications || '').split('\n').map(c => c.trim()).filter(Boolean)
@@ -2060,12 +2077,13 @@ const InstructorProfile = () => {
                             )}
                           </label>
                           <select
-                            value={editForm.school || 'Individual / Freelance Coach'}
+                            value={isAffiliationLocked ? currentInstSchool : ((editForm.school || 'Individual / Freelance Coach').trim())}
                             disabled={isAffiliationLocked}
-                            style={isAffiliationLocked ? { background: '#F1F5F9', color: '#64748B', cursor: 'not-allowed', borderColor: '#CBD5E1' } : {}}
+                            style={isAffiliationLocked ? { background: '#F1F5F9', color: '#334155', cursor: 'not-allowed', borderColor: '#CBD5E1', fontWeight: 600 } : {}}
                             onChange={(e) => {
                               const chosen = e.target.value;
                               const isAff = chosen && chosen !== 'Individual / Freelance Coach';
+                              setSchoolTouched(true);
                               setEditForm({
                                 ...editForm,
                                 school: chosen,
@@ -2076,13 +2094,16 @@ const InstructorProfile = () => {
                           >
                             <option value="Individual / Freelance Coach">👤 Individual / Freelance Coach (Independent)</option>
                             {Array.from(new Set([
+                              currentInstSchool,
                               ...schoolsList,
                               instructor?.school,
                               editForm.school,
                               currentUser?.school
-                            ])).filter(Boolean).filter(s => s !== 'Individual / Freelance Coach').map(s => (
-                              <option key={s} value={s}>🏫 {s}</option>
-                            ))}
+                            ].map(s => (typeof s === 'string' ? s.trim() : '')).filter(Boolean)))
+                              .filter(s => s.toLowerCase() !== 'individual / freelance coach')
+                              .map(s => (
+                                <option key={s} value={s}>🏫 {s}</option>
+                              ))}
                           </select>
                           {isAffiliationLocked && (
                             <p style={{ margin: '4px 0 0 0', fontSize: '11px', color: '#B45309', fontWeight: 500 }}>

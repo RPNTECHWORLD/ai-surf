@@ -569,6 +569,7 @@ const OurServices = () => {
   });
   const [copiedBookingLink, setCopiedBookingLink] = useState(false);
   const [showBookingPreviewModal, setShowBookingPreviewModal] = useState(false);
+  const [stayBookings, setStayBookings] = useState([]);
 
   // Current User & School Info
   const [user, setUser] = useState(() => {
@@ -3039,9 +3040,416 @@ const OurServices = () => {
                   </div>
                 );
               })()}
+
+              {/* Option 5: Stay Booking Menu Card */}
+              {(() => {
+                const staySvcs = catalogueServices.filter(s => s.category === 'Stay');
+                const allRooms = staySvcs.flatMap(s => Array.isArray(s.stayRooms) ? s.stayRooms : []);
+                const availRooms = allRooms.filter(r => r.available !== false).length;
+                let stayBkCount = 0;
+                try {
+                  const bkList = JSON.parse(localStorage.getItem(`athnex_public_bookings_${schoolName}`) || '[]');
+                  if (Array.isArray(bkList)) {
+                    stayBkCount = bkList.filter(b => String(b.serviceType || '').toLowerCase() === 'stay').length;
+                  }
+                } catch {
+                  stayBkCount = 0;
+                }
+                return (
+                  <div
+                    className="os-menu-card"
+                    onClick={() => {
+                      setActiveTab('stay-bookings');
+                      if (schoolName) {
+                        fetch(`${API}/api/school/bookings?school_name=${encodeURIComponent(schoolName)}`)
+                          .then(r => r.ok ? r.json() : null)
+                          .then(data => {
+                            if (Array.isArray(data?.bookings)) {
+                              setStayBookings(data.bookings.filter(b => String(b.serviceType || b.service_type || '').toLowerCase() === 'stay' && (!b.payment_status || b.payment_status === 'paid')));
+                            }
+                          })
+                          .catch(() => {});
+                      }
+                    }}
+                    style={{
+                      background: '#FFFFFF',
+                      borderRadius: '18px',
+                      padding: '24px',
+                      border: '1.5px solid #E2E8F0',
+                      boxShadow: '0 4px 18px rgba(0, 0, 0, 0.04)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
+                      cursor: 'pointer',
+                      transition: 'all 0.2s ease',
+                      minWidth: 0
+                    }}
+                    onMouseOver={(e) => {
+                      e.currentTarget.style.borderColor = '#BE185D';
+                      e.currentTarget.style.transform = 'translateY(-3px)';
+                      e.currentTarget.style.boxShadow = '0 10px 28px rgba(190, 24, 93, 0.12)';
+                    }}
+                    onMouseOut={(e) => {
+                      e.currentTarget.style.borderColor = '#E2E8F0';
+                      e.currentTarget.style.transform = 'translateY(0)';
+                      e.currentTarget.style.boxShadow = '0 4px 18px rgba(0, 0, 0, 0.04)';
+                    }}
+                  >
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '14px' }}>
+                        <div style={{ width: '44px', height: '44px', borderRadius: '12px', background: '#FDF2F8', color: '#BE185D', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '22px' }}>
+                          🛏️
+                        </div>
+                        <span style={{ background: '#FCE7F3', color: '#BE185D', fontSize: '11px', fontWeight: 800, padding: '3px 10px', borderRadius: '999px', border: '1px solid #FBCFE8' }}>
+                          {allRooms.length} ROOMS · {availRooms} OPEN
+                        </span>
+                      </div>
+
+                      <h3 style={{ margin: '0 0 6px 0', fontSize: '18px', fontWeight: 800, color: '#0F172A' }}>
+                        Stay Booking
+                      </h3>
+                      <p style={{ margin: '0 0 16px 0', fontSize: '12.5px', color: '#64748B', lineHeight: 1.5 }}>
+                        Manage room availability, guest check-in / check-out, room status, and stay reservations.
+                      </p>
+
+                      <div
+                        style={{
+                          background: 'linear-gradient(135deg, #FDF2F8 0%, #FCE7F3 100%)',
+                          borderRadius: '12px',
+                          padding: '14px 16px',
+                          border: '1.5px solid #FBCFE8',
+                          marginBottom: '16px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '8px'
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
+                          <span style={{ fontSize: '12px', fontWeight: 800, color: '#9D174D' }}>
+                            🏠 Room Availability
+                          </span>
+                          <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#BE185D' }}>
+                            {stayBkCount} Stay Bookings
+                          </span>
+                        </div>
+
+                        <div style={{ fontSize: '11px', color: '#BE185D', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '5px', fontWeight: 600 }}>
+                          <span>✓ Room-by-Room Control</span>
+                          <span>•</span>
+                          <span>✓ Check-in / Out</span>
+                          <span>•</span>
+                          <span>✓ Live Status</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveTab('stay-bookings');
+                        if (schoolName) {
+                          fetch(`${API}/api/school/bookings?school_name=${encodeURIComponent(schoolName)}`)
+                            .then(r => r.ok ? r.json() : null)
+                            .then(data => {
+                              if (Array.isArray(data?.bookings)) {
+                                setStayBookings(data.bookings.filter(b => String(b.serviceType || b.service_type || '').toLowerCase() === 'stay' && (!b.payment_status || b.payment_status === 'paid')));
+                              }
+                            })
+                            .catch(() => {});
+                        }
+                      }}
+                      style={{
+                        width: '100%',
+                        background: '#BE185D',
+                        color: '#FFFFFF',
+                        border: 'none',
+                        borderRadius: '10px',
+                        padding: '12px',
+                        fontSize: '13.5px',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '8px',
+                        boxShadow: '0 3px 10px rgba(190, 24, 93, 0.25)',
+                        transition: 'all 0.15s ease'
+                      }}
+                    >
+                      <span>🛏️</span> Open Stay Bookings →
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         )}
+
+        {/* ============================================================ */}
+        {/* TAB 1B: STAY BOOKINGS & ROOM AVAILABILITY VIEW                */}
+        {/* ============================================================ */}
+        {activeTab === 'stay-bookings' && (() => {
+          const stayServices = catalogueServices.filter(s => s.category === 'Stay');
+          const allStayRooms = stayServices.flatMap(s =>
+            (Array.isArray(s.stayRooms) ? s.stayRooms : []).map((r, idx) => ({ ...r, svcId: s.id, svcName: s.name, svcPrice: s.price, idx }))
+          );
+          const availRoomCount = allStayRooms.filter(r => r.available !== false).length;
+
+          let localStayBookings = [];
+          try {
+            const rawBk = JSON.parse(localStorage.getItem(`athnex_public_bookings_${schoolName}`) || '[]');
+            if (Array.isArray(rawBk)) {
+              localStayBookings = rawBk.filter(b => String(b.serviceType || '').toLowerCase() === 'stay');
+            }
+          } catch {
+            localStayBookings = [];
+          }
+          const dbRefs = new Set(stayBookings.map(b => b.booking_ref || b.ref));
+          const mergedStayBookings = [
+            ...stayBookings.map(b => ({
+              ref: b.booking_ref || b.ref,
+              guestName: b.customerName || 'Guest',
+              guestEmail: b.customerEmail || '',
+              guestPhone: b.customerPhone || '',
+              serviceName: b.serviceName || 'Stay',
+              date: b.date || b.date_str || '',
+              quantity: b.people || 1,
+              total: Number(b.amount || 0),
+              status: b.status || 'confirmed',
+              checkedIn: Boolean(b.checkedIn),
+            })),
+            ...localStayBookings.filter(b => !dbRefs.has(b.ref)),
+          ];
+
+          const handleQuickToggleRoom = async (svcId, roomIdx) => {
+            const nextList = catalogueServices.map(s => {
+              if (s.id !== svcId) return s;
+              const nextRooms = (s.stayRooms || []).map((rm, idx) =>
+                idx === roomIdx ? { ...rm, available: rm.available === false } : rm
+              );
+              const availCnt = nextRooms.filter(r => r.available !== false).length;
+              return {
+                ...s,
+                stayRooms: nextRooms,
+                roomsAvailable: String(availCnt),
+                availability: `${availCnt} of ${nextRooms.length} ${s.roomUnitLabel || 'rooms'} available`,
+              };
+            });
+            await saveCatalogueToServer(nextList, '✓ Room availability updated!');
+          };
+
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+              {/* Top Breadcrumb + Action */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('menu')}
+                    style={{ background: '#FFFFFF', border: '1.5px solid #E2E8F0', borderRadius: '10px', padding: '8px 14px', fontSize: '13px', fontWeight: 700, color: '#0F172A', cursor: 'pointer' }}
+                  >
+                    ← Back to Services Menu
+                  </button>
+                  <span style={{ fontSize: '13px', fontWeight: 700, color: '#64748B' }}>
+                    <span style={{ cursor: 'pointer', color: '#BE185D' }} onClick={() => setActiveTab('menu')}>Our Services</span>
+                    {' / '}
+                    <span style={{ color: '#0F172A' }}>Stay Booking</span>
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    openCreateServiceModal();
+                    setServiceForm(prev => ({
+                      ...prev,
+                      category: 'Stay',
+                      bookingModel: 'Room / Stay',
+                      unit: 'night',
+                    }));
+                  }}
+                  style={{ padding: '10px 18px', borderRadius: '10px', border: 'none', background: '#BE185D', color: '#FFFFFF', fontSize: '13px', fontWeight: 800, cursor: 'pointer', boxShadow: '0 3px 10px rgba(190, 24, 93, 0.25)' }}
+                >
+                  + Add Stay Room / Service
+                </button>
+              </div>
+
+              {/* 4 KPI Cards */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '14px' }}>
+                <div style={{ background: '#FFFFFF', borderRadius: '14px', padding: '18px 20px', border: '1.5px solid #E2E8F0' }}>
+                  <div style={{ fontSize: '26px', fontWeight: 900, color: '#0F172A' }}>{stayServices.length}</div>
+                  <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#64748B', marginTop: '4px' }}>Stay Listings</div>
+                </div>
+                <div style={{ background: '#FFFFFF', borderRadius: '14px', padding: '18px 20px', border: '1.5px solid #E2E8F0' }}>
+                  <div style={{ fontSize: '26px', fontWeight: 900, color: '#BE185D' }}>{allStayRooms.length}</div>
+                  <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#64748B', marginTop: '4px' }}>Total Rooms</div>
+                </div>
+                <div style={{ background: '#FFFFFF', borderRadius: '14px', padding: '18px 20px', border: '1.5px solid #E2E8F0' }}>
+                  <div style={{ fontSize: '26px', fontWeight: 900, color: '#059669' }}>{availRoomCount}</div>
+                  <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#64748B', marginTop: '4px' }}>Available Rooms</div>
+                </div>
+                <div style={{ background: '#FFFFFF', borderRadius: '14px', padding: '18px 20px', border: '1.5px solid #E2E8F0' }}>
+                  <div style={{ fontSize: '26px', fontWeight: 900, color: '#0F172A' }}>{mergedStayBookings.length}</div>
+                  <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#64748B', marginTop: '4px' }}>Stay Bookings</div>
+                </div>
+              </div>
+
+              {/* Room Availability Board */}
+              <div style={{ background: '#FFFFFF', borderRadius: '18px', border: '1.5px solid #E2E8F0', padding: '22px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+                  <div>
+                    <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#0F172A' }}>Room Availability Board</h2>
+                    <p style={{ margin: '4px 0 0 0', fontSize: '12.5px', color: '#64748B' }}>
+                      Click a room&apos;s status pill to toggle Available / Booked in real time.
+                    </p>
+                  </div>
+                </div>
+
+                {stayServices.length === 0 ? (
+                  <div style={{ padding: '28px', textAlign: 'center', background: '#FDF2F8', borderRadius: '14px', border: '1px dashed #FBCFE8' }}>
+                    <div style={{ fontSize: '15px', fontWeight: 800, color: '#9D174D', marginBottom: '6px' }}>No Stay rooms configured yet</div>
+                    <div style={{ fontSize: '13px', color: '#64748B', marginBottom: '14px' }}>Add your cottages, private rooms, or dorm beds to start accepting stay bookings.</div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        openCreateServiceModal();
+                        setServiceForm(prev => ({ ...prev, category: 'Stay', bookingModel: 'Room / Stay', unit: 'night' }));
+                      }}
+                      style={{ padding: '9px 18px', borderRadius: '10px', border: 'none', background: '#BE185D', color: '#FFFFFF', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      + Create First Stay Service
+                    </button>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                    {stayServices.map(svc => (
+                      <div key={svc.id} style={{ border: '1px solid #FBCFE8', borderRadius: '14px', padding: '16px', background: '#FFFDFD', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+                          <div>
+                            <div style={{ fontSize: '15px', fontWeight: 800, color: '#0F172A' }}>{svc.name}</div>
+                            <div style={{ fontSize: '12px', color: '#64748B' }}>
+                              ₹{Number(svc.price || 0).toLocaleString('en-IN')} / {svc.unit || 'night'} • {svc.durationOrTime || 'Check-in / Check-out'} • {svc.roomAmenities || ''}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => openEditServiceModal(svc)}
+                            style={{ padding: '7px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#0F172A', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                          >
+                            Edit / Add Rooms →
+                          </button>
+                        </div>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '10px' }}>
+                          {(svc.stayRooms || []).map((rm, rIdx) => {
+                            const isAvail = rm.available !== false;
+                            return (
+                              <div
+                                key={rm.id || rIdx}
+                                style={{
+                                  padding: '12px 14px',
+                                  borderRadius: '12px',
+                                  border: isAvail ? '1.5px solid #A7F3D0' : '1.5px solid #FECACA',
+                                  background: isAvail ? '#ECFDF5' : '#FEF2F2',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: '10px',
+                                }}
+                              >
+                                <div>
+                                  <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#0F172A' }}>{rm.name || `Room ${rIdx + 1}`}</div>
+                                  <div style={{ fontSize: '11.5px', color: '#475569' }}>
+                                    {rm.roomType || 'Room'} • Max {rm.guests || 2} guests
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={savingServices}
+                                  onClick={() => handleQuickToggleRoom(svc.id, rIdx)}
+                                  style={{
+                                    padding: '6px 10px',
+                                    borderRadius: '8px',
+                                    border: 'none',
+                                    fontSize: '11.5px',
+                                    fontWeight: 800,
+                                    cursor: 'pointer',
+                                    background: isAvail ? '#059669' : '#DC2626',
+                                    color: '#FFFFFF',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  {isAvail ? '✓ Available' : '✕ Booked'}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Stay Reservations Table */}
+              <div style={{ background: '#FFFFFF', borderRadius: '18px', border: '1.5px solid #E2E8F0', overflow: 'hidden' }}>
+                <div style={{ padding: '18px 22px', borderBottom: '1px solid #E2E8F0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+                  <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#0F172A' }}>Stay Reservations</h2>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/bookings')}
+                    style={{ padding: '7px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#0F172A', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    Manage in Bookings →
+                  </button>
+                </div>
+
+                {mergedStayBookings.length === 0 ? (
+                  <div style={{ padding: '28px', textAlign: 'center', color: '#64748B', fontSize: '13px' }}>
+                    No stay reservations yet. Once customers book a Stay room, their reservations appear here.
+                  </div>
+                ) : (
+                  <div style={{ overflowX: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+                      <thead>
+                        <tr style={{ background: '#F8FAFC', borderBottom: '1px solid #E2E8F0', fontSize: '11.5px', fontWeight: 800, color: '#64748B', textTransform: 'uppercase' }}>
+                          <th style={{ padding: '12px 16px' }}>Ref</th>
+                          <th style={{ padding: '12px 16px' }}>Guest</th>
+                          <th style={{ padding: '12px 16px' }}>Room / Stay</th>
+                          <th style={{ padding: '12px 16px' }}>Date</th>
+                          <th style={{ padding: '12px 16px' }}>Guests</th>
+                          <th style={{ padding: '12px 16px' }}>Amount</th>
+                          <th style={{ padding: '12px 16px' }}>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {mergedStayBookings.map(bk => (
+                          <tr key={bk.ref} style={{ borderBottom: '1px solid #F1F5F9', fontSize: '13.5px', color: '#0F172A' }}>
+                            <td style={{ padding: '12px 16px', fontWeight: 700 }}>{bk.ref}</td>
+                            <td style={{ padding: '12px 16px' }}>
+                              <div style={{ fontWeight: 700 }}>{bk.guestName}</div>
+                              <div style={{ fontSize: '11.5px', color: '#64748B' }}>{bk.guestPhone || bk.guestEmail}</div>
+                            </td>
+                            <td style={{ padding: '12px 16px', fontWeight: 600 }}>{bk.serviceName}</td>
+                            <td style={{ padding: '12px 16px' }}>{bk.date}</td>
+                            <td style={{ padding: '12px 16px' }}>{bk.quantity}</td>
+                            <td style={{ padding: '12px 16px', fontWeight: 700 }}>₹{Number(bk.total || 0).toLocaleString('en-IN')}</td>
+                            <td style={{ padding: '12px 16px' }}>
+                              <span style={{ padding: '4px 10px', borderRadius: '999px', fontSize: '11.5px', fontWeight: 700, background: bk.status === 'cancelled' ? '#FEE2E2' : '#DCFCE7', color: bk.status === 'cancelled' ? '#B91C1C' : '#166534' }}>
+                                {bk.checkedIn ? 'Checked In' : bk.status}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* ══════════════════════════════════════════════════════════════════════
             TAB 0.5: COURSE COMPLETION CERTIFICATES HUB (Inside Level 2 Menu)

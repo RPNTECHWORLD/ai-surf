@@ -954,12 +954,13 @@ export default function UserProfileMenu({ user, school, onLogout }) {
         if (!editCoachRates.trim()) throw new Error('Hourly Rate is required.');
         if (!editBio.trim()) throw new Error('Bio is required.');
 
-        if (editCoachIsActive) {
-          const origSchool = (effectiveUser?.school || 'Individual / Freelance Coach').trim().toLowerCase();
-          const newSchool = (editCoachSchool || 'Individual / Freelance Coach').trim().toLowerCase();
-          if (origSchool && origSchool !== 'individual / freelance coach' && origSchool !== newSchool) {
-            throw new Error(`Active coaches cannot switch schools. Your School Admin must set your status to Inactive before transferring to another school.`);
-          }
+        const origMenuSchool = (effectiveUser?.school || 'Individual / Freelance Coach').trim();
+        const isLockedInSchool = Boolean(editCoachIsActive && origMenuSchool && origMenuSchool.toLowerCase() !== 'individual / freelance coach');
+        const newMenuSchool = isLockedInSchool ? origMenuSchool : (editCoachSchool || 'Individual / Freelance Coach').trim();
+        const menuSchoolChanged = !isLockedInSchool && origMenuSchool.toLowerCase() !== newMenuSchool.toLowerCase();
+
+        if (editCoachIsActive && origMenuSchool.toLowerCase() !== 'individual / freelance coach' && menuSchoolChanged) {
+          throw new Error(`Active coaches cannot switch schools. Your School Admin must set your status to Inactive before transferring to another school.`);
         }
 
         const calcAge = calculateAge(editCoachDob);
@@ -977,7 +978,7 @@ export default function UserProfileMenu({ user, school, onLogout }) {
           fitness_level: editCoachFitnessLevel,
           rates: editCoachRates.trim(),
           location: finalLocation || '',
-          school: editCoachSchool || 'Individual / Freelance Coach',
+          ...(menuSchoolChanged ? { school: newMenuSchool } : {}),
           bio: editBio.trim(),
           languages: editCoachLanguages && editCoachLanguages.length > 0 ? editCoachLanguages : ['English'],
           specializations: editCoachSpecializations,
@@ -1024,8 +1025,9 @@ export default function UserProfileMenu({ user, school, onLogout }) {
         const updatedUser = {
           ...effectiveUser,
           ...coachPayload,
-          school_name: coachPayload.school,
-          school_location: coachPayload.location,
+          school: coachPayload.school || effectiveUser?.school || 'Individual / Freelance Coach',
+          school_name: coachPayload.school || effectiveUser?.school_name || effectiveUser?.school || 'Individual / Freelance Coach',
+          school_location: coachPayload.location || effectiveUser?.school_location || '',
           image: finalImageUrl || effectiveUser?.image
         };
 
@@ -3124,51 +3126,63 @@ export default function UserProfileMenu({ user, school, onLogout }) {
 
                   {/* Affiliation / Surf School */}
                   <div style={{ marginBottom: '14px' }}>
-                    <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '13px', fontWeight: 600, color: theme === 'dark' ? '#CBD5E1' : '#475569', marginBottom: '6px' }}>
-                      <span>Affiliation / Surf School <span style={{ color: '#EF4444' }}>*</span></span>
-                      {editCoachIsActive && (
-                        <span style={{ fontSize: '11px', color: '#D97706', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                          🔒 Active Coach (School Locked)
-                        </span>
-                      )}
-                    </label>
-                    <select
-                      value={editCoachSchool || 'Individual / Freelance Coach'}
-                      disabled={editCoachIsActive}
-                      onChange={(e) => {
-                        const chosen = e.target.value;
-                        const isAff = chosen && chosen !== 'Individual / Freelance Coach';
-                        setEditCoachSchool(chosen);
-                        setEditCoachLocation(isAff ? (getSchoolLocation(chosen, schoolsData) || editCoachLocation) : '');
-                      }}
-                      required
-                      style={{
-                        width: '100%',
-                        padding: '11px 13px',
-                        borderRadius: '10px',
-                        border: '1.5px solid #CBD5E1',
-                        background: editCoachIsActive ? (theme === 'dark' ? '#0F172A' : '#F1F5F9') : (theme === 'dark' ? '#0F172A' : '#FFFFFF'),
-                        color: editCoachIsActive ? '#64748B' : (theme === 'dark' ? '#F8FAFC' : '#0F172A'),
-                        cursor: editCoachIsActive ? 'not-allowed' : 'pointer',
-                        fontSize: '13.5px',
-                        boxSizing: 'border-box'
-                      }}
-                    >
-                      <option value="Individual / Freelance Coach">👤 Individual / Freelance Coach (Independent)</option>
-                      {Array.from(new Set([
-                        ...schoolsList,
-                        editCoachSchool,
-                        effectiveUser?.school,
-                        'rpn tech ac'
-                      ])).filter(Boolean).filter(s => s !== 'Individual / Freelance Coach').map(s => (
-                        <option key={s} value={s}>🏫 {s}</option>
-                      ))}
-                    </select>
-                    {editCoachIsActive && (
-                      <p style={{ margin: '4px 0 0 0', fontSize: '11px', color: '#B45309', fontWeight: 500 }}>
-                        Active coaches cannot switch schools. Your School Admin must set your status to Inactive before transferring to another school.
-                      </p>
-                    )}
+                    {(() => {
+                      const currentMenuSchool = (effectiveUser?.school || '').trim();
+                      const isCurrentlyInSchool = Boolean(currentMenuSchool && currentMenuSchool.toLowerCase() !== 'individual / freelance coach');
+                      const isMenuAffiliationLocked = Boolean(editCoachIsActive && isCurrentlyInSchool);
+                      return (
+                        <>
+                          <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '13px', fontWeight: 600, color: theme === 'dark' ? '#CBD5E1' : '#475569', marginBottom: '6px' }}>
+                            <span>Affiliation / Surf School <span style={{ color: '#EF4444' }}>*</span></span>
+                            {isMenuAffiliationLocked && (
+                              <span style={{ fontSize: '11px', color: '#D97706', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+                                🔒 Active Coach (School Locked)
+                              </span>
+                            )}
+                          </label>
+                          <select
+                            value={isMenuAffiliationLocked ? currentMenuSchool : ((editCoachSchool || 'Individual / Freelance Coach').trim())}
+                            disabled={isMenuAffiliationLocked}
+                            onChange={(e) => {
+                              const chosen = e.target.value;
+                              const isAff = chosen && chosen !== 'Individual / Freelance Coach';
+                              setEditCoachSchool(chosen);
+                              setEditCoachLocation(isAff ? (getSchoolLocation(chosen, schoolsData) || editCoachLocation) : '');
+                            }}
+                            required
+                            style={{
+                              width: '100%',
+                              padding: '11px 13px',
+                              borderRadius: '10px',
+                              border: '1.5px solid #CBD5E1',
+                              background: isMenuAffiliationLocked ? (theme === 'dark' ? '#0F172A' : '#F1F5F9') : (theme === 'dark' ? '#0F172A' : '#FFFFFF'),
+                              color: isMenuAffiliationLocked ? '#64748B' : (theme === 'dark' ? '#F8FAFC' : '#0F172A'),
+                              cursor: isMenuAffiliationLocked ? 'not-allowed' : 'pointer',
+                              fontSize: '13.5px',
+                              boxSizing: 'border-box'
+                            }}
+                          >
+                            <option value="Individual / Freelance Coach">👤 Individual / Freelance Coach (Independent)</option>
+                            {Array.from(new Set([
+                              currentMenuSchool,
+                              ...schoolsList,
+                              editCoachSchool,
+                              effectiveUser?.school,
+                              'rpn tech ac'
+                            ].map(s => (typeof s === 'string' ? s.trim() : '')).filter(Boolean)))
+                              .filter(s => s.toLowerCase() !== 'individual / freelance coach')
+                              .map(s => (
+                                <option key={s} value={s}>🏫 {s}</option>
+                              ))}
+                          </select>
+                          {isMenuAffiliationLocked && (
+                            <p style={{ margin: '4px 0 0 0', fontSize: '11px', color: '#B45309', fontWeight: 500 }}>
+                              Active coaches cannot switch schools. Your School Admin must set your status to Inactive before transferring to another school.
+                            </p>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
 
                   {/* Bio */}

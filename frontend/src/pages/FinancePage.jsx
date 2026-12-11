@@ -51,6 +51,15 @@ export default function FinancePage() {
   const [rzpSaving, setRzpSaving] = useState(false);
   const [rzpShowSecret, setRzpShowSecret] = useState(false);
 
+  // Direct UPI / QR Fallback State (used ONLY when Razorpay is not configured)
+  const [upiId, setUpiId] = useState('');
+  const [upiQrUrl, setUpiQrUrl] = useState('');
+  const [upiEnabled, setUpiEnabled] = useState(true);
+  const [upiConfigured, setUpiConfigured] = useState(false);
+  const [upiSaving, setUpiSaving] = useState(false);
+  const [upiActionRef, setUpiActionRef] = useState('');
+  const [previewProofImg, setPreviewProofImg] = useState('');
+
   useEffect(() => {
     const sch = getActiveSchoolName();
     setSchoolName(sch);
@@ -84,6 +93,10 @@ export default function FinancePage() {
         setRzpHasSecret(Boolean(data.has_secret));
         setRzpConfigured(Boolean(data.configured));
         setRzpEnabled(data.enabled !== false);
+        setUpiId(data.upi_id || '');
+        setUpiQrUrl(data.upi_qr_url || '');
+        setUpiEnabled(data.upi_enabled !== false);
+        setUpiConfigured(Boolean(data.upi_configured));
         if (data.currency) {
           setCurrencyCode(data.currency);
           setSavedCurrencyCode(data.currency);
@@ -177,6 +190,104 @@ export default function FinancePage() {
       setRzpSaving(false);
     }
   };
+
+  const handleUpiQrUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') setUpiQrUrl(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveUpi = async () => {
+    if (!schoolName) return;
+    if (!upiId.trim() && !upiQrUrl.trim()) {
+      showToast('Please enter a UPI ID or upload a QR code image.');
+      return;
+    }
+    setUpiSaving(true);
+    try {
+      const res = await fetch(`${API}/api/school/payment-config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          school_name: schoolName,
+          upi_id: upiId.trim(),
+          upi_qr_url: upiQrUrl.trim(),
+          upi_enabled: upiEnabled,
+          currency: currencyCode,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'Failed to save UPI settings');
+      }
+      const data = await res.json();
+      setUpiId(data.upi_id || '');
+      setUpiQrUrl(data.upi_qr_url || '');
+      setUpiConfigured(Boolean(data.upi_configured));
+      showToast(rzpConfigured ? 'UPI fallback saved (Razorpay remains active primary).' : 'Direct UPI / QR checkout is now live!');
+    } catch (err) {
+      showToast(err.message || 'Could not save UPI settings.');
+    } finally {
+      setUpiSaving(false);
+    }
+  };
+
+  const handleApproveUpi = async (ref) => {
+    if (!ref) return;
+    setUpiActionRef(ref);
+    try {
+      const res = await fetch(`${API}/api/school/bookings/${encodeURIComponent(ref)}/approve-upi`, { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Failed to approve UPI payment');
+      setBookings((prev) =>
+        prev.map((b) =>
+          (b.ref === ref || b.booking_ref === ref)
+            ? { ...b, payment_status: 'paid', status: 'confirmed' }
+            : b
+        )
+      );
+      showToast(`Booking ${ref} approved & confirmed!`);
+    } catch (err) {
+      showToast(err.message || 'Could not approve UPI payment.');
+    } finally {
+      setUpiActionRef('');
+    }
+  };
+
+  const handleRejectUpi = async (ref) => {
+    if (!ref) return;
+    setUpiActionRef(ref);
+    try {
+      const res = await fetch(`${API}/api/school/bookings/${encodeURIComponent(ref)}/reject-upi`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: 'Payment not received' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Failed to reject UPI payment');
+      setBookings((prev) =>
+        prev.map((b) =>
+          (b.ref === ref || b.booking_ref === ref)
+            ? { ...b, payment_status: 'rejected', status: 'cancelled' }
+            : b
+        )
+      );
+      showToast(`Booking ${ref} rejected.`);
+    } catch (err) {
+      showToast(err.message || 'Could not reject UPI payment.');
+    } finally {
+      setUpiActionRef('');
+    }
+  };
+
+  const pendingUpiRequests = useMemo(
+    () => bookings.filter((b) => b.payment_status === 'pending_verification'),
+    [bookings]
+  );
 
   // Compute financial metrics from bookings
   const financeStats = useMemo(() => {
@@ -502,6 +613,180 @@ export default function FinancePage() {
             </button>
           </div>
         </section>
+
+        {/* Direct UPI / QR Fallback Setup Card */}
+        <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '24px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>Direct UPI / QR Code (Fallback)</h2>
+              <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: '#64748B' }}>
+                Used automatically <strong>only if Razorpay is not configured</strong>. Students pay via UPI &amp; submit UTR/screenshot for your approval.
+              </p>
+            </div>
+            <span
+              style={{
+                padding: '6px 12px',
+                borderRadius: '999px',
+                fontSize: '12.5px',
+                fontWeight: 700,
+                background: rzpConfigured ? '#F1F5F9' : (upiConfigured ? '#DCFCE7' : '#FEF3C7'),
+                color: rzpConfigured ? '#475569' : (upiConfigured ? '#166534' : '#92400E'),
+                border: '1px solid #E2E8F0',
+              }}
+            >
+              {rzpConfigured ? 'Standby (Razorpay active)' : (upiConfigured ? '✓ Active Checkout Mode' : 'Not configured')}
+            </span>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '14px', alignItems: 'start' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <label style={{ fontSize: '12.5px', fontWeight: 700, color: '#334155' }}>School / Coach UPI ID</label>
+              <input
+                type="text"
+                value={upiId}
+                onChange={(e) => setUpiId(e.target.value)}
+                placeholder="e.g., surfschool@okicici"
+                style={{ padding: '10px 13px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', color: '#0F172A' }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <label style={{ fontSize: '12.5px', fontWeight: 700, color: '#334155' }}>Upload UPI QR Code Image (Optional)</label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleUpiQrUpload}
+                  style={{ fontSize: '12.5px', color: '#334155' }}
+                />
+                {upiQrUrl && (
+                  <img src={upiQrUrl} alt="UPI QR" style={{ width: '48px', height: '48px', objectFit: 'contain', borderRadius: '8px', border: '1px solid #CBD5E1' }} />
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '12px', paddingTop: '4px' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 600, color: '#334155', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={upiEnabled}
+                onChange={(e) => setUpiEnabled(e.target.checked)}
+                style={{ width: '16px', height: '16px', accentColor: '#0F766E' }}
+              />
+              Enable Direct UPI / QR fallback when Razorpay is unavailable
+            </label>
+
+            <button
+              type="button"
+              disabled={upiSaving}
+              onClick={handleSaveUpi}
+              style={{
+                padding: '11px 22px',
+                borderRadius: '10px',
+                border: 'none',
+                background: '#0F172A',
+                color: '#FFFFFF',
+                fontSize: '13.5px',
+                fontWeight: 700,
+                cursor: upiSaving ? 'not-allowed' : 'pointer',
+                opacity: upiSaving ? 0.7 : 1,
+              }}
+            >
+              {upiSaving ? 'Saving...' : 'Save UPI Details'}
+            </button>
+          </div>
+        </section>
+
+        {/* Pending UPI Verification Requests */}
+        {pendingUpiRequests.length > 0 && (
+          <section style={{ background: '#FFFBEB', border: '1.5px solid #FCD34D', borderRadius: '16px', padding: '22px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#92400E' }}>
+                  ⏳ Pending UPI Payment Requests ({pendingUpiRequests.length})
+                </h2>
+                <p style={{ margin: '4px 0 0 0', fontSize: '12.5px', color: '#B45309' }}>
+                  Verify the UTR number / screenshot in your bank app before approving the booking &amp; student account.
+                </p>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {pendingUpiRequests.map((req) => (
+                <div
+                  key={req.ref}
+                  style={{
+                    background: '#FFFFFF',
+                    borderRadius: '12px',
+                    border: '1px solid #FDE68A',
+                    padding: '14px 16px',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '12px',
+                  }}
+                >
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                    <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A' }}>
+                      {req.guestName || req.customerName} • {sym}{Number(req.total || req.amount || 0).toLocaleString('en-IN')} ({req.ref})
+                    </div>
+                    <div style={{ fontSize: '12.5px', color: '#475569' }}>
+                      {req.serviceType} · {req.serviceName} • {req.date} • UTR: <strong style={{ color: '#0F766E' }}>{req.upi_utr || 'N/A'}</strong>
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#64748B' }}>
+                      {req.customerEmail} {req.customerPhone ? `• ${req.customerPhone}` : ''}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    {req.upi_proof_url && (
+                      <button
+                        type="button"
+                        onClick={() => setPreviewProofImg(req.upi_proof_url)}
+                        style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#F8FAFC', fontSize: '12.5px', fontWeight: 700, color: '#0F172A', cursor: 'pointer' }}
+                      >
+                        View Screenshot
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={upiActionRef === req.ref}
+                      onClick={() => handleApproveUpi(req.ref)}
+                      style={{ padding: '8px 14px', borderRadius: '8px', border: 'none', background: '#059669', color: '#FFFFFF', fontSize: '12.5px', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      {upiActionRef === req.ref ? 'Processing...' : '✓ Approve & Confirm'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={upiActionRef === req.ref}
+                      onClick={() => handleRejectUpi(req.ref)}
+                      style={{ padding: '8px 14px', borderRadius: '8px', border: '1px solid #FECACA', background: '#FEF2F2', color: '#DC2626', fontSize: '12.5px', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      ✕ Reject
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {previewProofImg && (
+          <div
+            onClick={() => setPreviewProofImg('')}
+            style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '20px' }}
+          >
+            <div onClick={(e) => e.stopPropagation()} style={{ background: '#FFFFFF', borderRadius: '16px', padding: '16px', maxWidth: '520px', width: '100%', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ fontSize: '15px', color: '#0F172A' }}>UPI Payment Screenshot</strong>
+                <button type="button" onClick={() => setPreviewProofImg('')} style={{ border: 'none', background: 'none', fontSize: '20px', cursor: 'pointer' }}>×</button>
+              </div>
+              <img src={previewProofImg} alt="UPI Proof" style={{ width: '100%', maxHeight: '70vh', objectFit: 'contain', borderRadius: '10px' }} />
+            </div>
+          </div>
+        )}
 
         {/* 4-Column KPI Row */}
         <section className="fin-kpi-grid">

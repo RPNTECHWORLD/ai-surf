@@ -1189,7 +1189,18 @@ const InstructorManagement = () => {
       });
       if (res.ok) {
         const updated = await res.json();
-        setInstructors(prev => prev.map(inst => inst.id === instructor.id ? { ...inst, ...updated } : inst));
+        setInstructors(prev =>
+          prev.map(inst =>
+            inst.id === instructor.id
+              ? {
+                  ...inst,
+                  is_active: updated?.is_active !== undefined ? updated.is_active : nextActive,
+                  approval_status: inst.approval_status || updated?.approval_status,
+                  school: inst.school || updated?.school,
+                }
+              : inst
+          )
+        );
         setStatusToast({
           show: true,
           text: nextActive
