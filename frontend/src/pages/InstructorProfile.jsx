@@ -437,17 +437,20 @@ const InstructorProfile = () => {
       }
     }
 
+    const isSuper = (user?.role || '').toLowerCase().trim() === 'superadmin';
     const targetSchool = isFreelance
       ? 'individual / freelance coach'
-      : (coachSchool || activeSchoolName || 'all');
-    const studentsUrl = `${API}/api/students?school=${encodeURIComponent(targetSchool || 'all')}`;
+      : (coachSchool || activeSchoolName || (isSuper ? 'all' : ''));
+    const studentsUrl = targetSchool
+      ? `${API}/api/students?school=${encodeURIComponent(targetSchool)}`
+      : (inst?.id ? `${API}/api/students?instructor_id=${encodeURIComponent(inst.id)}` : `${API}/api/students?school=none`);
     const sessionsUrl = targetSchool && targetSchool.toLowerCase() !== 'all'
       ? `${API}/api/sessions?school=${encodeURIComponent(targetSchool)}`
-      : `${API}/api/sessions`;
+      : (isSuper ? `${API}/api/sessions` : (inst?.id ? `${API}/api/sessions?instructor_id=${encodeURIComponent(inst.id)}` : ''));
 
     Promise.all([
       fetch(studentsUrl).then(r => r.json()).catch(() => []),
-      fetch(sessionsUrl).then(r => r.json()).catch(() => [])
+      sessionsUrl ? fetch(sessionsUrl).then(r => r.json()).catch(() => []) : Promise.resolve([])
     ]).then(([studentsData, sessionsData]) => {
       const fetchedStudents = Array.isArray(studentsData) ? studentsData : [];
       // Combine fetched students with initialAssigned so no student profile or level is lost

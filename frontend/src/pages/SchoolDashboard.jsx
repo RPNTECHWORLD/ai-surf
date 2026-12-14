@@ -361,7 +361,9 @@ const SchoolDashboard = () => {
     const effectiveSchool = (currentSchoolName && schoolLower !== 'school admin' && schoolLower !== 'super admin')
       ? currentSchoolName
       : '';
-    const schoolParam = (!isSuperAdmin && effectiveSchool) ? `?school=${encodeURIComponent(effectiveSchool)}` : '';
+    const schoolParam = isSuperAdmin
+      ? '?school=all'
+      : (effectiveSchool ? `?school=${encodeURIComponent(effectiveSchool)}` : '?school=none');
 
     // Fetch real instructors, students, sessions & activity log
     Promise.all([

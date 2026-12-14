@@ -468,7 +468,9 @@ const Competitions = () => {
 
 
     // 2. Fetch student list for setup dropdown isolated by active school
-    const schoolParam = (!isSuperAdmin && effectiveSchool) ? `?school=${encodeURIComponent(effectiveSchool)}` : '';
+    const schoolParam = isSuperAdmin
+      ? '?school=all'
+      : (effectiveSchool ? `?school=${encodeURIComponent(effectiveSchool)}` : '?school=none');
     fetch(`${API}/api/students${schoolParam}`)
       .then(res => res.json())
       .then(data => {

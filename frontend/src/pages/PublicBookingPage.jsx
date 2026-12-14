@@ -18,6 +18,9 @@ const normalizeServiceType = (svc) => {
   if (raw.includes('rent') || raw.includes('gear') || raw.includes('board') || raw.includes('equipment')) {
     return 'Rental';
   }
+  if (raw.includes('stay') || raw.includes('lodge') || raw.includes('room') || raw.includes('accommodation')) {
+    return 'Stay';
+  }
   if (raw.includes('add') || raw.includes('extra') || raw.includes('recovery') || raw.includes('ice')) {
     return 'Add-ons';
   }
@@ -182,13 +185,17 @@ export default function PublicBookingPage() {
   const experienceServices = useMemo(() => {
     return services.filter((svc) => {
       const type = normalizeServiceType(svc);
-      if (activeFilter === 'All services') return type !== 'Meals';
+      if (activeFilter === 'All services') return type !== 'Meals' && type !== 'Stay';
       return type === activeFilter;
     });
   }, [services, activeFilter]);
 
   const mealServices = useMemo(() => {
     return services.filter((svc) => normalizeServiceType(svc) === 'Meals');
+  }, [services]);
+
+  const stayServices = useMemo(() => {
+    return services.filter((svc) => normalizeServiceType(svc) === 'Stay');
   }, [services]);
 
   const openBookingModal = (svc) => {
@@ -362,6 +369,22 @@ export default function PublicBookingPage() {
                 Meals
               </button>
             )}
+            {stayServices.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeFilter !== 'All services') {
+                    setActiveFilter('All services');
+                    setTimeout(() => scrollToSection('stay'), 50);
+                  } else {
+                    scrollToSection('stay');
+                  }
+                }}
+                style={{ background: 'none', border: 'none', padding: 0, fontSize: '13.5px', fontWeight: 600, color: '#334155', cursor: 'pointer' }}
+              >
+                Stay
+              </button>
+            )}
           </nav>
         </div>
       </header>
@@ -490,14 +513,16 @@ export default function PublicBookingPage() {
               {experienceServices.map((svc, idx) => {
                 const svcType = normalizeServiceType(svc);
                 const categoryLabel = (svc.category || svcType).toUpperCase();
-                const durationLabel = (svc.duration || svc.serving_window || svc.time_slot || 'FLEXIBLE').toUpperCase();
+                const durationLabel = (svc.duration || svc.durationOrTime || svc.serving_window || svc.time_slot || (svcType === 'Stay' ? 'NIGHTLY' : 'FLEXIBLE')).toUpperCase();
                 const priceNum = parsePriceNumber(svc.price);
-                const chargePer = svc.charge_per || (svcType === 'Rental' ? 'item' : 'person');
+                const chargePer = svc.charge_per || svc.unit || (svcType === 'Rental' ? 'item' : svcType === 'Stay' ? 'night' : 'person');
                 const ctaLabel =
                   svcType === 'Rental'
                     ? 'Reserve equipment →'
                     : svcType === 'Meals'
                     ? 'Choose date & quantity →'
+                    : svcType === 'Stay'
+                    ? 'Book a room →'
                     : 'Choose a session →';
 
                 return (
@@ -516,8 +541,10 @@ export default function PublicBookingPage() {
                     }}
                   >
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                      <div style={{ fontSize: '10.5px', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#0F766E' }}>
-                        {svcType.toUpperCase()} · {categoryLabel} / {durationLabel}
+                      <div style={{ fontSize: '10.5px', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: svcType === 'Stay' ? '#BE185D' : '#0F766E' }}>
+                        {svcType === 'Stay'
+                          ? `STAY · ${(svc.availability || durationLabel).toUpperCase()}`
+                          : `${svcType.toUpperCase()} · ${categoryLabel} / ${durationLabel}`}
                       </div>
                       <h3 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A', lineHeight: 1.25 }}>
                         {getServiceName(svc)}
@@ -622,6 +649,102 @@ export default function PublicBookingPage() {
                         }}
                       >
                         Choose date &amp; quantity →
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Stay Section (Separate from Experiences) */}
+        {stayServices.length > 0 && activeFilter === 'All services' && (
+          <section id="stay" style={{ display: 'flex', flexDirection: 'column', gap: '18px', scrollMarginTop: '84px' }}>
+            <h2 style={{ margin: 0, fontSize: '26px', fontWeight: 800, letterSpacing: '-0.02em', color: '#0F172A' }}>
+              Rest &amp; stay by the ocean.
+            </h2>
+
+            <div className="pbp-cards-grid">
+              {stayServices.map((stay, idx) => {
+                const priceNum = parsePriceNumber(stay.price);
+                const availText = stay.availability || 'Rooms available';
+                const roomsList = Array.isArray(stay.stayRooms) ? stay.stayRooms.filter(r => r.available !== false) : [];
+
+                return (
+                  <div
+                    key={stay.id || `${getServiceName(stay)}-${idx}`}
+                    style={{
+                      background: '#FFFFFF',
+                      border: '1px solid #E2E8F0',
+                      borderRadius: '16px',
+                      padding: '24px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
+                      gap: '18px',
+                      boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', alignItems: 'flex-start' }}>
+                      {stay.coverUrl && (
+                        <img
+                          src={stay.coverUrl}
+                          alt={getServiceName(stay)}
+                          style={{ width: '100%', height: '140px', objectFit: 'cover', borderRadius: '10px', border: '1px solid #E2E8F0' }}
+                        />
+                      )}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <span style={{ padding: '4px 10px', borderRadius: '6px', background: '#FCE7F3', color: '#BE185D', fontSize: '11px', fontWeight: 700 }}>
+                          Stay
+                        </span>
+                        <span style={{ fontSize: '11px', fontWeight: 700, color: '#059669' }}>
+                          {availText}
+                        </span>
+                      </div>
+                      <h3 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>
+                        {getServiceName(stay)}
+                      </h3>
+                      <p style={{ margin: 0, fontSize: '13px', color: '#64748B', lineHeight: 1.5 }}>
+                        {stay.description || 'Coastal stay with comfortable rooms and ocean-side amenities.'}
+                      </p>
+                      {roomsList.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                          {roomsList.map((rm, rIdx) => (
+                            <span
+                              key={rm.id || rIdx}
+                              style={{ fontSize: '11px', fontWeight: 700, padding: '3px 8px', borderRadius: '6px', background: '#FDF2F8', color: '#9D174D', border: '1px solid #FBCFE8' }}
+                            >
+                              {rm.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                      <div style={{ fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>
+                        {priceNum > 0 ? `₹${priceNum}` : 'Price on request'}{' '}
+                        {priceNum > 0 && (
+                          <span style={{ fontSize: '14px', fontWeight: 600, color: '#64748B' }}>/ {stay.unit || 'night'}</span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openBookingModal(stay)}
+                        style={{
+                          width: '100%',
+                          padding: '11px 16px',
+                          borderRadius: '10px',
+                          border: 'none',
+                          background: '#BE185D',
+                          color: '#FFFFFF',
+                          fontSize: '13.5px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Book a room →
                       </button>
                     </div>
                   </div>

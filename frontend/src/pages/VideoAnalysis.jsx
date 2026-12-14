@@ -322,11 +322,18 @@ const VideoAnalysis = () => {
     };
 
     const loadRealAthletes = async () => {
-      // 2. Fetch from backend /api/sessions for this session/group if URL didn't provide athletes list
+      // 2. Fetch from backend /api/sessions (scoped to student or school) if URL didn't provide athletes list
       if (rawNames.length === 0) {
         try {
-          const res = await fetch(`${API}/api/sessions`);
-          if (res.ok) {
+          const userSchool = (loggedUser?.school || loggedUser?.school_name || '').trim();
+          const isSuper = (loggedUser?.role || '').toLowerCase().trim() === 'superadmin';
+          const scopedUrl = (isStudentUser && loggedUser?.student_id)
+            ? `${API}/api/sessions?student_id=${encodeURIComponent(loggedUser.student_id)}`
+            : isSuper
+              ? `${API}/api/sessions`
+              : (userSchool ? `${API}/api/sessions?school=${encodeURIComponent(userSchool)}` : '');
+          const res = scopedUrl ? await fetch(scopedUrl) : null;
+          if (res && res.ok) {
             const sessions = await res.json();
             const targetISO = normalizeDateStr(sessionDate);
 
@@ -951,10 +958,17 @@ const VideoAnalysis = () => {
         return;
       }
 
-      // If initialVideoUrl is a temporary blob URL or empty, auto-recover real video from backend session API
+      // If initialVideoUrl is a temporary blob URL or empty, auto-recover real video from backend session API (scoped)
       try {
-        const res = await fetch(`${API}/api/sessions`);
-        if (res.ok) {
+        const userSchool = (loggedUser?.school || loggedUser?.school_name || '').trim();
+        const isSuper = (loggedUser?.role || '').toLowerCase().trim() === 'superadmin';
+        const scopedUrl = (isStudentUser && loggedUser?.student_id)
+          ? `${API}/api/sessions?student_id=${encodeURIComponent(loggedUser.student_id)}`
+          : isSuper
+            ? `${API}/api/sessions`
+            : (userSchool ? `${API}/api/sessions?school=${encodeURIComponent(userSchool)}` : '');
+        const res = scopedUrl ? await fetch(scopedUrl) : null;
+        if (res && res.ok) {
           const sessions = await res.json();
           
           // 1. If date was specified, try to match date + student first

@@ -2249,36 +2249,61 @@ const Sessions = () => {
       : '';
   const effectiveSchoolLower = effectiveSchool.toLowerCase().trim();
 
-  const fetchSessions = () => {
+  const fetchSessions = async () => {
     setLoading(true);
-    // For students: fetch without school query parameter to prevent accidental school query mismatches, exactly as done in StudentProfile.jsx
-    const targetSchool = isStudent
-      ? ''
-      : (isCoach && isCoachFreelance)
+    try {
+      if (isStudent) {
+        let sid = currentUser?.student_id || loggedInStudent?.id || null;
+        if (!sid && currentUser?.email) {
+          try {
+            const meRes = await fetch(`${API}/api/students/me?email=${encodeURIComponent(currentUser.email.trim().toLowerCase())}`);
+            if (meRes.ok) {
+              const meData = await meRes.json();
+              if (meData?.id) sid = meData.id;
+            }
+          } catch (_) { }
+        }
+        if (!sid) {
+          setSessions([]);
+          return;
+        }
+        const r = await fetch(`${API}/api/sessions?student_id=${encodeURIComponent(sid)}`);
+        const data = await r.json();
+        setSessions(Array.isArray(data) ? data : []);
+        return;
+      }
+
+      const targetSchool = (isCoach && isCoachFreelance)
         ? 'Individual / Freelance Coach'
         : (effectiveSchool && !isSuperAdmin ? effectiveSchool : '');
 
-    const url = (isStudent || isSuperAdmin || !targetSchool)
-      ? `${API}/api/sessions`
-      : `${API}/api/sessions?school=${encodeURIComponent(targetSchool)}`;
+      if (!isSuperAdmin && !targetSchool) {
+        setSessions([]);
+        return;
+      }
 
-    fetch(url)
-      .then(r => r.json())
-      .then(data => {
-        const list = Array.isArray(data) ? data : [];
-        if (!isSuperAdmin && !isStudent && effectiveSchool) {
-          const normTarget = effectiveSchool.toLowerCase().trim();
-          setSessions(list.filter(s => {
-            const stSchool = (s.student_school || s.school || '').toLowerCase().trim();
-            const instSchool = (s.instructor_school || '').toLowerCase().trim();
-            return !stSchool || stSchool === normTarget || instSchool === normTarget;
-          }));
-        } else {
-          setSessions(list);
-        }
-      })
-      .catch((err) => console.error('Error fetching sessions:', err))
-      .finally(() => setLoading(false));
+      const url = isSuperAdmin
+        ? (targetSchool ? `${API}/api/sessions?school=${encodeURIComponent(targetSchool)}` : `${API}/api/sessions`)
+        : `${API}/api/sessions?school=${encodeURIComponent(targetSchool)}`;
+
+      const r = await fetch(url);
+      const data = await r.json();
+      const list = Array.isArray(data) ? data : [];
+      if (!isSuperAdmin && effectiveSchool) {
+        const normTarget = effectiveSchool.toLowerCase().trim();
+        setSessions(list.filter(s => {
+          const stSchool = (s.student_school || s.school || '').toLowerCase().trim();
+          const instSchool = (s.instructor_school || '').toLowerCase().trim();
+          return !stSchool || stSchool === normTarget || instSchool === normTarget;
+        }));
+      } else {
+        setSessions(list);
+      }
+    } catch (err) {
+      console.error('Error fetching sessions:', err);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -2291,20 +2316,28 @@ const Sessions = () => {
       .then(data => { if (Array.isArray(data)) setAllInstructorsList(data); })
       .catch(() => { });
 
-    // Always fetch student records so loggedInStudent can be resolved immediately
-    const stUrl = (isSuperAdmin || isStudent)
-      ? `${API}/api/students?school=all`
-      : (effectiveSchool ? `${API}/api/students?school=${encodeURIComponent(effectiveSchool)}` : `${API}/api/students?school=all`);
+    // Strict isolation: students only fetch their own record; non-superadmin never queries school=all
+    let stUrl = `${API}/api/students?school=none`;
+    if (isStudent) {
+      if (currentUser?.email) {
+        stUrl = `${API}/api/students?email=${encodeURIComponent(currentUser.email.trim().toLowerCase())}`;
+      } else if (currentUser?.student_id) {
+        stUrl = `${API}/api/students/${encodeURIComponent(currentUser.student_id)}`;
+      }
+    } else if (isSuperAdmin) {
+      stUrl = `${API}/api/students?school=all`;
+    } else if (effectiveSchool) {
+      stUrl = `${API}/api/students?school=${encodeURIComponent(effectiveSchool)}`;
+    }
     fetch(stUrl)
       .then(r => r.json())
       .then(data => {
-        if (Array.isArray(data)) {
-          if (!isSuperAdmin && !isStudent && effectiveSchool) {
-            const normTarget = effectiveSchool.toLowerCase().trim();
-            setAllStudentsList(data.filter(s => (s.school || '').toLowerCase().trim() === normTarget));
-          } else {
-            setAllStudentsList(data);
-          }
+        const list = Array.isArray(data) ? data : (data && data.id ? [data] : []);
+        if (!isSuperAdmin && !isStudent && effectiveSchool) {
+          const normTarget = effectiveSchool.toLowerCase().trim();
+          setAllStudentsList(list.filter(s => (s.school || '').toLowerCase().trim() === normTarget));
+        } else {
+          setAllStudentsList(list);
         }
       })
       .catch(() => { });

@@ -203,6 +203,11 @@ const InstructorManagement = () => {
   const [sessionRecordToDate, setSessionRecordToDate] = useState('');
 
   const fetchSessionRecords = () => {
+    if (!isSuperAdmin && !currentSchool) {
+      setAllSessions([]);
+      setSessionRecordLoading(false);
+      return;
+    }
     setSessionRecordLoading(true);
     const url = (!isSuperAdmin && currentSchool)
       ? `${API}/api/sessions?school=${encodeURIComponent(currentSchool)}`
@@ -239,6 +244,11 @@ const InstructorManagement = () => {
   const [selectedCalendarDate, setSelectedCalendarDate] = useState(null);
 
   const fetchLeaveRequests = () => {
+    if (!isSuperAdmin && !currentSchool) {
+      setLeaveRequests([]);
+      setLeaveLoading(false);
+      return;
+    }
     setLeaveLoading(true);
     const url = (!isSuperAdmin && currentSchool)
       ? `${API}/api/leave-requests?school=${encodeURIComponent(currentSchool)}`
@@ -675,7 +685,7 @@ const InstructorManagement = () => {
   const fetchInstructors = () => {
     const url = (!isSuperAdmin && currentSchool)
       ? `${API}/api/instructors?school=${encodeURIComponent(currentSchool)}`
-      : `${API}/api/instructors`;
+      : (isSuperAdmin ? `${API}/api/instructors` : `${API}/api/instructors?school=none`);
 
     fetch(url)
       .then(r => {
@@ -694,7 +704,7 @@ const InstructorManagement = () => {
 
     const stUrl = (!isSuperAdmin && currentSchool)
       ? `${API}/api/students?school=${encodeURIComponent(currentSchool)}`
-      : `${API}/api/students`;
+      : (isSuperAdmin ? `${API}/api/students?school=all` : `${API}/api/students?school=none`);
     fetch(stUrl)
       .then(r => r.json())
       .then(data => {
@@ -706,15 +716,17 @@ const InstructorManagement = () => {
 
     const sessUrl = (!isSuperAdmin && currentSchool)
       ? `${API}/api/sessions?school=${encodeURIComponent(currentSchool)}`
-      : `${API}/api/sessions`;
-    fetch(sessUrl)
-      .then(r => r.json())
-      .then(data => {
-        if (Array.isArray(data)) {
-          setAllSessions(data);
-        }
-      })
-      .catch(() => { });
+      : (isSuperAdmin ? `${API}/api/sessions` : '');
+    if (sessUrl) {
+      fetch(sessUrl)
+        .then(r => r.json())
+        .then(data => {
+          if (Array.isArray(data)) {
+            setAllSessions(data);
+          }
+        })
+        .catch(() => { });
+    }
   };
 
   useEffect(() => {

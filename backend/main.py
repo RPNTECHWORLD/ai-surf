@@ -3221,6 +3221,7 @@ def purge_pending_account(data: PurgePendingAccountRequest, db: OrmSession = Dep
 class VerifyOtpRequest(BaseModel):
     email: str
     otp: str
+    purpose: Optional[str] = "login"
     role: Optional[str] = "athlete"
     name: Optional[str] = ""
 
@@ -9358,6 +9359,23 @@ async def reject_school_upi_booking(ref: str, request: Request, db: OrmSession =
     db.commit()
     db.refresh(b)
     return {"status": "rejected", "booking": _serialize_public_booking(b)}
+
+
+@app.get("/api/students/{student_id}/public-bookings")
+def get_student_public_bookings(student_id: int, db: OrmSession = Depends(get_db)):
+    st = db.query(Student).filter(Student.id == student_id).first()
+    q = db.query(PublicBooking)
+    if st and st.email:
+        q = q.filter(
+            or_(
+                PublicBooking.student_id == student_id,
+                func.lower(PublicBooking.customer_email) == st.email.strip().lower(),
+            )
+        )
+    else:
+        q = q.filter(PublicBooking.student_id == student_id)
+    rows = q.order_by(PublicBooking.created_at.desc()).all()
+    return {"bookings": [_serialize_public_booking(b) for b in rows]}
 
 
 

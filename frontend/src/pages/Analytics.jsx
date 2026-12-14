@@ -303,15 +303,20 @@ const Analytics = () => {
     }
     const qStr = queryParams.toString() ? `?${queryParams.toString()}` : '';
 
+    const isSuperAdmin = userRole === 'superadmin' || (activeSchool || '').toLowerCase().trim() === 'super admin';
     const stdSchoolParam = (activeSchool && activeSchool.toLowerCase() !== 'super admin' && activeSchool.toLowerCase() !== 'all')
       ? `?school=${encodeURIComponent(activeSchool)}`
-      : '?school=all';
+      : (isSuperAdmin ? '?school=all' : '?school=none');
+
+    const sessPromise = (qStr || isSuperAdmin)
+      ? fetch(`${API}/api/sessions${qStr}`).then(r => r.json()).catch(() => [])
+      : Promise.resolve([]);
 
     Promise.all([
       fetch(`${API}/api/analytics/badges${qStr}`).then(r => r.json()).catch(() => []),
       fetch(`${API}/api/analytics/students${qStr}`).then(r => r.json()).catch(() => []),
       fetch(`${API}/api/students${stdSchoolParam}`).then(r => r.json()).catch(() => []),
-      fetch(`${API}/api/sessions`).then(r => r.json()).catch(() => []),
+      sessPromise,
     ])
       .then(([badges, studs, stdsList, sessList]) => {
         if (Array.isArray(badges)) setBadgeStats(badges);

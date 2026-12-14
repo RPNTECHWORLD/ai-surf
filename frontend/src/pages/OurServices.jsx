@@ -7273,14 +7273,79 @@ const OurServices = () => {
                     </div>
 
                     <div>
-                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Cover Image URL (Optional)</label>
-                      <input
-                        type="text"
-                        value={serviceForm.coverUrl}
-                        onChange={(e) => setServiceForm(prev => ({ ...prev, coverUrl: e.target.value }))}
-                        placeholder="Leave blank to use your academy poster photo"
-                        style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
-                      />
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Cover Photo (Optional)</label>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '12px', borderRadius: '10px', border: '1px solid #CBD5E1', background: '#F8FAFC' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                          <label
+                            style={{
+                              padding: '8px 14px',
+                              borderRadius: '8px',
+                              background: '#0D9488',
+                              color: '#FFFFFF',
+                              fontSize: '12.5px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                            }}
+                          >
+                            📷 Upload Photo
+                            <input
+                              type="file"
+                              accept="image/*"
+                              style={{ display: 'none' }}
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                if (!file) return;
+                                try {
+                                  const fd = new FormData();
+                                  fd.append('file', file);
+                                  const res = await fetch(`${API}/api/upload`, { method: 'POST', body: fd });
+                                  if (res.ok) {
+                                    const data = await res.json();
+                                    const url = data?.url || data?.file_url || '';
+                                    if (url) {
+                                      setServiceForm(prev => ({ ...prev, coverUrl: url }));
+                                      return;
+                                    }
+                                  }
+                                } catch {}
+                                const reader = new FileReader();
+                                reader.onload = () => {
+                                  if (typeof reader.result === 'string') {
+                                    setServiceForm(prev => ({ ...prev, coverUrl: reader.result }));
+                                  }
+                                };
+                                reader.readAsDataURL(file);
+                              }}
+                            />
+                          </label>
+                          <input
+                            type="text"
+                            value={serviceForm.coverUrl}
+                            onChange={(e) => setServiceForm(prev => ({ ...prev, coverUrl: e.target.value }))}
+                            placeholder="Or paste image URL (leave blank to use academy poster)"
+                            style={{ flex: 1, minWidth: '180px', padding: '8px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                          />
+                          {serviceForm.coverUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setServiceForm(prev => ({ ...prev, coverUrl: '' }))}
+                              style={{ padding: '7px 10px', borderRadius: '8px', border: '1px solid #FECACA', background: '#FEF2F2', color: '#DC2626', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                        {serviceForm.coverUrl && (
+                          <img
+                            src={serviceForm.coverUrl}
+                            alt="Service Cover Preview"
+                            style={{ width: '100%', maxHeight: '160px', objectFit: 'cover', borderRadius: '8px', border: '1px solid #E2E8F0' }}
+                          />
+                        )}
+                      </div>
                     </div>
                   </>
                 )}

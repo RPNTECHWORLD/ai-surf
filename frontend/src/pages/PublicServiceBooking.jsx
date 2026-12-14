@@ -18,6 +18,9 @@ const normalizeServiceType = (svc) => {
   if (raw.includes('rent') || raw.includes('gear') || raw.includes('board') || raw.includes('equipment')) {
     return 'Rental';
   }
+  if (raw.includes('stay') || raw.includes('lodge') || raw.includes('room') || raw.includes('accommodation')) {
+    return 'Stay';
+  }
   if (raw.includes('add') || raw.includes('extra') || raw.includes('recovery') || raw.includes('ice')) {
     return 'Add-ons';
   }
@@ -58,7 +61,7 @@ const buildNextDays = (startOffset = 0, count = 7) => {
   return days;
 };
 
-const getTimeSlotsForService = (svc, schoolSlots = []) => {
+const getTimeSlotsForService = (svc, schoolSlots = [], targetWeekday = '') => {
   if (Array.isArray(svc?.time_slots) && svc.time_slots.length > 0) {
     return svc.time_slots.map((slot, idx) => ({
       id: `slot-${idx}`,
@@ -69,7 +72,10 @@ const getTimeSlotsForService = (svc, schoolSlots = []) => {
     return [{ id: 'slot-0', label: `${svc.serving_window}` }];
   }
   if (Array.isArray(schoolSlots) && schoolSlots.length > 0) {
-    return schoolSlots.map((slot, idx) => ({
+    const filtered = targetWeekday
+      ? schoolSlots.filter((slot) => !Array.isArray(slot.days) || slot.days.length === 0 || slot.days.includes(targetWeekday))
+      : schoolSlots;
+    return filtered.map((slot, idx) => ({
       id: `slot-${idx}`,
       label: `${slot.time || slot.startTime || ''}${slot.duration ? ` (${slot.duration}m)` : ''}`,
     }));
@@ -105,6 +111,7 @@ export default function PublicServiceBooking() {
     level: 'Beginner',
     swimmingAbility: 'Swimmer',
     stance: 'regular',
+    startDate: '',
     courseDuration: '1 Day Course',
     customCourseDuration: '',
     password: '',
@@ -141,6 +148,10 @@ export default function PublicServiceBooking() {
   const [upiUtr, setUpiUtr] = useState('');
   const [upiProofUrl, setUpiProofUrl] = useState('');
   const [upiCopied, setUpiCopied] = useState(false);
+  const [bookingPackageMode, setBookingPackageMode] = useState('surf_only'); // 'surf_only' | 'stay_surf'
+  const [selectedStayServiceId, setSelectedStayServiceId] = useState('');
+  const [selectedStayRoomName, setSelectedStayRoomName] = useState('');
+  const [stayNights, setStayNights] = useState(1);
 
   useEffect(() => {
     setParticipantList((prev) => {
@@ -288,30 +299,92 @@ export default function PublicServiceBooking() {
     };
   }, [schoolSlug, serviceSlug]);
 
+  useEffect(() => {
+    if (!school?.id || !selectedDateIso) return;
+    let active = true;
+    fetch(
+      `${API}/api/session-slots?school_id=${school.id}&school_name=${encodeURIComponent(school.name)}&date=${encodeURIComponent(selectedDateIso)}`
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .then((slotsData) => {
+        if (active && Array.isArray(slotsData?.slots)) {
+          setSchoolSlots(slotsData.slots.filter((s) => s.active !== false));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [school?.id, school?.name, selectedDateIso]);
+
   const primaryService = useMemo(() => {
     if (!services.length) return null;
     const found = services.find((s) => getServiceSlug(s) === slugify(serviceSlug || ''));
     return found || services[0];
   }, [services, serviceSlug]);
 
+  const stayServices = useMemo(() => {
+    return services.filter((s) => {
+      if (normalizeServiceType(s) !== 'Stay') return false;
+      const vis = String(s.visibility || '').trim().toLowerCase();
+      return vis !== 'unlisted' && vis !== 'draft';
+    });
+  }, [services]);
+
+  const hasStayOfferings = Boolean(primaryService && stayServices.length > 0 && normalizeServiceType(primaryService) !== 'Stay');
+
+  const activeStayService = useMemo(() => {
+    if (!stayServices.length) return null;
+    return stayServices.find((s) => String(s.id || getServiceSlug(s)) === String(selectedStayServiceId)) || stayServices[0];
+  }, [stayServices, selectedStayServiceId]);
+
+  const activeStayRooms = useMemo(() => {
+    const rooms = Array.isArray(activeStayService?.stayRooms) ? activeStayService.stayRooms : [];
+    return rooms.filter((r) => r.available !== false);
+  }, [activeStayService]);
+
+  const activeStayRoom = useMemo(() => {
+    if (!activeStayRooms.length) return null;
+    return activeStayRooms.find((r) => r.name === selectedStayRoomName) || activeStayRooms[0];
+  }, [activeStayRooms, selectedStayRoomName]);
+
+  const stayUnitPrice = parsePriceNumber(activeStayRoom?.price) || parsePriceNumber(activeStayService?.price);
+  const stayAddonItem = useMemo(() => {
+    if (!hasStayOfferings || bookingPackageMode !== 'stay_surf' || !activeStayService) return null;
+    const roomLabel = activeStayRoom ? `${activeStayRoom.name}${activeStayRoom.roomType ? ` (${activeStayRoom.roomType})` : ''}` : '';
+    return {
+      key: `stay-${activeStayService.id || getServiceSlug(activeStayService)}`,
+      svc: activeStayService,
+      type: 'Stay',
+      name: roomLabel ? `${getServiceName(activeStayService)} · ${roomLabel}` : getServiceName(activeStayService),
+      unitPrice: stayUnitPrice,
+      qty: stayNights,
+      total: stayUnitPrice * stayNights,
+    };
+  }, [hasStayOfferings, bookingPackageMode, activeStayService, activeStayRoom, stayUnitPrice, stayNights]);
+
   const extraServices = useMemo(() => {
     if (!primaryService) return [];
     const primarySlug = getServiceSlug(primaryService);
-    return services.filter((s, idx) => getServiceSlug(s) !== primarySlug || services.indexOf(primaryService) !== idx);
-  }, [services, primaryService]);
+    return services.filter((s, idx) => {
+      if (getServiceSlug(s) === primarySlug && services.indexOf(primaryService) === idx) return false;
+      if (hasStayOfferings && normalizeServiceType(s) === 'Stay') return false;
+      return true;
+    });
+  }, [services, primaryService, hasStayOfferings]);
 
   const selectedDayObj = useMemo(() => {
     return days.find((d) => d.iso === selectedDateIso) || days[0];
   }, [days, selectedDateIso]);
 
-  const timeSlots = useMemo(() => getTimeSlotsForService(primaryService, schoolSlots), [primaryService, schoolSlots]);
+  const timeSlots = useMemo(() => getTimeSlotsForService(primaryService, schoolSlots, selectedDayObj?.weekday), [primaryService, schoolSlots, selectedDayObj?.weekday]);
   const activeSlot = timeSlots.find((s) => s.id === selectedSlotId) || timeSlots[0] || null;
 
   const primaryPrice = parsePriceNumber(primaryService?.price);
   const primaryTotal = primaryPrice * participants;
 
   const chosenExtraItems = useMemo(() => {
-    return extraServices
+    const extrasList = extraServices
       .map((svc, idx) => {
         const key = svc.id || `${getServiceSlug(svc)}-${idx}`;
         if (!selectedExtras[key]) return null;
@@ -327,7 +400,8 @@ export default function PublicServiceBooking() {
         };
       })
       .filter(Boolean);
-  }, [extraServices, selectedExtras, participants]);
+    return stayAddonItem ? [stayAddonItem, ...extrasList] : extrasList;
+  }, [extraServices, selectedExtras, participants, stayAddonItem]);
 
   const grandTotal = primaryTotal + chosenExtraItems.reduce((sum, item) => sum + item.total, 0);
 
@@ -404,6 +478,7 @@ export default function PublicServiceBooking() {
         body: JSON.stringify({
           email: cleanEmail,
           otp: emailOtpInput.trim(),
+          purpose: 'signup',
           role: 'athlete',
           name: `${guestForm.firstName} ${guestForm.lastName}`.trim(),
         }),
@@ -427,11 +502,6 @@ export default function PublicServiceBooking() {
     e.preventDefault();
     if (!school || !primaryService || !agreedTerms) return;
     setCheckoutError('');
-
-    if (!emailVerified) {
-      setCheckoutError('Please verify your email with the OTP code before proceeding to payment.');
-      return;
-    }
 
     const phoneDigits = guestForm.phone.replace(/\D/g, '');
     if (phoneDigits.length < 10) {
@@ -511,6 +581,12 @@ export default function PublicServiceBooking() {
       }
     } catch {
       // ignore check error and proceed
+    }
+
+    if (!existingAuthData && !emailVerified) {
+      setCheckoutError('Please verify your email with the OTP code before proceeding to payment.');
+      setIsSubmittingCheckout(false);
+      return;
     }
 
     // Branch A: Direct UPI / QR Manual Verification Flow (ONLY when Razorpay is not configured)
@@ -1012,6 +1088,108 @@ export default function PublicServiceBooking() {
                   </p>
                 </div>
 
+                {/* Surf Only vs Stay + Surf selector (shown ONLY if school has Stay configured) */}
+                {hasStayOfferings && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '14px', borderRadius: '12px', background: '#F8FAFC', border: '1px solid #E2E8F0' }}>
+                    <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#0F766E', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                      Choose package
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                      <button
+                        type="button"
+                        onClick={() => setBookingPackageMode('surf_only')}
+                        style={{
+                          padding: '11px 14px',
+                          borderRadius: '10px',
+                          border: bookingPackageMode === 'surf_only' ? '1.5px solid #0F766E' : '1px solid #CBD5E1',
+                          background: bookingPackageMode === 'surf_only' ? '#0F766E' : '#FFFFFF',
+                          color: bookingPackageMode === 'surf_only' ? '#FFFFFF' : '#0F172A',
+                          fontSize: '13.5px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        🏄 Surf Only
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBookingPackageMode('stay_surf')}
+                        style={{
+                          padding: '11px 14px',
+                          borderRadius: '10px',
+                          border: bookingPackageMode === 'stay_surf' ? '1.5px solid #BE185D' : '1px solid #CBD5E1',
+                          background: bookingPackageMode === 'stay_surf' ? '#BE185D' : '#FFFFFF',
+                          color: bookingPackageMode === 'stay_surf' ? '#FFFFFF' : '#0F172A',
+                          fontSize: '13.5px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        🛏️ Stay + Surf
+                      </button>
+                    </div>
+
+                    {bookingPackageMode === 'stay_surf' && activeStayService && (
+                      <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 0.8fr', gap: '10px', paddingTop: '4px' }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                            Select Stay / Room
+                          </label>
+                          <select
+                            value={activeStayService.id || getServiceSlug(activeStayService)}
+                            onChange={(e) => {
+                              setSelectedStayServiceId(e.target.value);
+                              setSelectedStayRoomName('');
+                            }}
+                            style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF' }}
+                          >
+                            {stayServices.map((st, idx) => (
+                              <option key={st.id || idx} value={st.id || getServiceSlug(st)}>
+                                {getServiceName(st)} · ₹{parsePriceNumber(st.price)}/{st.unit || 'night'}
+                              </option>
+                            ))}
+                          </select>
+                          {activeStayRooms.length > 0 && (
+                            <select
+                              value={activeStayRoom?.name || ''}
+                              onChange={(e) => setSelectedStayRoomName(e.target.value)}
+                              style={{ width: '100%', marginTop: '6px', padding: '8px 10px', borderRadius: '8px', border: '1px solid #FBCFE8', fontSize: '12.5px', background: '#FDF2F8', color: '#9D174D', fontWeight: 600 }}
+                            >
+                              {activeStayRooms.map((rm, rIdx) => (
+                                <option key={rm.id || rIdx} value={rm.name}>
+                                  {rm.name} ({rm.roomType || 'Room'} · Max {rm.guests || 2} guests)
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                            Nights
+                          </label>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', border: '1px solid #CBD5E1', borderRadius: '8px', background: '#FFFFFF', padding: '6px 10px' }}>
+                            <button
+                              type="button"
+                              onClick={() => setStayNights((n) => Math.max(1, n - 1))}
+                              style={{ border: 'none', background: 'none', fontSize: '16px', fontWeight: 700, cursor: 'pointer', color: '#0F172A' }}
+                            >
+                              −
+                            </button>
+                            <span style={{ fontSize: '13px', fontWeight: 700 }}>{stayNights}</span>
+                            <button
+                              type="button"
+                              onClick={() => setStayNights((n) => n + 1)}
+                              style={{ border: 'none', background: 'none', fontSize: '16px', fontWeight: 700, cursor: 'pointer', color: '#0F172A' }}
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Month & Timezone Header */}
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', paddingTop: '4px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -1437,7 +1615,7 @@ export default function PublicServiceBooking() {
                       <option value="Non-Swimmer">Non-Swimmer</option>
                     </select>
                   </div>
-                  <div style={{ gridColumn: '1 / -1' }}>
+                  <div>
                     <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Surf Stance</label>
                     <select
                       value={guestForm.stance}
@@ -1447,6 +1625,20 @@ export default function PublicServiceBooking() {
                       <option value="regular">Regular (Left foot forward)</option>
                       <option value="goofy">Goofy (Right foot forward)</option>
                     </select>
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Start Date *</label>
+                    <input
+                      type="date"
+                      required
+                      value={guestForm.startDate || selectedDayObj.iso}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setGuestForm({ ...guestForm, startDate: val });
+                        if (val) setSelectedDateIso(val);
+                      }}
+                      style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
+                    />
                   </div>
                   <div>
                     <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Password *</label>

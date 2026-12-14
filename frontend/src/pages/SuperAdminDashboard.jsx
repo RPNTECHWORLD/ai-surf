@@ -135,6 +135,8 @@ const SuperAdminDashboard = () => {
   // New Admin States
   const [studentsList, setStudentsList] = useState([]);
   const [studentSearch, setStudentSearch] = useState('');
+  const [studentPage, setStudentPage] = useState(1);
+  const STUDENTS_PER_PAGE = 50;
   const studentSearchInputRef = useRef(null);
   const [selectedStudentIds, setSelectedStudentIds] = useState([]);
   const [isStudentSelectMode, setIsStudentSelectMode] = useState(false);
@@ -402,12 +404,11 @@ const SuperAdminDashboard = () => {
       `Are you sure you want to delete student "${name}"?`,
       async () => {
         closeConfirm();
-        try {
-          await fetch(`${API}/api/superadmin/users/${id}`, { method: 'DELETE' });
-          await fetch(`${API}/api/students/${id}`, { method: 'DELETE' });
-        } catch (err) {}
         setStudentsList(prev => prev.filter(s => s.id !== id && s.id != id));
         setSuccessMsg(`Student "${name}" deleted.`);
+        try {
+          await fetch(`${API}/api/students/${id}`, { method: 'DELETE' });
+        } catch (err) {}
       }
     );
   };
@@ -1269,6 +1270,41 @@ const SuperAdminDashboard = () => {
                       </tbody>
                     </table>
                   </div>
+
+                  {filteredStudents.length > STUDENTS_PER_PAGE && (() => {
+                    const totalPages = Math.max(1, Math.ceil(filteredStudents.length / STUDENTS_PER_PAGE));
+                    const safePage = Math.min(studentPage, totalPages);
+                    const startIdx = (safePage - 1) * STUDENTS_PER_PAGE + 1;
+                    const endIdx = Math.min(filteredStudents.length, safePage * STUDENTS_PER_PAGE);
+                    return (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', padding: '14px 20px', borderTop: '1px solid #E2E8F0', background: '#F8FAFC' }}>
+                        <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#475569' }}>
+                          Showing {startIdx}–{endIdx} of {filteredStudents.length} students
+                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <button
+                            type="button"
+                            disabled={safePage <= 1}
+                            onClick={() => setStudentPage(p => Math.max(1, p - 1))}
+                            style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: safePage <= 1 ? '#CBD5E1' : '#0F172A', fontSize: '12.5px', fontWeight: 700, cursor: safePage <= 1 ? 'default' : 'pointer' }}
+                          >
+                            ← Prev
+                          </button>
+                          <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#0F172A' }}>
+                            Page {safePage} / {totalPages}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={safePage >= totalPages}
+                            onClick={() => setStudentPage(p => Math.min(totalPages, p + 1))}
+                            style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: safePage >= totalPages ? '#CBD5E1' : '#0F172A', fontSize: '12.5px', fontWeight: 700, cursor: safePage >= totalPages ? 'default' : 'pointer' }}
+                          >
+                            Next →
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             )}
@@ -1632,7 +1668,9 @@ const SuperAdminDashboard = () => {
                         </tr>
                       </thead>
                       <tbody>
-                        {filteredStudents.map((st) => (
+                        {filteredStudents
+                          .slice((studentPage - 1) * STUDENTS_PER_PAGE, studentPage * STUDENTS_PER_PAGE)
+                          .map((st) => (
                           <tr key={st.id} style={{ background: selectedStudentIds.includes(st.id) ? 'rgba(2, 132, 199, 0.05)' : 'transparent' }}>
                             {isStudentSelectMode && (
                               <td style={{ textAlign: 'center' }}>
@@ -1726,6 +1764,41 @@ const SuperAdminDashboard = () => {
                       </tbody>
                     </table>
                   </div>
+
+                  {filteredStudents.length > STUDENTS_PER_PAGE && (() => {
+                    const totalPages = Math.max(1, Math.ceil(filteredStudents.length / STUDENTS_PER_PAGE));
+                    const safePage = Math.min(studentPage, totalPages);
+                    const startIdx = (safePage - 1) * STUDENTS_PER_PAGE + 1;
+                    const endIdx = Math.min(filteredStudents.length, safePage * STUDENTS_PER_PAGE);
+                    return (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', padding: '14px 20px', borderTop: '1px solid #E2E8F0', background: '#F8FAFC' }}>
+                        <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#475569' }}>
+                          Showing {startIdx}–{endIdx} of {filteredStudents.length} students
+                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <button
+                            type="button"
+                            disabled={safePage <= 1}
+                            onClick={() => setStudentPage(p => Math.max(1, p - 1))}
+                            style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: safePage <= 1 ? '#CBD5E1' : '#0F172A', fontSize: '12.5px', fontWeight: 700, cursor: safePage <= 1 ? 'default' : 'pointer' }}
+                          >
+                            ← Prev
+                          </button>
+                          <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#0F172A' }}>
+                            Page {safePage} / {totalPages}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={safePage >= totalPages}
+                            onClick={() => setStudentPage(p => Math.min(totalPages, p + 1))}
+                            style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: safePage >= totalPages ? '#CBD5E1' : '#0F172A', fontSize: '12.5px', fontWeight: 700, cursor: safePage >= totalPages ? 'default' : 'pointer' }}
+                          >
+                            Next →
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             )}
@@ -1977,6 +2050,41 @@ const SuperAdminDashboard = () => {
                       </tbody>
                     </table>
                   </div>
+
+                  {filteredStudents.length > STUDENTS_PER_PAGE && (() => {
+                    const totalPages = Math.max(1, Math.ceil(filteredStudents.length / STUDENTS_PER_PAGE));
+                    const safePage = Math.min(studentPage, totalPages);
+                    const startIdx = (safePage - 1) * STUDENTS_PER_PAGE + 1;
+                    const endIdx = Math.min(filteredStudents.length, safePage * STUDENTS_PER_PAGE);
+                    return (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', padding: '14px 20px', borderTop: '1px solid #E2E8F0', background: '#F8FAFC' }}>
+                        <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#475569' }}>
+                          Showing {startIdx}–{endIdx} of {filteredStudents.length} students
+                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <button
+                            type="button"
+                            disabled={safePage <= 1}
+                            onClick={() => setStudentPage(p => Math.max(1, p - 1))}
+                            style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: safePage <= 1 ? '#CBD5E1' : '#0F172A', fontSize: '12.5px', fontWeight: 700, cursor: safePage <= 1 ? 'default' : 'pointer' }}
+                          >
+                            ← Prev
+                          </button>
+                          <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#0F172A' }}>
+                            Page {safePage} / {totalPages}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={safePage >= totalPages}
+                            onClick={() => setStudentPage(p => Math.min(totalPages, p + 1))}
+                            style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: safePage >= totalPages ? '#CBD5E1' : '#0F172A', fontSize: '12.5px', fontWeight: 700, cursor: safePage >= totalPages ? 'default' : 'pointer' }}
+                          >
+                            Next →
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             )}
@@ -2144,6 +2252,41 @@ const SuperAdminDashboard = () => {
                       </tbody>
                     </table>
                   </div>
+
+                  {filteredStudents.length > STUDENTS_PER_PAGE && (() => {
+                    const totalPages = Math.max(1, Math.ceil(filteredStudents.length / STUDENTS_PER_PAGE));
+                    const safePage = Math.min(studentPage, totalPages);
+                    const startIdx = (safePage - 1) * STUDENTS_PER_PAGE + 1;
+                    const endIdx = Math.min(filteredStudents.length, safePage * STUDENTS_PER_PAGE);
+                    return (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', padding: '14px 20px', borderTop: '1px solid #E2E8F0', background: '#F8FAFC' }}>
+                        <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#475569' }}>
+                          Showing {startIdx}–{endIdx} of {filteredStudents.length} students
+                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <button
+                            type="button"
+                            disabled={safePage <= 1}
+                            onClick={() => setStudentPage(p => Math.max(1, p - 1))}
+                            style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: safePage <= 1 ? '#CBD5E1' : '#0F172A', fontSize: '12.5px', fontWeight: 700, cursor: safePage <= 1 ? 'default' : 'pointer' }}
+                          >
+                            ← Prev
+                          </button>
+                          <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#0F172A' }}>
+                            Page {safePage} / {totalPages}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={safePage >= totalPages}
+                            onClick={() => setStudentPage(p => Math.min(totalPages, p + 1))}
+                            style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: safePage >= totalPages ? '#CBD5E1' : '#0F172A', fontSize: '12.5px', fontWeight: 700, cursor: safePage >= totalPages ? 'default' : 'pointer' }}
+                          >
+                            Next →
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             )}
@@ -2217,6 +2360,41 @@ const SuperAdminDashboard = () => {
                       </tbody>
                     </table>
                   </div>
+
+                  {filteredStudents.length > STUDENTS_PER_PAGE && (() => {
+                    const totalPages = Math.max(1, Math.ceil(filteredStudents.length / STUDENTS_PER_PAGE));
+                    const safePage = Math.min(studentPage, totalPages);
+                    const startIdx = (safePage - 1) * STUDENTS_PER_PAGE + 1;
+                    const endIdx = Math.min(filteredStudents.length, safePage * STUDENTS_PER_PAGE);
+                    return (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', padding: '14px 20px', borderTop: '1px solid #E2E8F0', background: '#F8FAFC' }}>
+                        <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#475569' }}>
+                          Showing {startIdx}–{endIdx} of {filteredStudents.length} students
+                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <button
+                            type="button"
+                            disabled={safePage <= 1}
+                            onClick={() => setStudentPage(p => Math.max(1, p - 1))}
+                            style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: safePage <= 1 ? '#CBD5E1' : '#0F172A', fontSize: '12.5px', fontWeight: 700, cursor: safePage <= 1 ? 'default' : 'pointer' }}
+                          >
+                            ← Prev
+                          </button>
+                          <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#0F172A' }}>
+                            Page {safePage} / {totalPages}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={safePage >= totalPages}
+                            onClick={() => setStudentPage(p => Math.min(totalPages, p + 1))}
+                            style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: safePage >= totalPages ? '#CBD5E1' : '#0F172A', fontSize: '12.5px', fontWeight: 700, cursor: safePage >= totalPages ? 'default' : 'pointer' }}
+                          >
+                            Next →
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             )}

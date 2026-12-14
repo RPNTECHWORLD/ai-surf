@@ -292,7 +292,11 @@ export default function UserProfileMenu({ user, school, onLogout }) {
     const u = localUser || user;
     if (u && (u.role === 'coach' || u.role === 'head_coach')) {
       const cId = u.instructor_id || u.id;
-      const url = cId ? `${API}/api/instructors/${cId}` : `${API}/api/instructors`;
+      const uSch = u.school || u.school_name || '';
+      const url = cId
+        ? `${API}/api/instructors/${cId}`
+        : (uSch ? `${API}/api/instructors?school=${encodeURIComponent(uSch)}` : '');
+      if (!url) return;
       fetch(url)
         .then(r => r.json())
         .then(data => {
@@ -552,14 +556,16 @@ export default function UserProfileMenu({ user, school, onLogout }) {
       if (cached) setPosterUrl(cached);
 
       const res = await fetch(`${API}/api/schools/poster?school=${encodeURIComponent(schName)}`);
-      fetch(schName ? `${API}/api/sessions?school=${encodeURIComponent(schName)}` : `${API}/api/sessions`)
-        .then(r => (r.ok ? r.json() : []))
-        .then(sessData => {
-          if (Array.isArray(sessData)) {
-            setPosterAnalytics(computePosterCoachAnalytics(sessData));
-          }
-        })
-        .catch(() => {});
+      if (schName) {
+        fetch(`${API}/api/sessions?school=${encodeURIComponent(schName)}`)
+          .then(r => (r.ok ? r.json() : []))
+          .then(sessData => {
+            if (Array.isArray(sessData)) {
+              setPosterAnalytics(computePosterCoachAnalytics(sessData));
+            }
+          })
+          .catch(() => {});
+      }
       if (res.ok) {
         const data = await res.json();
         if (data.poster_url) {
@@ -799,7 +805,9 @@ export default function UserProfileMenu({ user, school, onLogout }) {
             }
             if (!found) {
               try {
-                const r = await fetch(`${API}/api/instructors`);
+                const uSch = u?.school || u?.school_name || '';
+                if (!uSch) return null;
+                const r = await fetch(`${API}/api/instructors?school=${encodeURIComponent(uSch)}`);
                 if (r.ok) {
                   const list = await r.json();
                   if (Array.isArray(list)) {

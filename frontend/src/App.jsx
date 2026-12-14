@@ -24,12 +24,26 @@ import PublicServiceBooking from './pages/PublicServiceBooking';
 import PublicManageBooking from './pages/PublicManageBooking';
 import BookingsPage from './pages/BookingsPage';
 import FinancePage from './pages/FinancePage';
+import StudentFinance from './pages/StudentFinance';
 import JudgeScoring from './pages/JudgeScoring';
 import StudentPortal from './pages/StudentPortal';
 import CoachPortal from './pages/CoachPortal';
 import JoinJudge from './pages/JoinJudge';
 import JudgeLogin from './components/aquaticx/JudgeLogin';
 import JudgeDashboard from './components/aquaticx/JudgeDashboard';
+
+const FinanceRoute = () => {
+  try {
+    const u = JSON.parse(sessionStorage.getItem('user') || localStorage.getItem('user') || '{}');
+    const r = (u?.role || '').toLowerCase().trim();
+    if (r === 'athlete' || r === 'student' || r === 'user') {
+      return <StudentFinance />;
+    }
+  } catch {
+    // fallback to FinancePage
+  }
+  return <FinancePage />;
+};
 
 const PrivateRoute = ({ children }) => {
   const token = sessionStorage.getItem('token') || localStorage.getItem('token');
@@ -85,7 +99,7 @@ function App() {
         <Route path="/our-services" element={<Navigate to="/services" replace />} />
         <Route path="/bookings" element={<PrivateRoute><BookingsPage /></PrivateRoute>} />
         <Route path="/bookings/:bookingRef" element={<PrivateRoute><BookingsPage /></PrivateRoute>} />
-        <Route path="/finance" element={<PrivateRoute><FinancePage /></PrivateRoute>} />
+        <Route path="/finance" element={<PrivateRoute><FinanceRoute /></PrivateRoute>} />
         <Route path="/analysis" element={<PrivateRoute><VideoAnalysis /></PrivateRoute>} />
         <Route path="/sessions/report" element={<PrivateRoute><CoachingReport /></PrivateRoute>} />
         <Route path="/athlete-intelligence" element={<PrivateRoute><AthleteIntelligence /></PrivateRoute>} />

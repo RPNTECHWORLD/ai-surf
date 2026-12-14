@@ -191,30 +191,59 @@ const AthleteIntelligence = () => {
   };
 
   const fetchStudents = () => {
-    let url = `${API}/api/students`;
-    if (!isSuperAdmin && effectiveSchool) {
-      url += `?school=${encodeURIComponent(effectiveSchool)}`;
-      if (currentCoachId) {
+    let url = '';
+    if (isStudent) {
+      if (currentUser?.email) {
+        url = `${API}/api/students?email=${encodeURIComponent(currentUser.email.trim().toLowerCase())}`;
+      } else if (currentUser?.student_id || currentUser?.id) {
+        url = `${API}/api/students/${encodeURIComponent(currentUser.student_id || currentUser.id)}`;
+      } else {
+        setStudents([]);
+        return;
+      }
+    } else if (isSuperAdmin) {
+      url = `${API}/api/students?school=all`;
+    } else if (effectiveSchool) {
+      url = `${API}/api/students?school=${encodeURIComponent(effectiveSchool)}`;
+      if (isCoach && currentCoachId) {
         url += `&instructor_id=${encodeURIComponent(currentCoachId)}`;
       }
+    } else {
+      setStudents([]);
+      return;
     }
     fetch(url)
       .then(res => res.json())
       .then(data => {
-        const list = Array.isArray(data) ? data : [];
+        const list = Array.isArray(data) ? data : (data && data.id ? [data] : []);
         setStudents(list);
       })
       .catch(() => { });
   };
 
   useEffect(() => {
-    fetch(`${API}/api/sessions`)
+    let sessUrl = '';
+    if (isStudent) {
+      const sid = currentUser?.student_id || currentUser?.id;
+      if (!sid) return;
+      sessUrl = `${API}/api/sessions?student_id=${encodeURIComponent(sid)}`;
+    } else if (isSuperAdmin) {
+      sessUrl = `${API}/api/sessions`;
+    } else if (isCoach && currentCoachId) {
+      sessUrl = `${API}/api/sessions?instructor_id=${encodeURIComponent(currentCoachId)}`;
+      if (effectiveSchool) sessUrl += `&school=${encodeURIComponent(effectiveSchool)}`;
+    } else if (effectiveSchool) {
+      sessUrl = `${API}/api/sessions?school=${encodeURIComponent(effectiveSchool)}`;
+    } else {
+      return;
+    }
+    fetch(sessUrl)
       .then(res => res.json())
       .then(data => {
         if (Array.isArray(data)) setAllSessions(data);
       })
       .catch(() => {});
-  }, []);
+  }, [isStudent, isSuperAdmin, isCoach, currentCoachId, effectiveSchool, currentUser?.student_id, currentUser?.id]);
 
   useEffect(() => {
     const updateUserAndSchool = () => {

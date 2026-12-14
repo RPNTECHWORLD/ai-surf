@@ -116,11 +116,15 @@ export default function MyAchievements() {
         let fetchedProfile = null;
 
         let allStds = [];
-        // 1. Fetch all students to accurately match by email (100% unique), student_id, or name
+        // 1. Fetch only this student's record by verified email or studentId (never school=all)
         try {
-          const fallbackRes = await fetch(`${API}/api/students?school=all`);
-          if (fallbackRes.ok) {
-            allStds = await fallbackRes.json();
+          const fallbackUrl = uEmail
+            ? `${API}/api/students?email=${encodeURIComponent(uEmail)}`
+            : (studentId ? `${API}/api/students/${encodeURIComponent(studentId)}` : null);
+          const fallbackRes = fallbackUrl ? await fetch(fallbackUrl) : null;
+          if (fallbackRes && fallbackRes.ok) {
+            const rawStds = await fallbackRes.json();
+            allStds = Array.isArray(rawStds) ? rawStds : (rawStds && rawStds.id ? [rawStds] : []);
             if (Array.isArray(allStds) && allStds.length > 0) {
               // Filter candidates matching email or student_id or user_id or name
               const candidates = allStds.filter(s => {
@@ -186,11 +190,14 @@ export default function MyAchievements() {
           }
         }
 
-        // 2. Fetch all sessions
-        const sessRes = await fetch(`${API}/api/sessions`);
+        // 2. Fetch sessions scoped strictly to this student
         let allSess = [];
-        if (sessRes.ok) {
-          allSess = await sessRes.json();
+        if (studentId) {
+          const sessRes = await fetch(`${API}/api/sessions?student_id=${encodeURIComponent(studentId)}`);
+          if (sessRes.ok) {
+            const rawSess = await sessRes.json();
+            allSess = Array.isArray(rawSess) ? rawSess : [];
+          }
         }
 
         // Also merge direct profile sessions if available

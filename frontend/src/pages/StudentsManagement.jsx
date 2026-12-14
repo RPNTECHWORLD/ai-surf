@@ -29,6 +29,7 @@ const StudentsManagement = () => {
     return `${y}-${m}-${day}`;
   };
   const [students, setStudents] = useState([]);
+  const [pendingUpiBookings, setPendingUpiBookings] = useState([]);
   const [instructors, setInstructors] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -641,6 +642,17 @@ const StudentsManagement = () => {
       })
       .catch(() => { })
       .finally(() => setLoading(false));
+
+    if (targetSch) {
+      fetch(`${API}/api/school/bookings?school_name=${encodeURIComponent(targetSch)}`)
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          if (Array.isArray(data?.bookings)) {
+            setPendingUpiBookings(data.bookings.filter(b => b.payment_status === 'pending_verification'));
+          }
+        })
+        .catch(() => {});
+    }
   };
 
   const [reqRefreshKey, setReqRefreshKey] = useState(0);
@@ -653,7 +665,7 @@ const StudentsManagement = () => {
 
     const instUrl = (targetSch && !isSuperAdmin)
       ? `${API}/api/instructors?school=${encodeURIComponent(targetSch)}`
-      : `${API}/api/instructors`;
+      : (isSuperAdmin ? `${API}/api/instructors` : `${API}/api/instructors?school=none`);
     fetch(instUrl)
       .then(r => r.json())
       .then(data => {
@@ -665,18 +677,22 @@ const StudentsManagement = () => {
 
     const sessUrl = (targetSch && !isSuperAdmin)
       ? `${API}/api/sessions?school=${encodeURIComponent(targetSch)}`
-      : `${API}/api/sessions`;
-    fetch(sessUrl)
-      .then(r => r.json())
-      .then(data => { if (Array.isArray(data)) setAllSessions(data); })
-      .catch(() => { });
-
-    const onStorageChange = () => {
-      fetchStudents();
+      : (isSuperAdmin ? `${API}/api/sessions` : '');
+    if (sessUrl) {
       fetch(sessUrl)
         .then(r => r.json())
         .then(data => { if (Array.isArray(data)) setAllSessions(data); })
         .catch(() => { });
+    }
+
+    const onStorageChange = () => {
+      fetchStudents();
+      if (sessUrl) {
+        fetch(sessUrl)
+          .then(r => r.json())
+          .then(data => { if (Array.isArray(data)) setAllSessions(data); })
+          .catch(() => { });
+      }
       setReqRefreshKey(k => k + 1);
     };
     window.addEventListener('storage', onStorageChange);
@@ -2112,10 +2128,10 @@ const StudentsManagement = () => {
         // If student is ALREADY approved and present in the active table, do not show in pending
         if (approvedEmailsSet.has(emailLower)) return;
 
-        // Check if student was explicitly approved or rejected
+        // Check if student was explicitly approved or rejected (skip stale localStorage check for live backend pending records)
         const reqs = JSON.parse(localStorage.getItem('school_join_requests') || '[]');
         const req = reqs.find(r => (r.student_email || r.email || '').toLowerCase().trim() === emailLower);
-        if (req && (req.status === 'approved' || req.status === 'rejected')) return;
+        if (!extra.fromBackend && req && (req.status === 'approved' || req.status === 'rejected')) return;
 
         // Check school match
         const targetSchool = schoolName || req?.school_name || req?.school || activeSchoolName || '';
@@ -2143,6 +2159,8 @@ const StudentsManagement = () => {
           dob: extra.dob || req?.dob || '',
           guests_count: extra.guests_count || req?.guests_count || 0,
           guests_details: extra.guests_details || req?.guests_details || [],
+          booking_ref: extra.booking_ref || '',
+          upi_utr: extra.upi_utr || '',
           status: 'pending'
         });
       };
@@ -2152,12 +2170,40 @@ const StudentsManagement = () => {
         if (!s || !s.email) return;
         if (s.role && s.role !== 'athlete' && s.role !== 'student' && s.role !== 'user' && s.role !== 'Athlete') return;
         if (s.approval_status === 'pending') {
+          const matchingBk = (pendingUpiBookings || []).find(
+            b => String(b.student_id) === String(s.id) || (b.customerEmail || '').toLowerCase().trim() === s.email.toLowerCase().trim()
+          );
           addIfPending(
             s.email, s.name, s.school, s.start_date, s.session_time,
             s.whatsapp_number, s.id, s.course_duration,
-            { level: s.level, swimming_ability: s.swimming_ability, dob: s.dob, guests_count: s.guests_count, guests_details: s.guests_details }
+            {
+              fromBackend: true,
+              booking_ref: matchingBk?.booking_ref || matchingBk?.ref || '',
+              upi_utr: matchingBk?.upi_utr || '',
+              level: s.level,
+              swimming_ability: s.swimming_ability,
+              dob: s.dob,
+              guests_count: s.guests_count,
+              guests_details: s.guests_details,
+            }
           );
         }
+      });
+
+      // 1b. From backend pending UPI bookings
+      (pendingUpiBookings || []).forEach(b => {
+        if (!b || !b.customerEmail) return;
+        addIfPending(
+          b.customerEmail,
+          b.customerName,
+          b.school_name,
+          b.date || b.date_str,
+          b.time || b.time_str,
+          b.customerPhone,
+          b.student_id,
+          b.serviceName,
+          { fromBackend: true, booking_ref: b.booking_ref || b.ref, upi_utr: b.upi_utr || '' }
+        );
       });
 
       // 2. From school_join_requests (strictly for student/athlete requests only)
@@ -2230,7 +2276,7 @@ const StudentsManagement = () => {
     } catch (e) {
       return [];
     }
-  }, [reqRefreshKey, students, approvedStudents, approvedEmailsSet, activeSchoolName, isDefaultSchool]);
+  }, [reqRefreshKey, students, pendingUpiBookings, approvedStudents, approvedEmailsSet, activeSchoolName, isDefaultSchool]);
 
   const filteredPendingRequests = useMemo(() => {
     return allPendingRequests.filter(req => {
@@ -2280,6 +2326,13 @@ const StudentsManagement = () => {
         (s.id && String(s.id) === String(reqId)) ||
         (s.email && s.email.toLowerCase().trim() === emailLower)
       );
+
+      if (targetReq?.booking_ref) {
+        try {
+          await fetch(`${API}/api/school/bookings/${encodeURIComponent(targetReq.booking_ref)}/approve-upi`, { method: 'POST' });
+          setPendingUpiBookings(prev => prev.filter(b => (b.booking_ref || b.ref) !== targetReq.booking_ref));
+        } catch (e) {}
+      }
 
       if (existingStudent) {
         // Update existing student with complete details so start_date, school, name are populated

@@ -51,20 +51,24 @@ const Sidebar = () => {
           // Real-time server sync for coach name & Head Coach status (strictly for coaches)
           if (parsedUser && (parsedUser.role === 'coach' || parsedUser.role === 'head_coach')) {
             const instId = parsedUser.instructor_id || parsedUser.id;
-            const coachUrl = instId ? `${API}/api/instructors/${instId}` : `${API}/api/instructors`;
-            fetch(coachUrl)
-              .then(r => r.json())
-              .then(instData => {
-                let actualCoach = instData;
-                if (Array.isArray(instData)) {
-                  actualCoach = instData.find(i => 
-                    (instId && String(i.id) === String(instId)) ||
-                    (parsedUser.email && i.email && i.email.toLowerCase().trim() === parsedUser.email.toLowerCase().trim())
-                  );
-                }
-                if (actualCoach) {
-                  let userNeedsUpdate = false;
-                  const updated = { ...parsedUser };
+            const uSch = parsedUser.school || parsedUser.school_name || '';
+            const coachUrl = instId
+              ? `${API}/api/instructors/${instId}`
+              : (uSch ? `${API}/api/instructors?school=${encodeURIComponent(uSch)}` : '');
+            if (coachUrl) {
+              fetch(coachUrl)
+                .then(r => r.json())
+                .then(instData => {
+                  let actualCoach = instData;
+                  if (Array.isArray(instData)) {
+                    actualCoach = instData.find(i => 
+                      (instId && String(i.id) === String(instId)) ||
+                      (parsedUser.email && i.email && i.email.toLowerCase().trim() === parsedUser.email.toLowerCase().trim())
+                    );
+                  }
+                  if (actualCoach) {
+                    let userNeedsUpdate = false;
+                    const updated = { ...parsedUser };
 
                   if (actualCoach.name && parsedUser.name !== actualCoach.name) {
                     updated.name = actualCoach.name;
@@ -92,6 +96,7 @@ const Sidebar = () => {
                 }
               })
               .catch(() => {});
+            }
           }
         } catch (e) {}
       }
@@ -136,13 +141,35 @@ const Sidebar = () => {
     window.addEventListener('user_updated', updateHeaderInfo);
     window.addEventListener('focus', updateHeaderInfo);
 
-    // Fetch quick stats once on mount
-    fetch(`${API}/api/dashboard/stats`)
-      .then(r => r.json())
-      .then(data => setStats(data))
-      .catch(() => {
-        setStats({ active_instructors: 0, active_students: 0, sessions_this_month: 0, upcoming_sessions: 0 });
-      });
+    // Fetch quick stats once on mount (scoped to active school for non-superadmin, skipped for students)
+    try {
+      const uRaw = sessionStorage.getItem('user') || localStorage.getItem('user');
+      const uObj = uRaw ? JSON.parse(uRaw) : {};
+      const uRole = (uObj?.role || '').toLowerCase().trim();
+      const isStu = ['athlete', 'student', 'user'].includes(uRole);
+      const isSuper = uRole === 'superadmin';
+      const schRaw = sessionStorage.getItem('activeSchool') || localStorage.getItem('activeSchool');
+      let schName = '';
+      if (schRaw) {
+        try {
+          const p = JSON.parse(schRaw);
+          schName = typeof p === 'string' ? p : (p?.name || '');
+        } catch (_) { schName = schRaw; }
+      }
+      if (!schName) schName = uObj?.school || uObj?.school_name || '';
+      const cleanSch = (schName || '').trim();
+      if (!isStu && (isSuper || (cleanSch && !['school admin', 'super admin'].includes(cleanSch.toLowerCase())))) {
+        const statsUrl = isSuper
+          ? `${API}/api/dashboard/stats`
+          : `${API}/api/dashboard/stats?school=${encodeURIComponent(cleanSch)}`;
+        fetch(statsUrl)
+          .then(r => r.json())
+          .then(data => setStats(data))
+          .catch(() => {
+            setStats({ active_instructors: 0, active_students: 0, sessions_this_month: 0, upcoming_sessions: 0 });
+          });
+      }
+    } catch (_) {}
 
     return () => {
       window.removeEventListener('storage', updateHeaderInfo);
@@ -216,6 +243,10 @@ const Sidebar = () => {
       { label: 'Mock Heat', subtitle: 'BETA VERSION', path: '/competitions' },
       { label: 'Athlete Intel', subtitle: 'BETA VERSION', path: '/athlete-intelligence' }
     );
+
+    if (isStudent) {
+      items.push({ label: 'Finance', subtitle: 'BETA VERSION', path: '/finance' });
+    }
 
     if (!isStudent && !isSchoolCoach) {
       items.push({ label: 'Finance', subtitle: 'BETA VERSION', path: '/finance' });

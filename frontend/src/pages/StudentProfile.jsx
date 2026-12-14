@@ -213,6 +213,17 @@ const StudentProfile = () => {
   const [loading, setLoading] = useState(true);
   const [mockHeats, setMockHeats] = useState([]);
   const [expandedHeatId, setExpandedHeatId] = useState(null);
+  const [studentPublicBookings, setStudentPublicBookings] = useState([]);
+
+  useEffect(() => {
+    if (!id || id === 'undefined' || id === 'null') return;
+    fetch(`${API}/api/students/${id}/public-bookings`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (Array.isArray(data?.bookings)) setStudentPublicBookings(data.bookings);
+      })
+      .catch(() => {});
+  }, [id]);
 
   // Guard against invalid or undefined student IDs (e.g. /students/undefined)
   useEffect(() => {
@@ -2463,6 +2474,84 @@ const StudentProfile = () => {
         })()}
 
 
+
+        {(() => {
+          const pendingUpiList = (studentPublicBookings || []).filter(b => b.payment_status === 'pending_verification');
+          const rejectedUpiList = (studentPublicBookings || []).filter(b => b.payment_status === 'rejected');
+          const isStudentPending = String(student?.approval_status || '').toLowerCase() === 'pending';
+          if (pendingUpiList.length === 0 && rejectedUpiList.length === 0 && !isStudentPending) return null;
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '18px' }}>
+              {(pendingUpiList.length > 0 || isStudentPending) && (
+                <div
+                  style={{
+                    background: '#FFFBEB',
+                    border: '1.5px solid #FCD34D',
+                    borderRadius: '14px',
+                    padding: '16px 20px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '6px',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                    <span style={{ fontSize: '14px', fontWeight: 800, color: '#92400E' }}>
+                      ⏳ Request Pending — UPI Payment Verification
+                    </span>
+                    <span style={{ padding: '4px 10px', borderRadius: '999px', fontSize: '11.5px', fontWeight: 800, background: '#FEF3C7', color: '#B45309', border: '1px solid #FDE68A' }}>
+                      Pending School Approval
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '13px', color: '#78350F', lineHeight: 1.5 }}>
+                    Waiting for <strong>{student?.school || 'the school'}</strong> admin to verify your UPI payment. Once approved, your booking &amp; session will be confirmed automatically.
+                  </div>
+                  {pendingUpiList.map((bk) => (
+                    <div
+                      key={bk.ref}
+                      style={{
+                        marginTop: '4px',
+                        padding: '8px 12px',
+                        borderRadius: '8px',
+                        background: '#FFFFFF',
+                        border: '1px solid #FDE68A',
+                        fontSize: '12.5px',
+                        color: '#0F172A',
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: '10px',
+                        justifyContent: 'space-between',
+                      }}
+                    >
+                      <span>
+                        <strong>{bk.ref}</strong> · {bk.serviceType} · {bk.serviceName} ({bk.date})
+                      </span>
+                      <span>
+                        ₹{Number(bk.amount || 0).toLocaleString('en-IN')} · UTR: <strong style={{ color: '#0F766E' }}>{bk.upi_utr || 'Submitted'}</strong>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {rejectedUpiList.map((bk) => (
+                <div
+                  key={bk.ref}
+                  style={{
+                    background: '#FEF2F2',
+                    border: '1.5px solid #FECACA',
+                    borderRadius: '14px',
+                    padding: '14px 18px',
+                    fontSize: '13px',
+                    color: '#991B1B',
+                    fontWeight: 600,
+                  }}
+                >
+                  ✕ UPI Payment Rejected for Booking <strong>{bk.ref}</strong> (UTR: {bk.upi_utr || 'N/A'}). Please contact {student?.school || 'the school'} for details.
+                </div>
+              ))}
+            </div>
+          );
+        })()}
 
         <div className="sp-content">
           {/* Left Column */}
