@@ -161,6 +161,7 @@ const StudentsManagement = () => {
   }, [availableSlotsForDate, sessionTimeFilter]);
 
   const [saving, setSaving] = useState(false);
+  const [addEmailError, setAddEmailError] = useState('');
   const addDaysToDate = (startDateStr, days) => {
     if (!startDateStr) return '';
     const numDays = parseInt(days, 10);
@@ -1332,6 +1333,7 @@ const StudentsManagement = () => {
         phone: g.phone || g.whatsapp_number || ''
       }));
 
+      setAddEmailError('');
       const res = await fetch(`${API}/api/students`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1400,7 +1402,11 @@ const StudentsManagement = () => {
         setAddMode('summary');
       } else {
         const errData = await res.json().catch(() => ({}));
-        alert(errData.detail || 'Failed to add student. Please check input values.');
+        const msg = errData.detail || 'Failed to add student. Please check input values.';
+        if (msg.toLowerCase().includes('email') && msg.toLowerCase().includes('already')) {
+          setAddEmailError(msg);
+        }
+        alert(msg);
       }
     } catch (err) {
       console.error(err);
@@ -4839,7 +4845,34 @@ const StudentsManagement = () => {
                     </div>
                     <div className="sm-field">
                       <label>Email Address *</label>
-                      <input type="email" placeholder="chloe.kim@wavecoach.com" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} required />
+                      <input
+                        type="email"
+                        placeholder="chloe.kim@wavecoach.com"
+                        value={form.email}
+                        onChange={e => {
+                          setForm({ ...form, email: e.target.value });
+                          if (addEmailError) setAddEmailError('');
+                        }}
+                        onBlur={async () => {
+                          const em = (form.email || '').trim().toLowerCase();
+                          if (!em || !em.includes('@')) return;
+                          try {
+                            const r = await fetch(`${API}/api/public/check-email?email=${encodeURIComponent(em)}`);
+                            if (r.ok) {
+                              const d = await r.json();
+                              if (d && d.available === false) {
+                                setAddEmailError(d.message || 'This email already exists.');
+                              }
+                            }
+                          } catch (_) {}
+                        }}
+                        required
+                      />
+                      {addEmailError && (
+                        <div style={{ marginTop: '6px', fontSize: '12px', fontWeight: 600, color: '#DC2626' }}>
+                          ⚠ {addEmailError}
+                        </div>
+                      )}
                     </div>
                   </div>
 

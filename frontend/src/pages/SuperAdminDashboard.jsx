@@ -204,11 +204,11 @@ const SuperAdminDashboard = () => {
       if (coachesRes.ok) setCoaches(await coachesRes.json());
 
       // 2. Fetch dashboard stats
-      const statsRes = await fetch(`${API}/api/dashboard/stats`);
+      const statsRes = await fetch(`${API}/api/dashboard/stats?school=all`);
       if (statsRes.ok) setStats(await statsRes.json());
 
       // 3. Fetch recent activity
-      const activityRes = await fetch(`${API}/api/dashboard/activity`);
+      const activityRes = await fetch(`${API}/api/dashboard/activity?school=all`);
       if (activityRes.ok) setActivity(await activityRes.json());
 
       // 4. Fetch marketplace

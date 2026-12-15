@@ -792,18 +792,20 @@ const StudentProfile = () => {
         }
       }
 
-      // If not found by ID, collision occurred, or empty duplicate loaded: search by email to resolve real active student record
-      if (emailLower && isStudentSelf) {
+      // Only search by email if we did NOT already resolve a verified matching student for the requested ID
+      if (!data && emailLower && isStudentSelf) {
         try {
           const listRes = await fetch(`${API}/api/students?email=${encodeURIComponent(emailLower)}`);
           if (listRes.ok) {
             const list = await listRes.json();
             if (Array.isArray(list) && list.length > 0) {
-              const uid = savedUser?.id ? String(savedUser.id) : null;
+              const sidPref = savedUser?.student_id ? String(savedUser.student_id) : null;
+              const matchedByStudentId = sidPref ? list.find(s => String(s.id) === sidPref) : null;
+              const uid = savedUser?.id && String(savedUser.id) !== sidPref ? String(savedUser.id) : null;
               const matchedByUser = uid ? list.find(s => s.user_id && String(s.user_id) === uid) : null;
               const matchedWithSessions = list.find(s => (s.session_count && s.session_count > 0) || (Array.isArray(s.sessions) && s.sessions.length > 0));
-              const bestMatch = matchedByUser || matchedWithSessions || list[0];
-              if (bestMatch && (!data || (String(data.id) !== String(bestMatch.id) && (!Array.isArray(data.sessions) || data.sessions.length === 0)))) {
+              const bestMatch = matchedByStudentId || matchedByUser || matchedWithSessions || list[0];
+              if (bestMatch) {
                 data = bestMatch;
                 if (String(id) !== String(bestMatch.id)) {
                   navigate(`/students/${bestMatch.id}`, { replace: true });

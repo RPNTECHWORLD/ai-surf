@@ -2175,7 +2175,6 @@ def instructor_to_dict(i: Instructor, target_date: Optional[str] = None):
         "is_head_coach": bool(getattr(i, 'is_head_coach', False)),
         "user_id": i.user_id,
         "has_password": has_pwd,
-        "password_plain": plain_pwd,
         "is_on_leave": is_on_leave,
         "active_leave": active_leave_info,
         "approved_leaves": approved_leaves,
@@ -2292,7 +2291,6 @@ def student_to_dict(s: Student):
         "has_password": bool(s.user_rel and s.user_rel.password_hash),
         "school": s.school or "",
         "approval_status": s.approval_status or "approved",
-        "invite_token": s.invite_token,
         "first_login_mail_sent": bool(getattr(s, "first_login_mail_sent", False)),
         "session_count": len(s.sessions) if s.sessions else 0,
     }
@@ -2532,6 +2530,100 @@ def get_current_user(authorization: Optional[str] = Header(None), db: OrmSession
         if sch and sch.is_active is False:
             raise HTTPException(status_code=403, detail="This school account has been deactivated. Actions are disabled.")
     return user
+
+
+def require_auth(authorization: Optional[str] = Header(None), db: OrmSession = Depends(get_db)) -> Dict[str, Any]:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Authentication required")
+    token = authorization.split(" ", 1)[1].strip()
+    payload = verify_token(token)
+    if not payload:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
+
+    role = (payload.get("role") or "").lower().strip()
+    email = (payload.get("email") or "").lower().strip()
+    user_id = payload.get("user_id")
+    school = (payload.get("school") or "").strip()
+    student_id = payload.get("student_id")
+    instructor_id = payload.get("instructor_id")
+
+    if user_id and not (role == "superadmin" and user_id == 99999):
+        user = db.query(User).filter(User.id == user_id).first()
+        if not user:
+            raise HTTPException(status_code=401, detail="User not found")
+        if user.deletion_scheduled_at:
+            raise HTTPException(status_code=403, detail="Account scheduled for deletion")
+        if user.is_active is False:
+            raise HTTPException(status_code=403, detail="Account deactivated")
+        role = (user.role or role).lower().strip()
+        email = (user.email or email).lower().strip()
+        if not school:
+            school = (getattr(user, "school_name", "") or "").strip()
+        if role in ("admin", "school_admin") and not school and email:
+            sch_row = db.query(School).filter(func.lower(School.email) == email).first()
+            if sch_row:
+                school = (sch_row.name or "").strip()
+        if role in ("athlete", "student", "user") and not student_id:
+            st_row = db.query(Student).filter(Student.user_id == user.id).first()
+            if not st_row and email:
+                st_row = db.query(Student).filter(func.lower(Student.email) == email).first()
+            if st_row:
+                student_id = st_row.id
+                if not school:
+                    school = (st_row.school or "").strip()
+        if role in ("coach", "head_coach", "instructor") and not instructor_id:
+            inst_row = db.query(Instructor).filter(Instructor.user_id == user.id).first()
+            if not inst_row and email:
+                inst_row = db.query(Instructor).filter(func.lower(Instructor.email) == email).first()
+            if inst_row:
+                instructor_id = inst_row.id
+                if not school:
+                    school = (inst_row.school or "").strip()
+
+    return {
+        "user_id": user_id,
+        "role": role,
+        "email": email,
+        "school": school,
+        "student_id": student_id,
+        "instructor_id": instructor_id,
+        "is_superadmin": role == "superadmin",
+        "is_student": role in ("athlete", "student", "user"),
+        "is_coach": role in ("coach", "head_coach", "instructor"),
+        "is_admin": role in ("admin", "guest_admin", "school_admin", "superadmin"),
+    }
+
+
+def require_superadmin(auth: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+    if not auth.get("is_superadmin"):
+        raise HTTPException(status_code=403, detail="Super Admin access required")
+    return auth
+
+
+def _assert_school_access(auth: Dict[str, Any], target_school: Optional[str]):
+    if auth.get("is_superadmin"):
+        return
+    tgt = (target_school or "").strip().lower()
+    if tgt in ("all", "superadmin", "super admin"):
+        raise HTTPException(status_code=403, detail="Cross-school access denied")
+    auth_sch = (auth.get("school") or "").strip().lower()
+    if auth_sch and tgt and auth_sch != tgt and auth_sch not in tgt and tgt not in auth_sch:
+        raise HTTPException(status_code=403, detail="Access denied for another school")
+
+
+def _assert_student_access(auth: Dict[str, Any], student: Student):
+    if auth.get("is_superadmin"):
+        return
+    if auth.get("is_student"):
+        matches_id = bool(auth.get("student_id") and int(auth["student_id"]) == int(student.id))
+        matches_uid = bool(auth.get("user_id") and student.user_id and int(auth["user_id"]) == int(student.user_id))
+        matches_email = bool(auth.get("email") and student.email and auth["email"] == student.email.strip().lower())
+        if not (matches_id or matches_uid or matches_email):
+            raise HTTPException(status_code=403, detail="You can only access your own student profile")
+        return
+    if auth.get("is_coach") and auth.get("instructor_id") and student.instructor_id == auth.get("instructor_id"):
+        return
+    _assert_school_access(auth, student.school)
 
 
 def make_user_response(user: User, db_session: Optional[OrmSession] = None):
@@ -3733,7 +3825,10 @@ def update_student(student_id: int, data: StudentUpdate, db: OrmSession = Depend
 
     db.commit()
     db.refresh(student)
-    return student_to_dict(student)
+    res_dict = student_to_dict(student)
+    if student.invite_token:
+        res_dict["invite_token"] = student.invite_token
+    return res_dict
 
 
 class JoinSchoolRequest(BaseModel):
@@ -4378,13 +4473,25 @@ def upload_image(file: UploadFile = File(...)):
 # ─── Dashboard ────────────────────────────────────────────────────────────────
 
 @app.get("/api/dashboard/stats")
-def dashboard_stats(school: Optional[str] = None, db: OrmSession = Depends(get_db)):
+def dashboard_stats(school: Optional[str] = None, db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_auth)):
+    if auth.get("is_student"):
+        raise HTTPException(status_code=403, detail="Access denied")
+    sch_clean = (school or "").lower().strip()
+    if not sch_clean or sch_clean == "none":
+        return {
+            "active_instructors": 0,
+            "active_students": 0,
+            "enrolled_students": 0,
+            "total_guests": 0,
+            "sessions_this_month": 0,
+            "upcoming_sessions": 0,
+        }
+    _assert_school_access(auth, school)
     student_q = db.query(Student)
     instructor_q = db.query(Instructor)
     session_q = db.query(SurfSession)
     
-    if school and school.lower().strip() not in ["all", "super admin", "school admin"]:
-        sch_clean = school.lower().strip()
+    if sch_clean not in ["all", "super admin", "superadmin", "school admin"]:
         student_q = student_q.filter(func.lower(Student.school) == sch_clean)
         instructor_q = instructor_q.filter(func.lower(Instructor.school) == sch_clean)
         session_q = session_q.join(Student, SurfSession.student_id == Student.id).filter(func.lower(Student.school) == sch_clean)
@@ -4423,11 +4530,17 @@ def dashboard_stats(school: Optional[str] = None, db: OrmSession = Depends(get_d
 
 
 @app.get("/api/dashboard/sessions")
-def dashboard_sessions(school: Optional[str] = None, db: OrmSession = Depends(get_db)):
+def dashboard_sessions(school: Optional[str] = None, db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_auth)):
+    if auth.get("is_student"):
+        raise HTTPException(status_code=403, detail="Access denied")
+    sch_clean = (school or "").lower().strip()
+    if not sch_clean or sch_clean == "none":
+        return []
+    _assert_school_access(auth, school)
     today_str = datetime.now().strftime("%d %b %Y")
     query = db.query(SurfSession).filter(SurfSession.date == today_str)
-    if school and school.lower().strip() not in ["all", "super admin", "school admin"]:
-        query = query.join(Student, SurfSession.student_id == Student.id).filter(func.lower(Student.school) == school.lower().strip())
+    if sch_clean not in ["all", "super admin", "superadmin", "school admin"]:
+        query = query.join(Student, SurfSession.student_id == Student.id).filter(func.lower(Student.school) == sch_clean)
     sessions = query.all()
     return [
         {
@@ -4442,10 +4555,16 @@ def dashboard_sessions(school: Optional[str] = None, db: OrmSession = Depends(ge
 
 
 @app.get("/api/dashboard/activity")
-def dashboard_activity(school: Optional[str] = None, db: OrmSession = Depends(get_db)):
+def dashboard_activity(school: Optional[str] = None, db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_auth)):
+    if auth.get("is_student"):
+        raise HTTPException(status_code=403, detail="Access denied")
+    sch_clean = (school or "").lower().strip()
+    if not sch_clean or sch_clean == "none":
+        return []
+    _assert_school_access(auth, school)
     query = db.query(ActivityLog)
-    if school and school.lower().strip() not in ["all", "super admin", "school admin"]:
-        query = query.filter(func.lower(ActivityLog.school) == school.lower().strip())
+    if sch_clean not in ["all", "super admin", "superadmin", "school admin"]:
+        query = query.filter(func.lower(ActivityLog.school) == sch_clean)
     activities = query.order_by(ActivityLog.created_at.desc()).limit(5).all()
     result = []
     for i, a in enumerate(activities):
@@ -4464,9 +4583,13 @@ def dashboard_activity(school: Optional[str] = None, db: OrmSession = Depends(ge
 # ─── Instructors ──────────────────────────────────────────────────────────────
 
 @app.get("/api/instructors")
-def get_instructors(school: Optional[str] = None, date: Optional[str] = None, db: OrmSession = Depends(get_db)):
+def get_instructors(school: Optional[str] = None, date: Optional[str] = None, db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_auth)):
     query = db.query(Instructor)
     school_clean = (school or "").lower().strip()
+    if school_clean and school_clean not in ["all", "superadmin", "super admin"]:
+        _assert_school_access(auth, school)
+    elif school_clean in ["all", "superadmin", "super admin"] and not auth.get("is_superadmin"):
+        raise HTTPException(status_code=403, detail="Super Admin access required")
 
     if school_clean in ["all", "superadmin", "super admin"]:
         # Super admin ONLY — can see all instructors across all schools
@@ -5201,10 +5324,20 @@ def get_all_leave_requests(
     school: Optional[str] = None, 
     status: Optional[str] = None, 
     instructor_id: Optional[int] = None, 
-    db: OrmSession = Depends(get_db)
+    db: OrmSession = Depends(get_db),
+    auth: Dict[str, Any] = Depends(require_auth)
 ):
+    if auth.get("is_student"):
+        raise HTTPException(status_code=403, detail="Access denied")
     query = db.query(InstructorLeave)
     school_clean = (school or "").lower().strip()
+
+    if not school_clean and not instructor_id:
+        return []
+    if school_clean == "none":
+        return []
+    if school_clean:
+        _assert_school_access(auth, school)
 
     if school_clean and school_clean not in ["all", "super admin", "school admin", "superadmin"]:
         query = query.filter(func.lower(InstructorLeave.school) == school_clean)
@@ -5267,7 +5400,7 @@ def delete_leave_request(leave_id: int, db: OrmSession = Depends(get_db)):
 # ─── Students ─────────────────────────────────────────────────────────────────
 
 @app.get("/api/superadmin/students")
-def get_superadmin_students(db: OrmSession = Depends(get_db)):
+def get_superadmin_students(db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_superadmin)):
     students = db.query(Student).order_by(Student.id.desc()).all()
     return JSONResponse(
         content=[student_to_dict(s) for s in students],
@@ -5276,16 +5409,30 @@ def get_superadmin_students(db: OrmSession = Depends(get_db)):
 
 
 @app.get("/api/students")
-def get_students(school: Optional[str] = None, instructor_id: Optional[int] = None, email: Optional[str] = None, db: OrmSession = Depends(get_db)):
+def get_students(school: Optional[str] = None, instructor_id: Optional[int] = None, email: Optional[str] = None, db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_auth)):
+    if auth.get("is_student"):
+        # Students can only query their own email
+        target_email = (auth.get("email") or "").lower().strip()
+        if email and email.lower().strip() != target_email:
+            raise HTTPException(status_code=403, detail="Access denied")
+        if not target_email:
+            return []
+        email = target_email
     if email:
         clean_email = email.lower().strip()
         query = db.query(Student).filter(func.lower(Student.email) == clean_email)
         st_list = query.all()
+        if not auth.get("is_superadmin") and not auth.get("is_student"):
+            for st in st_list:
+                _assert_student_access(auth, st)
         def sort_st_by_sessions(st):
             cnt = db.query(SurfSession).filter(SurfSession.student_id == st.id).count()
             return (cnt, 1 if st.user_id else 0, st.id)
         st_list.sort(key=sort_st_by_sessions, reverse=True)
         return [student_to_dict(s) for s in st_list]
+
+    if school and (school or "").lower().strip() != "none":
+        _assert_school_access(auth, school)
 
     query = db.query(Student).order_by(Student.id.desc())
     school_clean = (school or "").lower().strip()
@@ -5317,7 +5464,10 @@ def get_students(school: Optional[str] = None, instructor_id: Optional[int] = No
 
 
 @app.get("/api/students/me")
-def get_current_student(email: Optional[str] = None, user_id: Optional[int] = None, db: OrmSession = Depends(get_db)):
+def get_current_student(email: Optional[str] = None, user_id: Optional[int] = None, db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_auth)):
+    if auth.get("is_student"):
+        email = auth.get("email") or email
+        user_id = auth.get("user_id") or user_id
     s = None
     if user_id:
         s = db.query(Student).filter(Student.user_id == user_id).first()
@@ -5360,11 +5510,12 @@ def get_current_student(email: Optional[str] = None, user_id: Optional[int] = No
                 db.rollback()
     if not s:
         raise HTTPException(status_code=404, detail="Student profile not found")
-    return get_student(s.id, db=db)
+    _assert_student_access(auth, s)
+    return _build_student_detail(s, db=db)
 
 
 @app.get("/api/students/{student_id}")
-def get_student(student_id: int, db: OrmSession = Depends(get_db)):
+def get_student(student_id: int, db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_auth)):
     # 1. Look up student by their primary key ID first
     s = db.query(Student).filter(Student.id == student_id).first()
     # 2. Only if no student with this Student.id exists, fall back to matching by user_id
@@ -5398,6 +5549,11 @@ def get_student(student_id: int, db: OrmSession = Depends(get_db)):
                 db.rollback()
     if not s:
         raise HTTPException(status_code=404, detail="Student not found")
+    _assert_student_access(auth, s)
+    return _build_student_detail(s, db=db)
+
+
+def _build_student_detail(s: Student, db: OrmSession):
     d = student_to_dict(s)
     d["badges"] = [b.badge_level for b in s.badges]
     
@@ -5452,6 +5608,15 @@ def get_student(student_id: int, db: OrmSession = Depends(get_db)):
 
 @app.post("/api/students")
 def create_student(data: StudentCreate, request: Request, db: OrmSession = Depends(get_db)):
+    clean_email = (data.email or "").lower().strip()
+    if clean_email:
+        existing_student = db.query(Student).filter(func.lower(Student.email) == clean_email).first()
+        if existing_student:
+            raise HTTPException(status_code=400, detail=f"Email '{clean_email}' already exists. Please use a different email.")
+        existing_acct = db.query(User).filter(func.lower(User.email) == clean_email).first()
+        if existing_acct and not getattr(existing_acct, "deletion_scheduled_at", None):
+            raise HTTPException(status_code=400, detail=f"Email '{clean_email}' already exists. Please use a different email.")
+
     # Auto-calculate end_date if start_date is provided
     end_date = data.end_date
     if data.start_date and not end_date:
@@ -5551,7 +5716,10 @@ def create_student(data: StudentCreate, request: Request, db: OrmSession = Depen
         except Exception as e:
             print(f"Failed to send student welcome email to {data.email}: {e}")
 
-    return student_to_dict(student)
+    res_dict = student_to_dict(student)
+    if student.invite_token:
+        res_dict["invite_token"] = student.invite_token
+    return res_dict
 
 
 @app.post("/api/students/bulk")
@@ -5994,8 +6162,16 @@ def get_invite_info(token: str, db: OrmSession = Depends(get_db)):
         instr = db.query(Instructor).filter(Instructor.id == student.instructor_id).first()
         if instr:
             instructor_name = instr.name
+    portal_jwt = generate_token({
+        "user_id": student.user_id,
+        "student_id": student.id,
+        "email": (student.email or "").lower().strip(),
+        "role": "athlete",
+        "school": sch_name,
+    })
     return {
         "valid": True,
+        "token": portal_jwt,
         "student_id": student.id,
         "name": student.name,
         "email": student.email or "",
@@ -6602,9 +6778,24 @@ def get_sessions(
     student_id: Optional[int] = None,
     instructor_id: Optional[int] = None,
     limit: Optional[int] = None,
-    db: OrmSession = Depends(get_db)
+    db: OrmSession = Depends(get_db),
+    auth: Dict[str, Any] = Depends(require_auth)
 ):
     try:
+        if auth.get("is_student"):
+            own_sid = auth.get("student_id")
+            if not own_sid:
+                return []
+            if student_id and int(student_id) != int(own_sid):
+                raise HTTPException(status_code=403, detail="Access denied")
+            student_id = int(own_sid)
+        elif not auth.get("is_superadmin") and school:
+            _assert_school_access(auth, school)
+        school_clean = (school or "").lower().strip()
+        if not school_clean and not student_id and not instructor_id:
+            return []
+        if school_clean == "none":
+            return []
         query = db.query(SurfSession).order_by(SurfSession.id.desc())
         if student_id:
             st_obj = db.query(Student).filter(Student.id == student_id).first()
@@ -6635,10 +6826,12 @@ def get_sessions(
 
 
 @app.get("/api/sessions/{session_id}")
-def get_session(session_id: int, db: OrmSession = Depends(get_db)):
+def get_session(session_id: int, db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_auth)):
     s = db.query(SurfSession).filter(SurfSession.id == session_id).first()
     if not s:
         raise HTTPException(status_code=404, detail="Session not found")
+    if auth.get("is_student") and s.student_id != auth.get("student_id"):
+        raise HTTPException(status_code=403, detail="Access denied")
     return session_to_dict(s, db=db)
 
 
@@ -7435,14 +7628,23 @@ def analytics_badges(
     school: Optional[str] = None,
     instructor_id: Optional[int] = None,
     active_only: bool = True,
-    db: OrmSession = Depends(get_db)
+    db: OrmSession = Depends(get_db),
+    auth: Dict[str, Any] = Depends(require_auth)
 ):
+    if auth.get("is_student"):
+        raise HTTPException(status_code=403, detail="Access denied")
+    clean_sch = (school or "").lower().strip()
+    if not clean_sch and not instructor_id:
+        return []
+    if clean_sch == "none":
+        return []
+    if clean_sch:
+        _assert_school_access(auth, school)
     query = db.query(Student).filter(
         Student.approval_status != "pending",
         Student.approval_status != "rejected"
     )
-    if school and school.lower().strip() not in ["all", "super admin"]:
-        clean_sch = school.lower().strip()
+    if clean_sch and clean_sch not in ["all", "super admin", "superadmin"]:
         query = query.filter(func.lower(Student.school) == clean_sch)
     if instructor_id:
         query = query.filter(Student.instructor_id == instructor_id)
@@ -7477,14 +7679,23 @@ def analytics_students(
     school: Optional[str] = None,
     instructor_id: Optional[int] = None,
     active_only: bool = True,
-    db: OrmSession = Depends(get_db)
+    db: OrmSession = Depends(get_db),
+    auth: Dict[str, Any] = Depends(require_auth)
 ):
+    if auth.get("is_student"):
+        raise HTTPException(status_code=403, detail="Access denied")
+    clean_sch = (school or "").lower().strip()
+    if not clean_sch and not instructor_id:
+        return []
+    if clean_sch == "none":
+        return []
+    if clean_sch:
+        _assert_school_access(auth, school)
     query = db.query(Student).filter(
         Student.approval_status != "pending",
         Student.approval_status != "rejected"
     )
-    if school and school.lower().strip() not in ["all", "super admin"]:
-        clean_sch = school.lower().strip()
+    if clean_sch and clean_sch not in ["all", "super admin", "superadmin"]:
         query = query.filter(func.lower(Student.school) == clean_sch)
     if instructor_id:
         query = query.filter(Student.instructor_id == instructor_id)
@@ -7546,21 +7757,21 @@ def _build_schools_list(db: OrmSession, include_credentials: bool = False):
         item = {
             "id": s.id,
             "name": s.name,
-            "owner": s.owner,
-            "email": s.email,
-            "phone": s.phone,
             "country": s.country,
             "city": s.city,
-            "instructor_count": s.instructor_count,
             "website": s.website,
             "logo": s.logo or "",
-            "poster_url": getattr(s, 'poster_url', '') or "",
-            "services_json": getattr(s, 'services_json', '[]') or "[]",
             "is_active": is_active,
-            "created_at": created_str,
-            "user_id": user.id if user else None,
         }
         if include_credentials:
+            item["owner"] = s.owner
+            item["email"] = s.email
+            item["phone"] = s.phone
+            item["instructor_count"] = s.instructor_count
+            item["poster_url"] = getattr(s, 'poster_url', '') or ""
+            item["services_json"] = getattr(s, 'services_json', '[]') or "[]"
+            item["created_at"] = created_str
+            item["user_id"] = user.id if user else None
             item["password_plain"] = user.password_plain if (user and user.password_plain) else "-"
             item["password_hash"] = user.password_hash if (user and user.password_hash) else "-"
         results.append(item)
@@ -7573,7 +7784,7 @@ def get_schools(db: OrmSession = Depends(get_db)):
 
 
 @app.get("/api/superadmin/schools")
-def get_superadmin_schools(db: OrmSession = Depends(get_db)):
+def get_superadmin_schools(db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_superadmin)):
     return _build_schools_list(db, include_credentials=True)
 
 
@@ -8143,7 +8354,7 @@ class PasswordResetRequest(BaseModel):
     new_password: str
 
 @app.get("/api/superadmin/instructors")
-def get_superadmin_instructors(db: OrmSession = Depends(get_db)):
+def get_superadmin_instructors(db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_superadmin)):
     result = []
     coaches = db.query(User).filter(User.role == "coach").all()
     for u in coaches:
@@ -8160,7 +8371,7 @@ def get_superadmin_instructors(db: OrmSession = Depends(get_db)):
     return result
 
 @app.post("/api/superadmin/reset-password")
-def superadmin_reset_password(data: PasswordResetRequest, db: OrmSession = Depends(get_db)):
+def superadmin_reset_password(data: PasswordResetRequest, db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_superadmin)):
     user = db.query(User).filter(User.id == data.user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -8173,7 +8384,7 @@ def superadmin_reset_password(data: PasswordResetRequest, db: OrmSession = Depen
 # ─── New Admin Panel Endpoints ────────────────────────────────────────────────
 
 @app.get("/api/superadmin/marketplace")
-def get_marketplace(db: OrmSession = Depends(get_db)):
+def get_marketplace(db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_superadmin)):
     return db.query(MarketplaceItem).order_by(MarketplaceItem.id.desc()).all()
 
 
@@ -8203,7 +8414,7 @@ def delete_marketplace_item(id: int, db: OrmSession = Depends(get_db)):
 
 
 @app.get("/api/superadmin/reports")
-def get_reports(db: OrmSession = Depends(get_db)):
+def get_reports(db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_superadmin)):
     return db.query(UserReport).order_by(UserReport.id.desc()).all()
 
 
@@ -8229,7 +8440,7 @@ def delete_report(id: int, db: OrmSession = Depends(get_db)):
 
 
 @app.get("/api/superadmin/ai-monitoring")
-def get_ai_monitoring(db: OrmSession = Depends(get_db)):
+def get_ai_monitoring(db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_superadmin)):
     logs = db.query(AIUsage).order_by(AIUsage.id.desc()).all()
     # Summarize stats
     total_calls = len(logs)
@@ -8246,7 +8457,7 @@ def get_ai_monitoring(db: OrmSession = Depends(get_db)):
 
 
 @app.get("/api/superadmin/keys")
-def get_keys(db: OrmSession = Depends(get_db)):
+def get_keys(db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_superadmin)):
     return db.query(IntegrationKey).order_by(IntegrationKey.id.desc()).all()
 
 
@@ -8416,7 +8627,13 @@ def create_guest_admin(data: GuestAdminCreateRequest, db: OrmSession = Depends(g
     }
 
 @app.get("/api/school/guest-admins")
-def list_guest_admins(school_name: Optional[str] = None, school_id: Optional[int] = None, db: OrmSession = Depends(get_db)):
+def list_guest_admins(school_name: Optional[str] = None, school_id: Optional[int] = None, db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_auth)):
+    if auth.get("is_student") or not auth.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Admin access required")
+    if not school_id and not (school_name and school_name.strip()):
+        return []
+    if school_name:
+        _assert_school_access(auth, school_name)
     query = db.query(User).filter(User.role == "guest_admin")
     if school_id:
         query = query.filter(User.school_id == school_id)
@@ -8432,8 +8649,7 @@ def list_guest_admins(school_name: Optional[str] = None, school_id: Optional[int
         "guest_role": getattr(u, "guest_role", None) or "main_admin",
         "school_name": u.school_name,
         "school_id": u.school_id,
-        "password": u.password_plain or "",
-        "password_plain": u.password_plain or "",
+        "has_password": bool(u.password_hash or u.password_plain),
         "is_active": u.is_active,
         "created_at": u.created_at.isoformat() if u.created_at else None
     } for u in admins]
@@ -9169,7 +9385,14 @@ def list_school_bookings(
     school_id: Optional[int] = None,
     school_name: Optional[str] = None,
     db: OrmSession = Depends(get_db),
+    auth: Dict[str, Any] = Depends(require_auth)
 ):
+    if auth.get("is_student"):
+        raise HTTPException(status_code=403, detail="Access denied")
+    if not school_id and not (school_name and school_name.strip()):
+        return {"bookings": []}
+    if school_name:
+        _assert_school_access(auth, school_name)
     q = db.query(PublicBooking)
     if school_id:
         q = q.filter(PublicBooking.school_id == school_id)
@@ -9240,6 +9463,12 @@ def check_public_email_availability(email: str, db: OrmSession = Depends(get_db)
         return {
             "available": False,
             "message": f"This email is already registered as {role_label}. Please log in or use a different email.",
+        }
+    existing_st = db.query(Student).filter(func.lower(Student.email) == clean_email).first()
+    if existing_st:
+        return {
+            "available": False,
+            "message": "This email is already registered for a student. Please use a different email.",
         }
     return {"available": True, "message": "Email is available"}
 
@@ -9362,8 +9591,12 @@ async def reject_school_upi_booking(ref: str, request: Request, db: OrmSession =
 
 
 @app.get("/api/students/{student_id}/public-bookings")
-def get_student_public_bookings(student_id: int, db: OrmSession = Depends(get_db)):
+def get_student_public_bookings(student_id: int, db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_auth)):
     st = db.query(Student).filter(Student.id == student_id).first()
+    if st:
+        _assert_student_access(auth, st)
+    elif auth.get("is_student") and auth.get("student_id") != student_id:
+        raise HTTPException(status_code=403, detail="Access denied")
     q = db.query(PublicBooking)
     if st and st.email:
         q = q.filter(

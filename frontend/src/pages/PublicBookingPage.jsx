@@ -11,7 +11,7 @@ const slugify = (str = '') =>
     .replace(/^-+|-+$/g, '');
 
 const normalizeServiceType = (svc) => {
-  const raw = String(svc?.service_type || svc?.type || svc?.category || '').trim().toLowerCase();
+  const raw = String(svc?.category || svc?.service_type || svc?.type || '').trim().toLowerCase();
   if (raw.includes('meal') || raw.includes('food') || raw.includes('breakfast') || raw.includes('lunch') || raw.includes('dinner')) {
     return 'Meals';
   }
@@ -28,7 +28,7 @@ const normalizeServiceType = (svc) => {
 };
 
 const isStayService = (svc) => {
-  const raw = String(svc?.service_type || svc?.type || svc?.category || '').trim().toLowerCase();
+  const raw = String(svc?.category || svc?.service_type || svc?.type || '').trim().toLowerCase();
   return raw.includes('stay') || raw.includes('lodge') || raw.includes('room') || raw.includes('accommodation');
 };
 
@@ -38,7 +38,7 @@ const parsePriceNumber = (val) => {
   return Number.isNaN(num) ? 0 : num;
 };
 
-const getServiceName = (svc) => svc?.title || svc?.name || svc?.service_name || 'Surf Experience';
+const getServiceName = (svc) => svc?.name || svc?.title || svc?.service_name || 'Surf Experience';
 const getServiceSlug = (svc) => slugify(getServiceName(svc));
 
 export default function PublicBookingPage() {
@@ -540,18 +540,27 @@ export default function PublicBookingPage() {
                       boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)',
                     }}
                   >
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                      <div style={{ fontSize: '10.5px', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: svcType === 'Stay' ? '#BE185D' : '#0F766E' }}>
-                        {svcType === 'Stay'
-                          ? `STAY · ${(svc.availability || durationLabel).toUpperCase()}`
-                          : `${svcType.toUpperCase()} · ${categoryLabel} / ${durationLabel}`}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: '10.5px', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: svcType === 'Stay' ? '#BE185D' : '#0F766E' }}>
+                          {svcType === 'Stay'
+                            ? `STAY · ${(svc.availability || durationLabel).toUpperCase()}`
+                            : `${svcType.toUpperCase()} · ${categoryLabel} / ${durationLabel}`}
+                        </div>
+                        <h3 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A', lineHeight: 1.25 }}>
+                          {getServiceName(svc)}
+                        </h3>
+                        <p style={{ margin: 0, fontSize: '13.5px', color: '#64748B', lineHeight: 1.55 }}>
+                          {svc.description || 'Guided coastal experience with certified instructors and quality gear.'}
+                        </p>
                       </div>
-                      <h3 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A', lineHeight: 1.25 }}>
-                        {getServiceName(svc)}
-                      </h3>
-                      <p style={{ margin: 0, fontSize: '13.5px', color: '#64748B', lineHeight: 1.55 }}>
-                        {svc.description || 'Guided coastal experience with certified instructors and quality gear.'}
-                      </p>
+                      {svc.coverUrl && (
+                        <img
+                          src={svc.coverUrl}
+                          alt={getServiceName(svc)}
+                          style={{ width: '104px', height: '104px', aspectRatio: '1 / 1', objectFit: 'cover', borderRadius: '12px', border: '1px solid #E2E8F0', flexShrink: 0 }}
+                        />
+                      )}
                     </div>
 
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>

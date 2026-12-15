@@ -534,6 +534,10 @@ const OurServices = () => {
     equipmentIncluded: true,
     minAge: '12',
     collectExperienceAndEmergency: true,
+    allowFlexibleDates: false,
+    allowAdvancePayment: false,
+    advanceType: 'percent',
+    advanceValue: '30',
     coverUrl: '',
     availability: '',
     capacity: '8',
@@ -1316,6 +1320,10 @@ const OurServices = () => {
       equipmentIncluded: true,
       minAge: '12',
       collectExperienceAndEmergency: true,
+      allowFlexibleDates: false,
+      allowAdvancePayment: false,
+      advanceType: 'percent',
+      advanceValue: '30',
       coverUrl: '',
       availability: '',
       capacity: '8',
@@ -1364,6 +1372,10 @@ const OurServices = () => {
       equipmentIncluded: svc.equipmentIncluded !== undefined ? Boolean(svc.equipmentIncluded) : true,
       minAge: svc.minAge !== undefined && svc.minAge !== null ? String(svc.minAge) : '12',
       collectExperienceAndEmergency: svc.collectExperienceAndEmergency !== undefined ? Boolean(svc.collectExperienceAndEmergency) : true,
+      allowFlexibleDates: Boolean(svc.allowFlexibleDates),
+      allowAdvancePayment: Boolean(svc.allowAdvancePayment),
+      advanceType: svc.advanceType || 'percent',
+      advanceValue: svc.advanceValue !== undefined && svc.advanceValue !== null ? String(svc.advanceValue) : '30',
       coverUrl: svc.coverUrl || '',
       availability: svc.availability || '',
       capacity: svc.capacity !== undefined && svc.capacity !== null ? String(svc.capacity) : '8',
@@ -1439,7 +1451,10 @@ const OurServices = () => {
     const serviceObj = {
       id: editingServiceId || `svc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       name: cleanName,
+      title: cleanName,
       category: serviceForm.category || 'Session',
+      service_type: serviceForm.category || 'Session',
+      type: serviceForm.category || 'Session',
       bookingModel: serviceForm.bookingModel || 'Timed session',
       subCategory: (serviceForm.subCategory || '').trim() || 'Surf',
       durationOrTime: computedDuration,
@@ -1452,6 +1467,10 @@ const OurServices = () => {
       equipmentIncluded: Boolean(serviceForm.equipmentIncluded),
       minAge: (serviceForm.minAge || '').trim(),
       collectExperienceAndEmergency: Boolean(serviceForm.collectExperienceAndEmergency),
+      allowFlexibleDates: Boolean(serviceForm.allowFlexibleDates),
+      allowAdvancePayment: Boolean(serviceForm.allowAdvancePayment),
+      advanceType: serviceForm.advanceType || 'percent',
+      advanceValue: (serviceForm.advanceValue || '30').trim(),
       coverUrl: (serviceForm.coverUrl || '').trim(),
       availability: computedAvailability,
       capacity: (serviceForm.capacity || '').trim(),
@@ -7072,14 +7091,17 @@ const OurServices = () => {
                               key={room.id || rIdx}
                               style={{
                                 display: 'grid',
-                                gridTemplateColumns: 'minmax(120px, 1.3fr) minmax(120px, 1.3fr) 80px auto auto',
-                                gap: '8px',
+                                gridTemplateColumns: 'minmax(0, 1.2fr) minmax(0, 1.2fr) 58px auto auto',
+                                gap: '6px',
                                 alignItems: 'center',
                                 background: '#FFFFFF',
                                 padding: '8px 10px',
                                 borderRadius: '10px',
                                 border: room.available !== false ? '1px solid #FBCFE8' : '1px solid #E2E8F0',
                                 opacity: room.available !== false ? 1 : 0.75,
+                                boxSizing: 'border-box',
+                                width: '100%',
+                                overflow: 'hidden',
                               }}
                             >
                               <input
@@ -7225,6 +7247,47 @@ const OurServices = () => {
                         />
                         Collect experience level & emergency contact
                       </label>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 600, color: '#0F172A', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(serviceForm.allowFlexibleDates)}
+                          onChange={(e) => setServiceForm(prev => ({ ...prev, allowFlexibleDates: e.target.checked }))}
+                          style={{ accentColor: '#0D9488' }}
+                        />
+                        Allow Flexible Dates (Customers can pick multiple custom dates)
+                      </label>
+                      <div style={{ width: '100%', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px', paddingTop: '4px', borderTop: '1px dashed #CBD5E1' }}>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 600, color: '#0F172A', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(serviceForm.allowAdvancePayment)}
+                            onChange={(e) => setServiceForm(prev => ({ ...prev, allowAdvancePayment: e.target.checked }))}
+                            style={{ accentColor: '#0D9488' }}
+                          />
+                          Allow Advance Payment (Pay partial now, balance later)
+                        </label>
+                        {serviceForm.allowAdvancePayment && (
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            <select
+                              value={serviceForm.advanceType || 'percent'}
+                              onChange={(e) => setServiceForm(prev => ({ ...prev, advanceType: e.target.value }))}
+                              style={{ padding: '5px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px', background: '#FFFFFF' }}
+                            >
+                              <option value="percent">% of Total</option>
+                              <option value="fixed">Fixed ₹</option>
+                            </select>
+                            <input
+                              type="number"
+                              min="1"
+                              max={serviceForm.advanceType === 'fixed' ? undefined : 99}
+                              value={serviceForm.advanceValue}
+                              onChange={(e) => setServiceForm(prev => ({ ...prev, advanceValue: e.target.value }))}
+                              placeholder={serviceForm.advanceType === 'fixed' ? '500' : '30'}
+                              style={{ width: '74px', padding: '5px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px', background: '#FFFFFF' }}
+                            />
+                          </div>
+                        )}
+                      </div>
                     </div>
                     )}
                   </>
@@ -7273,7 +7336,7 @@ const OurServices = () => {
                     </div>
 
                     <div>
-                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Cover Photo (Optional)</label>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Cover Photo (1:1 Square, Optional)</label>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '12px', borderRadius: '10px', border: '1px solid #CBD5E1', background: '#F8FAFC' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                           <label
@@ -7342,7 +7405,7 @@ const OurServices = () => {
                           <img
                             src={serviceForm.coverUrl}
                             alt="Service Cover Preview"
-                            style={{ width: '100%', maxHeight: '160px', objectFit: 'cover', borderRadius: '8px', border: '1px solid #E2E8F0' }}
+                            style={{ width: '160px', height: '160px', aspectRatio: '1 / 1', objectFit: 'cover', borderRadius: '12px', border: '1px solid #E2E8F0' }}
                           />
                         )}
                       </div>

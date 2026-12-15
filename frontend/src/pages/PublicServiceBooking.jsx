@@ -11,7 +11,7 @@ const slugify = (str = '') =>
     .replace(/^-+|-+$/g, '');
 
 const normalizeServiceType = (svc) => {
-  const raw = String(svc?.service_type || svc?.type || svc?.category || '').trim().toLowerCase();
+  const raw = String(svc?.category || svc?.service_type || svc?.type || '').trim().toLowerCase();
   if (raw.includes('meal') || raw.includes('food') || raw.includes('breakfast') || raw.includes('lunch') || raw.includes('dinner')) {
     return 'Meals';
   }
@@ -28,7 +28,7 @@ const normalizeServiceType = (svc) => {
 };
 
 const isStayService = (svc) => {
-  const raw = String(svc?.service_type || svc?.type || svc?.category || '').trim().toLowerCase();
+  const raw = String(svc?.category || svc?.service_type || svc?.type || '').trim().toLowerCase();
   return raw.includes('stay') || raw.includes('lodge') || raw.includes('room') || raw.includes('accommodation');
 };
 
@@ -38,27 +38,43 @@ const parsePriceNumber = (val) => {
   return Number.isNaN(num) ? 0 : num;
 };
 
-const getServiceName = (svc) => svc?.title || svc?.name || svc?.service_name || 'Surf Experience';
+const getServiceName = (svc) => svc?.name || svc?.title || svc?.service_name || 'Surf Experience';
 const getServiceSlug = (svc) => slugify(getServiceName(svc));
 
-const buildNextDays = (startOffset = 0, count = 7) => {
-  const days = [];
-  const base = new Date();
-  base.setHours(0, 0, 0, 0);
-  base.setDate(base.getDate() + 1 + startOffset);
-  for (let i = 0; i < count; i += 1) {
-    const d = new Date(base);
-    d.setDate(base.getDate() + i);
-    days.push({
-      iso: d.toISOString().split('T')[0],
-      weekday: d.toLocaleDateString('en-US', { weekday: 'short' }),
-      dayNum: d.getDate(),
-      monthYear: d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }).toUpperCase(),
-      shortLabel: d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }),
-      fullLabel: d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }),
-    });
+const toLocalIso = (d) => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const buildDayObj = (d) => ({
+  iso: toLocalIso(d),
+  weekday: d.toLocaleDateString('en-US', { weekday: 'short' }),
+  dayNum: d.getDate(),
+  monthYear: d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }).toUpperCase(),
+  shortLabel: d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }),
+  fullLabel: d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }),
+});
+
+const getDefaultDateObj = () => {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() + 1);
+  return d;
+};
+
+const buildMonthCalendarCells = (year, month) => {
+  const firstDay = new Date(year, month, 1);
+  const startWeekday = firstDay.getDay(); // 0 = Sun
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const cells = [];
+  for (let i = 0; i < startWeekday; i += 1) cells.push(null);
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    const d = new Date(year, month, day);
+    cells.push(buildDayObj(d));
   }
-  return days;
+  return cells;
 };
 
 const getTimeSlotsForService = (svc, schoolSlots = [], targetWeekday = '') => {
@@ -94,9 +110,15 @@ export default function PublicServiceBooking() {
   const [bookingConfig, setBookingConfig] = useState({ pageTitle: '', visibility: 'Public' });
 
   const [step, setStep] = useState(1); // 1: Choose & personalise, 2: Details & payment, 3: Confirmed
-  const [weekOffset, setWeekOffset] = useState(0);
-  const days = useMemo(() => buildNextDays(weekOffset, 7), [weekOffset]);
-  const [selectedDateIso, setSelectedDateIso] = useState(() => buildNextDays(0, 7)[0].iso);
+  const [selectedDateIso, setSelectedDateIso] = useState(() => toLocalIso(getDefaultDateObj()));
+  const [sessionDays, setSessionDays] = useState(1);
+  const [dateMode, setDateMode] = useState('single'); // 'single' | 'flexible'
+  const [paymentChoice, setPaymentChoice] = useState('full'); // 'full' | 'advance'
+  const [flexibleDates, setFlexibleDates] = useState(() => [toLocalIso(getDefaultDateObj())]);
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const def = getDefaultDateObj();
+    return { year: def.getFullYear(), month: def.getMonth() };
+  });
   const [selectedSlotId, setSelectedSlotId] = useState('slot-0');
   const [participants, setParticipants] = useState(2);
   const [selectedExtras, setSelectedExtras] = useState({});
@@ -152,6 +174,26 @@ export default function PublicServiceBooking() {
   const [selectedStayServiceId, setSelectedStayServiceId] = useState('');
   const [selectedStayRoomName, setSelectedStayRoomName] = useState('');
   const [stayNights, setStayNights] = useState(1);
+  const [stayCheckIn, setStayCheckIn] = useState(() => toLocalIso(getDefaultDateObj()));
+  const [stayCheckOut, setStayCheckOut] = useState(() => {
+    const d = getDefaultDateObj();
+    d.setDate(d.getDate() + 1);
+    return toLocalIso(d);
+  });
+
+  const addDaysIso = (isoStr, daysToAdd) => {
+    const [yy, mm, dd] = (isoStr || toLocalIso(getDefaultDateObj())).split('-').map(Number);
+    const d = new Date(yy, mm - 1, dd + daysToAdd);
+    return toLocalIso(d);
+  };
+
+  const diffDaysIso = (startIso, endIso) => {
+    if (!startIso || !endIso) return 1;
+    const [y1, m1, d1] = startIso.split('-').map(Number);
+    const [y2, m2, d2] = endIso.split('-').map(Number);
+    const ms = new Date(y2, m2 - 1, d2) - new Date(y1, m1 - 1, d1);
+    return Math.max(1, Math.round(ms / 86400000));
+  };
 
   useEffect(() => {
     setParticipantList((prev) => {
@@ -352,16 +394,17 @@ export default function PublicServiceBooking() {
   const stayAddonItem = useMemo(() => {
     if (!hasStayOfferings || bookingPackageMode !== 'stay_surf' || !activeStayService) return null;
     const roomLabel = activeStayRoom ? `${activeStayRoom.name}${activeStayRoom.roomType ? ` (${activeStayRoom.roomType})` : ''}` : '';
+    const dateRangeNote = stayCheckIn && stayCheckOut ? ` · ${stayCheckIn} to ${stayCheckOut}` : '';
     return {
       key: `stay-${activeStayService.id || getServiceSlug(activeStayService)}`,
       svc: activeStayService,
       type: 'Stay',
-      name: roomLabel ? `${getServiceName(activeStayService)} · ${roomLabel}` : getServiceName(activeStayService),
+      name: `${roomLabel ? `${getServiceName(activeStayService)} · ${roomLabel}` : getServiceName(activeStayService)}${dateRangeNote}`,
       unitPrice: stayUnitPrice,
       qty: stayNights,
       total: stayUnitPrice * stayNights,
     };
-  }, [hasStayOfferings, bookingPackageMode, activeStayService, activeStayRoom, stayUnitPrice, stayNights]);
+  }, [hasStayOfferings, bookingPackageMode, activeStayService, activeStayRoom, stayUnitPrice, stayNights, stayCheckIn, stayCheckOut]);
 
   const extraServices = useMemo(() => {
     if (!primaryService) return [];
@@ -373,15 +416,72 @@ export default function PublicServiceBooking() {
     });
   }, [services, primaryService, hasStayOfferings]);
 
+  const todayIso = useMemo(() => {
+    const t = new Date();
+    t.setHours(0, 0, 0, 0);
+    return toLocalIso(t);
+  }, []);
+
+  const calendarCells = useMemo(
+    () => buildMonthCalendarCells(calendarMonth.year, calendarMonth.month),
+    [calendarMonth.year, calendarMonth.month]
+  );
+
+  const calendarHeaderLabel = useMemo(() => {
+    return new Date(calendarMonth.year, calendarMonth.month, 1)
+      .toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+      .toUpperCase();
+  }, [calendarMonth.year, calendarMonth.month]);
+
+  const isPrevMonthDisabled = useMemo(() => {
+    const now = new Date();
+    return calendarMonth.year < now.getFullYear() || (calendarMonth.year === now.getFullYear() && calendarMonth.month <= now.getMonth());
+  }, [calendarMonth.year, calendarMonth.month]);
+
   const selectedDayObj = useMemo(() => {
-    return days.find((d) => d.iso === selectedDateIso) || days[0];
-  }, [days, selectedDateIso]);
+    if (selectedDateIso && /^\d{4}-\d{2}-\d{2}$/.test(selectedDateIso)) {
+      const [y, m, d] = selectedDateIso.split('-').map(Number);
+      return buildDayObj(new Date(y, m - 1, d));
+    }
+    return buildDayObj(getDefaultDateObj());
+  }, [selectedDateIso]);
 
   const timeSlots = useMemo(() => getTimeSlotsForService(primaryService, schoolSlots, selectedDayObj?.weekday), [primaryService, schoolSlots, selectedDayObj?.weekday]);
   const activeSlot = timeSlots.find((s) => s.id === selectedSlotId) || timeSlots[0] || null;
 
+  const isFlexibleEnabled = Boolean(primaryService?.allowFlexibleDates);
+  const isFlexibleActive = isFlexibleEnabled && dateMode === 'flexible';
+  const effectiveFlexibleDates = useMemo(() => {
+    const cleaned = Array.isArray(flexibleDates) ? flexibleDates.filter(Boolean).sort() : [];
+    return cleaned.length > 0 ? cleaned : [selectedDateIso];
+  }, [flexibleDates, selectedDateIso]);
+  const activeDatesCount = isFlexibleActive ? effectiveFlexibleDates.length : Math.max(1, sessionDays);
+
+  const singleRangeIsos = useMemo(() => {
+    if (isFlexibleActive || activeDatesCount <= 1 || !selectedDateIso) return new Set();
+    const [yy, mm, dd] = selectedDateIso.split('-').map(Number);
+    const set = new Set();
+    for (let i = 0; i < activeDatesCount; i += 1) {
+      const d = new Date(yy, mm - 1, dd + i);
+      set.add(toLocalIso(d));
+    }
+    return set;
+  }, [isFlexibleActive, activeDatesCount, selectedDateIso]);
+
+  const handleUpdateSessionDays = (nextDays) => {
+    const clamped = Math.max(1, Math.min(30, nextDays));
+    setSessionDays(clamped);
+    const label = clamped === 1 ? '1 Day Course' : `${clamped} Days Course`;
+    const presets = ['1 Day Course', '3 Days Course', '5 Days Course', '7 Days Course', '14 Days Course', '30 Days Course'];
+    setGuestForm((prev) => ({
+      ...prev,
+      courseDuration: presets.includes(label) ? label : 'CUSTOM',
+      customCourseDuration: presets.includes(label) ? '' : label,
+    }));
+  };
+
   const primaryPrice = parsePriceNumber(primaryService?.price);
-  const primaryTotal = primaryPrice * participants;
+  const primaryTotal = primaryPrice * participants * activeDatesCount;
 
   const chosenExtraItems = useMemo(() => {
     const extrasList = extraServices
@@ -404,6 +504,21 @@ export default function PublicServiceBooking() {
   }, [extraServices, selectedExtras, participants, stayAddonItem]);
 
   const grandTotal = primaryTotal + chosenExtraItems.reduce((sum, item) => sum + item.total, 0);
+
+  const isAdvanceEnabled = Boolean(primaryService?.allowAdvancePayment) && grandTotal > 0;
+  const advanceAmount = useMemo(() => {
+    if (!isAdvanceEnabled) return grandTotal;
+    const advType = primaryService?.advanceType || 'percent';
+    const advVal = Number(primaryService?.advanceValue || 30);
+    if (advType === 'fixed') {
+      return Math.min(grandTotal, Math.max(1, advVal || 1));
+    }
+    const pct = Math.min(99, Math.max(1, advVal || 30));
+    return Math.round(((grandTotal * pct) / 100) * 100) / 100;
+  }, [isAdvanceEnabled, primaryService?.advanceType, primaryService?.advanceValue, grandTotal]);
+  const isAdvanceSelected = isAdvanceEnabled && paymentChoice === 'advance';
+  const payableNow = isAdvanceSelected ? advanceAmount : grandTotal;
+  const remainingBalance = isAdvanceSelected ? Math.max(0, Math.round((grandTotal - advanceAmount) * 100) / 100) : 0;
 
   const toggleExtra = (key) => {
     setSelectedExtras((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -670,11 +785,11 @@ export default function PublicServiceBooking() {
             student_id: createdStudentId,
             service_type: normalizeServiceType(primaryService),
             service_name: getServiceName(primaryService),
-            date_str: selectedDayObj.iso,
+            date_str: isFlexibleActive ? effectiveFlexibleDates.join(', ') : selectedDayObj.iso,
             time_str: activeSlot?.label || '',
             duration_mins: Number(primaryService.duration_mins || 120),
             people: participants,
-            amount: grandTotal,
+            amount: payableNow,
             currency: paymentConfig.currency || 'INR',
             customer_name: fullGuestName,
             customer_email: guestForm.email.trim().toLowerCase(),
@@ -684,7 +799,10 @@ export default function PublicServiceBooking() {
               ...extraGuestsDetails.map((g) => ({ name: g.name, level: g.level })),
             ],
             emergency_contact: guestForm.emergencyContact.trim(),
-            notes: guestForm.notes.trim(),
+            notes: [
+              guestForm.notes.trim(),
+              isAdvanceSelected ? `Advance Paid: ₹${payableNow.toFixed(2)} | Total: ₹${grandTotal.toFixed(2)} | Balance Due: ₹${remainingBalance.toFixed(2)}` : '',
+            ].filter(Boolean).join(' · '),
             booking_ref: refCode,
             upi_utr: upiUtr.trim(),
             upi_proof_url: upiProofUrl,
@@ -702,8 +820,8 @@ export default function PublicServiceBooking() {
           serviceType: normalizeServiceType(primaryService),
           primaryNotes: primaryService.description || '',
           primaryCoach: primaryService.coach_name || '',
-          date: selectedDayObj.iso,
-          dateLabel: selectedDayObj.fullLabel,
+          date: isFlexibleActive ? effectiveFlexibleDates.join(', ') : selectedDayObj.iso,
+          dateLabel: isFlexibleActive ? `Flexible (${effectiveFlexibleDates.length} days): ${effectiveFlexibleDates.join(', ')}` : selectedDayObj.fullLabel,
           timeSlot: activeSlot?.label || '',
           quantity: participants,
           studentId: createdStudentId,
@@ -763,11 +881,11 @@ export default function PublicServiceBooking() {
           school_name: school.name,
           service_type: normalizeServiceType(primaryService),
           service_name: getServiceName(primaryService),
-          date_str: selectedDayObj.iso,
+          date_str: isFlexibleActive ? effectiveFlexibleDates.join(', ') : selectedDayObj.iso,
           time_str: activeSlot?.label || '',
           duration_mins: Number(primaryService.duration_mins || 120),
           people: participants,
-          amount: grandTotal,
+          amount: payableNow,
           currency: paymentConfig.currency || 'INR',
           customer_name: fullGuestName,
           customer_email: guestForm.email.trim().toLowerCase(),
@@ -892,8 +1010,8 @@ export default function PublicServiceBooking() {
             serviceType: normalizeServiceType(primaryService),
             primaryNotes: primaryService.description || '',
             primaryCoach: primaryService.coach_name || '',
-            date: selectedDayObj.iso,
-            dateLabel: selectedDayObj.fullLabel,
+            date: isFlexibleActive ? effectiveFlexibleDates.join(', ') : selectedDayObj.iso,
+            dateLabel: isFlexibleActive ? `Flexible (${effectiveFlexibleDates.length} days): ${effectiveFlexibleDates.join(', ')}` : selectedDayObj.fullLabel,
             timeSlot: activeSlot?.label || '',
             quantity: participants,
             studentId: createdStudentId,
@@ -1130,59 +1248,110 @@ export default function PublicServiceBooking() {
                     </div>
 
                     {bookingPackageMode === 'stay_surf' && activeStayService && (
-                      <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 0.8fr', gap: '10px', paddingTop: '4px' }}>
-                        <div>
-                          <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
-                            Select Stay / Room
-                          </label>
-                          <select
-                            value={activeStayService.id || getServiceSlug(activeStayService)}
-                            onChange={(e) => {
-                              setSelectedStayServiceId(e.target.value);
-                              setSelectedStayRoomName('');
-                            }}
-                            style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF' }}
-                          >
-                            {stayServices.map((st, idx) => (
-                              <option key={st.id || idx} value={st.id || getServiceSlug(st)}>
-                                {getServiceName(st)} · ₹{parsePriceNumber(st.price)}/{st.unit || 'night'}
-                              </option>
-                            ))}
-                          </select>
-                          {activeStayRooms.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', paddingTop: '4px' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 0.8fr', gap: '10px' }}>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                              Select Stay / Room
+                            </label>
                             <select
-                              value={activeStayRoom?.name || ''}
-                              onChange={(e) => setSelectedStayRoomName(e.target.value)}
-                              style={{ width: '100%', marginTop: '6px', padding: '8px 10px', borderRadius: '8px', border: '1px solid #FBCFE8', fontSize: '12.5px', background: '#FDF2F8', color: '#9D174D', fontWeight: 600 }}
+                              value={activeStayService.id || getServiceSlug(activeStayService)}
+                              onChange={(e) => {
+                                setSelectedStayServiceId(e.target.value);
+                                setSelectedStayRoomName('');
+                              }}
+                              style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF' }}
                             >
-                              {activeStayRooms.map((rm, rIdx) => (
-                                <option key={rm.id || rIdx} value={rm.name}>
-                                  {rm.name} ({rm.roomType || 'Room'} · Max {rm.guests || 2} guests)
+                              {stayServices.map((st, idx) => (
+                                <option key={st.id || idx} value={st.id || getServiceSlug(st)}>
+                                  {getServiceName(st)} · ₹{parsePriceNumber(st.price)}/{st.unit || 'night'}
                                 </option>
                               ))}
                             </select>
-                          )}
+                            {activeStayRooms.length > 0 && (
+                              <select
+                                value={activeStayRoom?.name || ''}
+                                onChange={(e) => setSelectedStayRoomName(e.target.value)}
+                                style={{ width: '100%', marginTop: '6px', padding: '8px 10px', borderRadius: '8px', border: '1px solid #FBCFE8', fontSize: '12.5px', background: '#FDF2F8', color: '#9D174D', fontWeight: 600 }}
+                              >
+                                {activeStayRooms.map((rm, rIdx) => (
+                                  <option key={rm.id || rIdx} value={rm.name}>
+                                    {rm.name} ({rm.roomType || 'Room'} · Max {rm.guests || 2} guests)
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                              Stay Days / Nights
+                            </label>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', border: '1px solid #CBD5E1', borderRadius: '8px', background: '#FFFFFF', padding: '6px 10px' }}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = Math.max(1, stayNights - 1);
+                                  setStayNights(next);
+                                  setStayCheckOut(addDaysIso(stayCheckIn, next));
+                                }}
+                                style={{ border: 'none', background: 'none', fontSize: '16px', fontWeight: 700, cursor: 'pointer', color: '#0F172A' }}
+                              >
+                                −
+                              </button>
+                              <span style={{ fontSize: '13px', fontWeight: 700 }}>{stayNights}</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = stayNights + 1;
+                                  setStayNights(next);
+                                  setStayCheckOut(addDaysIso(stayCheckIn, next));
+                                }}
+                                style={{ border: 'none', background: 'none', fontSize: '16px', fontWeight: 700, cursor: 'pointer', color: '#0F172A' }}
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
                         </div>
-                        <div>
-                          <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
-                            Nights
-                          </label>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', border: '1px solid #CBD5E1', borderRadius: '8px', background: '#FFFFFF', padding: '6px 10px' }}>
-                            <button
-                              type="button"
-                              onClick={() => setStayNights((n) => Math.max(1, n - 1))}
-                              style={{ border: 'none', background: 'none', fontSize: '16px', fontWeight: 700, cursor: 'pointer', color: '#0F172A' }}
-                            >
-                              −
-                            </button>
-                            <span style={{ fontSize: '13px', fontWeight: 700 }}>{stayNights}</span>
-                            <button
-                              type="button"
-                              onClick={() => setStayNights((n) => n + 1)}
-                              style={{ border: 'none', background: 'none', fontSize: '16px', fontWeight: 700, cursor: 'pointer', color: '#0F172A' }}
-                            >
-                              +
-                            </button>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                              Stay Check-in Date
+                            </label>
+                            <input
+                              type="date"
+                              min={todayIso}
+                              value={stayCheckIn}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                if (!val) return;
+                                setStayCheckIn(val);
+                                if (stayCheckOut <= val) {
+                                  setStayCheckOut(addDaysIso(val, stayNights));
+                                } else {
+                                  setStayNights(diffDaysIso(val, stayCheckOut));
+                                }
+                              }}
+                              style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                            />
+                          </div>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                              Stay Check-out Date
+                            </label>
+                            <input
+                              type="date"
+                              min={addDaysIso(stayCheckIn, 1)}
+                              value={stayCheckOut}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                if (!val) return;
+                                setStayCheckOut(val);
+                                setStayNights(diffDaysIso(stayCheckIn, val));
+                              }}
+                              style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                            />
                           </div>
                         </div>
                       </div>
@@ -1190,60 +1359,257 @@ export default function PublicServiceBooking() {
                   </div>
                 )}
 
-                {/* Month & Timezone Header */}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', paddingTop: '4px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <span style={{ fontSize: '11px', fontWeight: 800, letterSpacing: '0.06em', color: '#0F172A' }}>
-                      {selectedDayObj.monthYear}
+                {/* Flexible Dates Mode Toggle (only shown when enabled by school in Our Services) */}
+                {isFlexibleEnabled && (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', background: '#F0FDFA', border: '1px solid #99F6E4', borderRadius: '12px', padding: '10px 14px' }}>
+                    <span style={{ fontSize: '12px', fontWeight: 700, color: '#0F766E' }}>
+                      DATE SELECTION MODE
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setWeekOffset((w) => Math.max(0, w - 7))}
-                      disabled={weekOffset === 0}
-                      style={{ padding: '3px 8px', borderRadius: '6px', border: '1px solid #E2E8F0', background: '#FFFFFF', color: weekOffset === 0 ? '#CBD5E1' : '#334155', fontSize: '12px', fontWeight: 700, cursor: weekOffset === 0 ? 'default' : 'pointer' }}
-                    >
-                      ‹
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setWeekOffset((w) => w + 7)}
-                      style={{ padding: '3px 8px', borderRadius: '6px', border: '1px solid #E2E8F0', background: '#FFFFFF', color: '#334155', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
-                    >
-                      ›
-                    </button>
-                  </div>
-                  <span style={{ fontSize: '11.5px', fontWeight: 600, color: '#64748B' }}>
-                    All times: Local time
-                  </span>
-                </div>
-
-                {/* 7-Day Date Pills */}
-                <div className="psb-days-grid">
-                  {days.map((d) => {
-                    const active = d.iso === selectedDayObj.iso;
-                    return (
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                       <button
-                        key={d.iso}
                         type="button"
-                        onClick={() => setSelectedDateIso(d.iso)}
+                        onClick={() => setDateMode('single')}
                         style={{
-                          padding: '12px 6px',
-                          borderRadius: '10px',
-                          border: active ? '1px solid #0F766E' : '1px solid #EAE4D9',
-                          background: active ? '#0F766E' : '#F6F3EC',
-                          color: active ? '#FFFFFF' : '#0F172A',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          alignItems: 'center',
-                          gap: '4px',
+                          padding: '6px 12px',
+                          borderRadius: '8px',
+                          border: !isFlexibleActive ? '1px solid #0F766E' : '1px solid #CBD5E1',
+                          background: !isFlexibleActive ? '#0F766E' : '#FFFFFF',
+                          color: !isFlexibleActive ? '#FFFFFF' : '#334155',
+                          fontSize: '12px',
+                          fontWeight: 700,
                           cursor: 'pointer',
                         }}
                       >
-                        <span style={{ fontSize: '11px', fontWeight: 600, opacity: active ? 0.9 : 0.7 }}>{d.weekday}</span>
-                        <span style={{ fontSize: '17px', fontWeight: 800 }}>{d.dayNum}</span>
+                        Single Date
                       </button>
-                    );
-                  })}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDateMode('flexible');
+                          if (!flexibleDates || flexibleDates.length === 0) {
+                            setFlexibleDates([selectedDateIso]);
+                          }
+                        }}
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: '8px',
+                          border: isFlexibleActive ? '1px solid #0F766E' : '1px solid #CBD5E1',
+                          background: isFlexibleActive ? '#0F766E' : '#FFFFFF',
+                          color: isFlexibleActive ? '#FFFFFF' : '#334155',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Flexible Dates (Multiple Days)
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Full Month Calendar Picker */}
+                <div style={{ background: '#FBF9F5', border: '1px solid #EAE4D9', borderRadius: '14px', padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <span style={{ fontSize: '12px', fontWeight: 800, letterSpacing: '0.06em', color: '#0F172A' }}>
+                        {calendarHeaderLabel}
+                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <button
+                          type="button"
+                          onClick={() => setCalendarMonth((prev) => {
+                            const d = new Date(prev.year, prev.month - 1, 1);
+                            return { year: d.getFullYear(), month: d.getMonth() };
+                          })}
+                          disabled={isPrevMonthDisabled}
+                          aria-label="Previous month"
+                          style={{
+                            width: '28px',
+                            height: '28px',
+                            borderRadius: '8px',
+                            border: '1px solid #E2E8F0',
+                            background: '#FFFFFF',
+                            color: isPrevMonthDisabled ? '#CBD5E1' : '#334155',
+                            fontSize: '14px',
+                            fontWeight: 700,
+                            cursor: isPrevMonthDisabled ? 'default' : 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          ‹
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCalendarMonth((prev) => {
+                            const d = new Date(prev.year, prev.month + 1, 1);
+                            return { year: d.getFullYear(), month: d.getMonth() };
+                          })}
+                          aria-label="Next month"
+                          style={{
+                            width: '28px',
+                            height: '28px',
+                            borderRadius: '8px',
+                            border: '1px solid #E2E8F0',
+                            background: '#FFFFFF',
+                            color: '#334155',
+                            fontSize: '14px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          ›
+                        </button>
+                      </div>
+                    </div>
+                    <span style={{ fontSize: '11.5px', fontWeight: 600, color: '#64748B' }}>
+                      Selected: <strong style={{ color: '#0F766E' }}>{selectedDayObj.shortLabel}</strong> · Local time
+                    </span>
+                  </div>
+
+                  {/* Weekday Labels */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: '6px', textAlign: 'center' }}>
+                    {['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].map((wd) => (
+                      <div key={wd} style={{ fontSize: '10.5px', fontWeight: 700, letterSpacing: '0.05em', color: '#64748B', padding: '2px 0' }}>
+                        {wd}
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Calendar Days Grid */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: '6px' }}>
+                    {calendarCells.map((cell, idx) => {
+                      if (!cell) {
+                        return <div key={`empty-${idx}`} />;
+                      }
+                      const isPast = cell.iso < todayIso;
+                      const isToday = cell.iso === todayIso;
+                      const active = isFlexibleActive
+                        ? effectiveFlexibleDates.includes(cell.iso)
+                        : cell.iso === selectedDayObj.iso;
+                      const inRange = !isFlexibleActive && !active && singleRangeIsos.has(cell.iso);
+                      return (
+                        <button
+                          key={cell.iso}
+                          type="button"
+                          disabled={isPast}
+                          onClick={() => {
+                            if (isFlexibleActive) {
+                              setFlexibleDates((prev) => {
+                                const exists = prev.includes(cell.iso);
+                                if (exists) {
+                                  if (prev.length <= 1) return prev;
+                                  const next = prev.filter((d) => d !== cell.iso).sort();
+                                  setSelectedDateIso(next[0]);
+                                  return next;
+                                }
+                                const next = [...prev, cell.iso].sort();
+                                setSelectedDateIso(next[0]);
+                                return next;
+                              });
+                            } else {
+                              setSelectedDateIso(cell.iso);
+                            }
+                          }}
+                          style={{
+                            height: '40px',
+                            borderRadius: '10px',
+                            border: active
+                              ? '1px solid #0F766E'
+                              : inRange
+                                ? '1px solid #5EEAD4'
+                                : isToday
+                                  ? '1px solid #99F6E4'
+                                  : '1px solid #EAE4D9',
+                            background: active
+                              ? '#0F766E'
+                              : inRange
+                                ? '#CCFBF1'
+                                : isPast
+                                  ? '#F1F5F9'
+                                  : '#FFFFFF',
+                            color: active
+                              ? '#FFFFFF'
+                              : inRange
+                                ? '#0F766E'
+                                : isPast
+                                  ? '#CBD5E1'
+                                  : '#0F172A',
+                            fontSize: '13.5px',
+                            fontWeight: active ? 800 : 600,
+                            cursor: isPast ? 'not-allowed' : 'pointer',
+                            boxShadow: active ? '0 4px 10px rgba(15, 118, 110, 0.22)' : 'none',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            position: 'relative',
+                          }}
+                        >
+                          <span>{cell.dayNum}</span>
+                          {isToday && (
+                            <span style={{
+                              width: '4px',
+                              height: '4px',
+                              borderRadius: '999px',
+                              background: active ? '#FFFFFF' : '#0F766E',
+                              position: 'absolute',
+                              bottom: '4px',
+                            }} />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {isFlexibleActive && (
+                    <div style={{ paddingTop: '8px', borderTop: '1px dashed #E2E8F0', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      <div style={{ fontSize: '12px', fontWeight: 700, color: '#0F766E' }}>
+                        Selected Flexible Dates ({effectiveFlexibleDates.length} {effectiveFlexibleDates.length === 1 ? 'day' : 'days'}):
+                      </div>
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                        {effectiveFlexibleDates.map((isoStr) => {
+                          const [yy, mm, dd] = isoStr.split('-').map(Number);
+                          const lbl = buildDayObj(new Date(yy, mm - 1, dd)).shortLabel;
+                          return (
+                            <span
+                              key={isoStr}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                padding: '4px 10px',
+                                borderRadius: '999px',
+                                background: '#CCFBF1',
+                                color: '#0F766E',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                              }}
+                            >
+                              {lbl}
+                              {effectiveFlexibleDates.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setFlexibleDates((prev) => {
+                                    const next = prev.filter((d) => d !== isoStr).sort();
+                                    if (next.length > 0) setSelectedDateIso(next[0]);
+                                    return next;
+                                  })}
+                                  style={{ background: 'none', border: 'none', color: '#0F766E', fontWeight: 800, cursor: 'pointer', padding: 0, lineHeight: 1 }}
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Time Slots */}
@@ -1276,29 +1642,58 @@ export default function PublicServiceBooking() {
                   })}
                 </div>
 
-                {/* Participants Counter */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  <label style={{ fontSize: '12px', fontWeight: 700, color: '#475569' }}>
-                    {primaryType === 'Rental' ? 'Quantity / Items' : 'Participants'}
-                  </label>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '20px', border: '1px solid #E2E8F0', borderRadius: '10px', padding: '10px 16px', background: '#FFFFFF' }}>
-                    <button
-                      type="button"
-                      onClick={() => setParticipants((p) => Math.max(1, p - 1))}
-                      style={{ background: 'none', border: 'none', fontSize: '18px', fontWeight: 700, color: '#334155', cursor: 'pointer', padding: '0 6px' }}
-                    >
-                      -
-                    </button>
-                    <span style={{ fontSize: '14px', fontWeight: 700, color: '#0F172A', minWidth: '80px', textAlign: 'center' }}>
-                      {participants} {primaryType === 'Rental' ? (participants === 1 ? 'item' : 'items') : (participants === 1 ? 'adult' : 'adults')}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setParticipants((p) => Math.min(20, p + 1))}
-                      style={{ background: 'none', border: 'none', fontSize: '18px', fontWeight: 700, color: '#334155', cursor: 'pointer', padding: '0 6px' }}
-                    >
-                      +
-                    </button>
+                {/* Participants & Days Counter */}
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', alignItems: 'flex-end' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <label style={{ fontSize: '12px', fontWeight: 700, color: '#475569' }}>
+                      {primaryType === 'Rental' ? 'Quantity / Items' : 'Participants'}
+                    </label>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'space-between', gap: '14px', border: '1px solid #E2E8F0', borderRadius: '10px', padding: '8px 14px', background: '#FFFFFF', minWidth: '165px' }}>
+                      <button
+                        type="button"
+                        onClick={() => setParticipants((p) => Math.max(1, p - 1))}
+                        style={{ background: 'none', border: 'none', fontSize: '17px', fontWeight: 700, color: '#334155', cursor: 'pointer', padding: '0 4px' }}
+                      >
+                        -
+                      </button>
+                      <span style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A', textAlign: 'center' }}>
+                        {participants} {primaryType === 'Rental' ? (participants === 1 ? 'item' : 'items') : (participants === 1 ? 'adult' : 'adults')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setParticipants((p) => Math.min(20, p + 1))}
+                        style={{ background: 'none', border: 'none', fontSize: '17px', fontWeight: 700, color: '#334155', cursor: 'pointer', padding: '0 4px' }}
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <label style={{ fontSize: '12px', fontWeight: 700, color: '#475569' }}>
+                      Number of Days
+                    </label>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'space-between', gap: '14px', border: '1px solid #E2E8F0', borderRadius: '10px', padding: '8px 14px', background: isFlexibleActive ? '#F8FAFC' : '#FFFFFF', minWidth: '150px' }}>
+                      <button
+                        type="button"
+                        disabled={isFlexibleActive}
+                        onClick={() => handleUpdateSessionDays(sessionDays - 1)}
+                        style={{ background: 'none', border: 'none', fontSize: '17px', fontWeight: 700, color: isFlexibleActive ? '#CBD5E1' : '#334155', cursor: isFlexibleActive ? 'not-allowed' : 'pointer', padding: '0 4px' }}
+                      >
+                        -
+                      </button>
+                      <span style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A', textAlign: 'center' }}>
+                        {activeDatesCount} {activeDatesCount === 1 ? 'day' : 'days'}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isFlexibleActive}
+                        onClick={() => handleUpdateSessionDays(sessionDays + 1)}
+                        style={{ background: 'none', border: 'none', fontSize: '17px', fontWeight: 700, color: isFlexibleActive ? '#CBD5E1' : '#334155', cursor: isFlexibleActive ? 'not-allowed' : 'pointer', padding: '0 4px' }}
+                      >
+                        +
+                      </button>
+                    </div>
                   </div>
                 </div>
 
@@ -1363,14 +1758,24 @@ export default function PublicServiceBooking() {
                   Your ocean day
                 </h2>
                 <div style={{ fontSize: '13px', color: '#64748B', lineHeight: 1.5 }}>
-                  <div>{selectedDayObj.fullLabel}</div>
+                  <div>
+                    {isFlexibleActive
+                      ? `Flexible Dates (${effectiveFlexibleDates.length} days): ${effectiveFlexibleDates.map((iso) => {
+                          const [yy, mm, dd] = iso.split('-').map(Number);
+                          return buildDayObj(new Date(yy, mm - 1, dd)).shortLabel;
+                        }).join(', ')}`
+                      : selectedDayObj.fullLabel}
+                  </div>
                   <div>{participants} {participants === 1 ? 'person' : 'people'} · {bookingConfig.pageTitle || school.name}</div>
                 </div>
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '13.5px', color: '#334155', paddingTop: '6px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px' }}>
-                  <span>{primaryType} · {getServiceName(primaryService)} · {participants} × ₹{primaryPrice}</span>
+                  <span>
+                    {primaryType} · {getServiceName(primaryService)} · {participants} × ₹{primaryPrice}
+                    {activeDatesCount > 1 ? ` × ${activeDatesCount} days` : ''}
+                  </span>
                   <strong style={{ color: '#0F172A' }}>₹{primaryTotal.toFixed(2)}</strong>
                 </div>
 
@@ -1807,14 +2212,14 @@ export default function PublicServiceBooking() {
                       UPI · GPay · PhonePe · Cards · NetBanking
                     </div>
                     <div style={{ fontSize: '13px', color: '#475569', lineHeight: 1.5 }}>
-                      Click <strong>Pay ₹{grandTotal.toFixed(2)} &amp; create account →</strong> to open Razorpay Checkout. Payment settles directly to <strong>{school?.name}</strong>.
+                      Click <strong>Pay ₹{payableNow.toFixed(2)} {isAdvanceSelected ? 'advance ' : ''}&amp; create account →</strong> to open Razorpay Checkout. Payment settles directly to <strong>{school?.name}</strong>.
                     </div>
                   </div>
                 )}
 
                 {paymentConfig.mode === 'upi_manual' && (() => {
                   const upiUri = paymentConfig.upi_id
-                    ? `upi://pay?pa=${encodeURIComponent(paymentConfig.upi_id)}&pn=${encodeURIComponent(school?.name || 'Surf School')}&am=${grandTotal.toFixed(2)}&cu=${paymentConfig.currency || 'INR'}`
+                    ? `upi://pay?pa=${encodeURIComponent(paymentConfig.upi_id)}&pn=${encodeURIComponent(school?.name || 'Surf School')}&am=${payableNow.toFixed(2)}&cu=${paymentConfig.currency || 'INR'}`
                     : '';
                   const qrImgSrc =
                     paymentConfig.upi_qr_url ||
@@ -1830,7 +2235,7 @@ export default function PublicServiceBooking() {
                         )}
                         <div style={{ flex: '1 1 220px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                           <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A' }}>
-                            Scan QR or Pay ₹{grandTotal.toFixed(2)} via UPI
+                            Scan QR or Pay ₹{payableNow.toFixed(2)} via UPI
                           </div>
                           {paymentConfig.upi_id && (
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -1952,8 +2357,60 @@ export default function PublicServiceBooking() {
 
               <div style={{ fontSize: '11.5px', color: '#64748B', lineHeight: 1.5, marginTop: '-8px' }}>
                 <div>Tax included: ₹0.00 · Booking fee: ₹0.00</div>
-                <div>You pay in INR. No further payment due.</div>
+                <div>{isAdvanceSelected ? `Paying ₹${payableNow.toFixed(2)} advance now · Balance ₹${remainingBalance.toFixed(2)} due later.` : 'You pay in INR. No further payment due.'}</div>
               </div>
+
+              {isAdvanceEnabled && (
+                <div style={{ padding: '12px', borderRadius: '12px', background: '#F0FDFA', border: '1px solid #99F6E4', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', color: '#0F766E' }}>
+                    Payment Option
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentChoice('full')}
+                      style={{
+                        padding: '9px 10px',
+                        borderRadius: '8px',
+                        border: !isAdvanceSelected ? '1.5px solid #0F766E' : '1px solid #CBD5E1',
+                        background: !isAdvanceSelected ? '#0F766E' : '#FFFFFF',
+                        color: !isAdvanceSelected ? '#FFFFFF' : '#0F172A',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                      }}
+                    >
+                      <div>Pay Full</div>
+                      <div style={{ fontSize: '13px', fontWeight: 800 }}>₹{grandTotal.toFixed(2)}</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentChoice('advance')}
+                      style={{
+                        padding: '9px 10px',
+                        borderRadius: '8px',
+                        border: isAdvanceSelected ? '1.5px solid #0F766E' : '1px solid #CBD5E1',
+                        background: isAdvanceSelected ? '#0F766E' : '#FFFFFF',
+                        color: isAdvanceSelected ? '#FFFFFF' : '#0F172A',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                      }}
+                    >
+                      <div>Pay Advance</div>
+                      <div style={{ fontSize: '13px', fontWeight: 800 }}>₹{advanceAmount.toFixed(2)}</div>
+                    </button>
+                  </div>
+                  {isAdvanceSelected && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: 700, color: '#0F766E', paddingTop: '2px' }}>
+                      <span>Balance due later:</span>
+                      <span>₹{remainingBalance.toFixed(2)}</span>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div style={{ borderTop: '1px solid #E2E8F0', paddingTop: '14px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                 <div style={{ fontSize: '11px', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#0F766E' }}>
@@ -1994,8 +2451,8 @@ export default function PublicServiceBooking() {
                 {isSubmittingCheckout
                   ? 'Submitting...'
                   : paymentConfig.mode === 'upi_manual'
-                    ? `Submit ₹${grandTotal.toFixed(2)} UPI Request →`
-                    : `Pay ₹${grandTotal.toFixed(2)} & create account →`}
+                    ? `Submit ₹${payableNow.toFixed(2)} ${isAdvanceSelected ? 'Advance ' : ''}UPI Request →`
+                    : `Pay ₹${payableNow.toFixed(2)} ${isAdvanceSelected ? 'advance ' : ''}& create account →`}
               </button>
 
               <div style={{ fontSize: '12px', color: '#0F766E', lineHeight: 1.6 }}>

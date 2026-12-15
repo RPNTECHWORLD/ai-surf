@@ -49,7 +49,10 @@ export default function StudentPortal() {
           approval_status: data.approval_status || 'approved'
         };
         sessionStorage.setItem('user', JSON.stringify(studentUser));
-        sessionStorage.setItem('token', `invite_${token}`);
+        localStorage.setItem('user', JSON.stringify(studentUser));
+        const authToken = data.token || `invite_${token}`;
+        sessionStorage.setItem('token', authToken);
+        localStorage.setItem('token', authToken);
         navigate(`/students/${data.student_id}?token=${token}`, { replace: true });
       })
       .catch(e  => { setError(String(e)); setLoading(false); });
