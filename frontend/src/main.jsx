@@ -13,7 +13,9 @@ if (typeof window !== 'undefined' && typeof window.fetch === 'function') {
       const apiBase = import.meta.env.VITE_API_URL || '';
       const isApiCall = urlStr.includes('/api/') && (!apiBase || urlStr.startsWith(apiBase) || urlStr.startsWith('/api/'));
       if (isApiCall) {
-        const isSuperAdminCall = urlStr.includes('/api/superadmin/');
+        const pathname = (typeof window !== 'undefined' && window.location?.pathname || '').toLowerCase();
+        const isSuperAdminPage = pathname.startsWith('/rpnsa') || pathname.startsWith('/srpnsa') || pathname.startsWith('/superadmin') || pathname.startsWith('/rpnsuperadmin');
+        const isSuperAdminCall = isSuperAdminPage || urlStr.includes('/api/superadmin/');
         const rawToken = isSuperAdminCall
           ? (sessionStorage.getItem('superadmin_token') || sessionStorage.getItem('token') || localStorage.getItem('token'))
           : (sessionStorage.getItem('token') || localStorage.getItem('token') || sessionStorage.getItem('superadmin_token'));

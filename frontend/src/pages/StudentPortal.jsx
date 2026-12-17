@@ -34,29 +34,13 @@ export default function StudentPortal() {
       .then(data => {
         setStudent(data);
         setLoading(false);
-        // Automatically establish student athlete session and redirect to full profile
-        const studentUser = {
-          id: data.student_id,
-          student_id: data.student_id,
-          name: data.name,
-          email: data.email,
-          role: 'athlete',
-          image: data.image,
-          instructor: data.instructor || data.instructor_name || '',
-          school: data.school_name || data.school || (data.instructor ? `${data.instructor} Surf Coaching` : ''),
-          has_password: data.password_set,
-          invite_token: token,
-          approval_status: data.approval_status || 'approved'
-        };
-        sessionStorage.setItem('user', JSON.stringify(studentUser));
-        localStorage.setItem('user', JSON.stringify(studentUser));
-        const authToken = data.token || `invite_${token}`;
-        sessionStorage.setItem('token', authToken);
-        localStorage.setItem('token', authToken);
-        navigate(`/students/${data.student_id}?token=${token}`, { replace: true });
+        if (data.password_set) {
+          // Password already set -> require password login before opening student profile
+          navigate(`/auth?redirect=${encodeURIComponent(`/students/${data.unique_code || data.student_id}`)}`, { replace: true });
+        }
       })
       .catch(e  => { setError(String(e)); setLoading(false); });
-  }, [token]);
+  }, [token, navigate]);
 
   const handleSetPassword = async (e) => {
     e.preventDefault();

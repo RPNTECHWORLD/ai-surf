@@ -416,7 +416,7 @@ const InstructorManagement = () => {
     if (isViewAdmin) return;
     const baseUrl = window.location.origin;
     const schoolName = instructor.school || schoolsList[0] || getActiveSchoolName() || '';
-    const inviteUrl = `${baseUrl}/coach-portal?id=${instructor.id}`;
+    const inviteUrl = `${baseUrl}/coach-portal?code=${instructor.unique_code || instructor.id}`;
     if (navigator.clipboard) {
       navigator.clipboard.writeText(inviteUrl);
     }
@@ -2490,7 +2490,7 @@ const InstructorManagement = () => {
 
                         <div className="im-card-divider" />
                         <div className="im-card-footer">
-                          <button className="im-card-view-profile" onClick={() => navigate(`/instructors/${instructor.id}`)}>
+                          <button className="im-card-view-profile" onClick={() => navigate(`/instructors/${instructor.unique_code || instructor.id}`)}>
                             View Profile
                           </button>
 

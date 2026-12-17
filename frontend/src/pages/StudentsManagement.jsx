@@ -3640,7 +3640,7 @@ const StudentsManagement = () => {
                       style={{ borderBottom: i === filtered.length - 1 ? 'none' : '1px solid #E2E8F0', cursor: 'pointer' }}
                       onClick={() => {
                         if (s && s.id && s.id !== 'undefined') {
-                          navigate(`/students/${s.id}`);
+                          navigate(`/students/${s.unique_code || s.id}`);
                         }
                       }}
                     >
@@ -4263,7 +4263,7 @@ const StudentsManagement = () => {
                           <button className="sm-action-btn" title="View Profile" onClick={e => {
                             e.stopPropagation();
                             if (s && s.id && s.id !== 'undefined') {
-                              navigate(`/students/${s.id}`);
+                              navigate(`/students/${s.unique_code || s.id}`);
                             }
                           }}>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
@@ -4292,7 +4292,7 @@ const StudentsManagement = () => {
                       key={`mob-${s.id}`}
                       className="sm-mobile-card"
                       onClick={() => {
-                        if (s && s.id && s.id !== 'undefined') navigate(`/students/${s.id}`);
+                        if (s && s.id && s.id !== 'undefined') navigate(`/students/${s.unique_code || s.id}`);
                       }}
                     >
                       {/* Top Row: Avatar + Name + Course Progress */}
@@ -4408,7 +4408,7 @@ const StudentsManagement = () => {
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            if (s && s.id && s.id !== 'undefined') navigate(`/students/${s.id}`);
+                            if (s && s.id && s.id !== 'undefined') navigate(`/students/${s.unique_code || s.id}`);
                           }}
                           style={{ flex: 1, height: '30px', borderRadius: '7px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#0F172A', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}
                         >

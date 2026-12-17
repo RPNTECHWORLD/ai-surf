@@ -216,14 +216,15 @@ const StudentProfile = () => {
   const [studentPublicBookings, setStudentPublicBookings] = useState([]);
 
   useEffect(() => {
-    if (!id || id === 'undefined' || id === 'null') return;
-    fetch(`${API}/api/students/${id}/public-bookings`)
+    const targetSid = student?.id || id;
+    if (!targetSid || targetSid === 'undefined' || targetSid === 'null') return;
+    fetch(`${API}/api/students/${encodeURIComponent(targetSid)}/public-bookings`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (Array.isArray(data?.bookings)) setStudentPublicBookings(data.bookings);
       })
       .catch(() => {});
-  }, [id]);
+  }, [id, student?.id]);
 
   // Guard against invalid or undefined student IDs (e.g. /students/undefined)
   useEffect(() => {
@@ -307,7 +308,7 @@ const StudentProfile = () => {
     try {
       const token = sessionStorage.getItem('token');
       const updatedCount = Math.max(1, guestFormList.length);
-      const res = await fetch(`${API}/api/students/${id}`, {
+      const res = await fetch(`${API}/api/students/${student?.id || id}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -422,7 +423,7 @@ const StudentProfile = () => {
           body: JSON.stringify({ password: newPass })
         });
       } else {
-        res = await fetch(`${API}/api/students/${id}/set-password`, {
+        res = await fetch(`${API}/api/students/${student?.id || id}/set-password`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ password: newPass })
@@ -575,7 +576,7 @@ const StudentProfile = () => {
       // 2. Call backend join-school API
       if (id && API) {
         const token = sessionStorage.getItem('token');
-        await fetch(`${API}/api/students/${id}/join-school`, {
+        await fetch(`${API}/api/students/${student?.id || id}/join-school`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -619,7 +620,7 @@ const StudentProfile = () => {
       // Call backend leave API
       if (id && API) {
         const token = sessionStorage.getItem('token');
-        await fetch(`${API}/api/students/${id}/leave-school`, {
+        await fetch(`${API}/api/students/${student?.id || id}/leave-school`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -777,9 +778,12 @@ const StudentProfile = () => {
         } catch (e) { }
       } else {
         try {
-          const res = await fetch(`${API}/api/students/${id}`);
+          const res = await fetch(`${API}/api/students/${encodeURIComponent(id)}`);
           if (res.ok) {
             data = await res.json();
+          } else if (res.status === 401 || res.status === 403) {
+            navigate(`/auth?redirect=${encodeURIComponent(window.location.pathname)}`, { replace: true });
+            return;
           }
         } catch (e) { }
       }
@@ -816,6 +820,9 @@ const StudentProfile = () => {
         } catch (e) { }
       }
 
+      if (data && data.unique_code && String(id).toLowerCase() !== String(data.unique_code).toLowerCase()) {
+        navigate(`/students/${data.unique_code}`, { replace: true });
+      }
       if (data && isStudentSelf && savedUser && savedUser.student_id !== data.id) {
         savedUser.student_id = data.id;
         sessionStorage.setItem('user', JSON.stringify(savedUser));
@@ -1261,7 +1268,7 @@ const StudentProfile = () => {
     setSaving(true);
     try {
       const token = sessionStorage.getItem('token');
-      const res = await fetch(`${API}/api/students/${id}`, {
+      const res = await fetch(`${API}/api/students/${student?.id || id}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -1401,7 +1408,7 @@ const StudentProfile = () => {
     try {
       const token = sessionStorage.getItem('token');
       const coachId = currentUser.instructor_id || currentUser.id;
-      const res = await fetch(`${API}/api/students/${id}`, {
+      const res = await fetch(`${API}/api/students/${student?.id || id}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -1461,7 +1468,7 @@ const StudentProfile = () => {
         guests_details: newGuestsList,
       };
 
-      const res = await fetch(`${API}/api/students/${id}`, {
+      const res = await fetch(`${API}/api/students/${student?.id || id}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -1702,10 +1709,62 @@ const StudentProfile = () => {
     return parseSessionVideoList(s.video_url || s.video || s.video_urls).length > 0;
   });
 
+  // Fallback upcoming session from student's paid/booked PublicBookings or registration start_date
+  // when no SurfSession row has been assigned by a coach yet.
+  const bookedUpcomingFallback = (() => {
+    const bookingSessions = (studentPublicBookings || [])
+      .filter((b) => {
+        const st = String(b.status || '').toLowerCase();
+        const paySt = String(b.payment_status || '').toLowerCase();
+        const svcType = String(b.serviceType || b.service_type || '').toLowerCase();
+        return st !== 'cancelled' && paySt !== 'rejected' && svcType !== 'stay' && Boolean(b.date);
+      })
+      .map((b) => ({
+        id: `booking-${b.id || b.ref || b.date}`,
+        date: b.date,
+        time: b.time || '07:00 AM',
+        duration_mins: b.durationMins || b.duration_mins || 60,
+        location: b.school_name || student?.school || 'Surf Beach',
+        group_name: 'Slot Confirmed',
+        instructor: 'Assigned at Beach',
+        service_name: b.serviceName || b.service_name || 'Surf Session',
+        payment_status: b.payment_status,
+        status: 'Upcoming',
+        isBookedFallback: true,
+      }))
+      .filter((s) => {
+        const disp = getSessionDisplayStatus(s);
+        return disp === 'Upcoming' || disp === 'In Progress';
+      });
+
+    if (bookingSessions.length > 0) {
+      return sortSessionsAscending(bookingSessions)[0];
+    }
+
+    if (student?.start_date) {
+      const regFallback = {
+        id: `student-start-${student.id}`,
+        date: student.start_date,
+        time: student.session_time || '07:00 AM',
+        duration_mins: 60,
+        location: student.school || 'Surf Beach',
+        group_name: 'Slot Confirmed',
+        instructor: 'Assigned at Beach',
+        status: 'Upcoming',
+        isBookedFallback: true,
+      };
+      const disp = getSessionDisplayStatus(regFallback);
+      if (disp === 'Upcoming' || disp === 'In Progress') {
+        return regFallback;
+      }
+    }
+    return null;
+  })();
+
   // Next Session banner:
   // Earliest upcoming future session -> that's the next session
-  // If no upcoming session, find latest finished or active session (Pending for Review or Completed or In Progress)
-  const nextSession = upcomingSessions.length > 0 ? upcomingSessions[0] : null;
+  // If no upcoming session, fall back to student's booked slot before showing finished/empty state
+  const nextSession = upcomingSessions.length > 0 ? upcomingSessions[0] : bookedUpcomingFallback;
 
   // Find latest finished or current session if no upcoming session exists
   const finishedOrActiveSessions = sortSessionsDescending(
@@ -2220,14 +2279,14 @@ const StudentProfile = () => {
                     <span style={{
                       fontSize: '10.5px',
                       fontWeight: 800,
-                      background: '#2DD4BF',
-                      color: '#042F2C',
+                      background: nextSession.payment_status === 'pending_verification' ? '#FDE68A' : '#2DD4BF',
+                      color: nextSession.payment_status === 'pending_verification' ? '#78350F' : '#042F2C',
                       padding: '2px 8px',
                       borderRadius: '10px',
                       letterSpacing: '0.4px',
                       textTransform: 'uppercase'
                     }}>
-                      ✓ Slot Confirmed
+                      {nextSession.payment_status === 'pending_verification' ? '⏳ Payment Pending' : '✓ Slot Confirmed'}
                     </span>
                   )}
                 </div>

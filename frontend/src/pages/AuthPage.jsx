@@ -840,8 +840,17 @@ const AuthPage = () => {
     };
     sessionStorage.setItem('activeSchool', JSON.stringify(schoolPayload));
     localStorage.setItem('activeSchool', JSON.stringify(schoolPayload));
-    if (user.role === 'athlete') navigate(`/students/${user.student_id || user.id || 1}`);
-    else if (user.role === 'coach' && !user.is_head_coach) navigate(`/instructors/${user.instructor_id || user.id || 1}`);
+    try {
+      const redir = new URLSearchParams(window.location.search).get('redirect') || '';
+      if (redir.startsWith('/') && !redir.startsWith('//')) {
+        navigate(redir, { replace: true });
+        return;
+      }
+    } catch {
+      // ignore
+    }
+    if (user.role === 'athlete') navigate(`/students/${user.student_code || user.student_id || user.id || 1}`);
+    else if (user.role === 'coach' && !user.is_head_coach) navigate(`/instructors/${user.instructor_code || user.instructor_id || user.id || 1}`);
     else navigate('/dashboard');
   };
 

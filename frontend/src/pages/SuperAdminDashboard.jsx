@@ -356,7 +356,9 @@ const SuperAdminDashboard = () => {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          user_id: selectedUser.user_id,
+          user_id: selectedUser.user_id || null,
+          instructor_id: selectedUser.instructor_id || null,
+          email: selectedUser.email || null,
           new_password: newPassword,
         }),
       });
@@ -1349,7 +1351,7 @@ const SuperAdminDashboard = () => {
                                   <div className="sa-avatar">{getInitials(c.name)}</div>
                                   <div>
                                     <div className="sa-user-name">{c.name}</div>
-                                    <div className="sa-user-sub">User ID: {c.user_id}</div>
+                                    <div className="sa-user-sub">{c.user_id ? `User ID: ${c.user_id}` : `Coach ID: ${c.instructor_id || '—'}`}</div>
                                   </div>
                                 </div>
                               </td>
@@ -1357,7 +1359,9 @@ const SuperAdminDashboard = () => {
                               <td>
                                 <div className="sa-password-cell">
                                   <span className="sa-plain-pass">
-                                    {showPasswordMap[c.user_id] ? c.password_plain : '••••••••'}
+                                    {(!c.password_plain || c.password_plain === '—') ? (
+                                      <span style={{ fontSize: '12px', fontWeight: 700, color: '#D97706' }}>Not set</span>
+                                    ) : (showPasswordMap[c.user_id || c.instructor_id] ? c.password_plain : '••••••••')}
                                   </span>
                                   <div className="sa-pass-actions">
                                     <button 
@@ -1386,13 +1390,14 @@ const SuperAdminDashboard = () => {
                               <td style={{ textAlign: 'right' }}>
                                 <button 
                                   className="sa-action-btn"
+                                  style={(!c.password_plain || c.password_plain === '—') ? { background: 'rgba(13, 148, 136, 0.12)', color: '#0F766E', borderColor: 'rgba(13, 148, 136, 0.35)' } : undefined}
                                   onClick={() => {
                                     setSelectedUser(c);
                                     setSuccessMsg('');
                                     setError('');
                                   }}
                                 >
-                                  Reset Password
+                                  {(!c.password_plain || c.password_plain === '—') ? 'Set Password' : 'Reset Password'}
                                 </button>
                                 <button
                                   className="sa-action-btn"

@@ -371,6 +371,7 @@ class Instructor(Base):
     is_head_coach = Column(Boolean, default=False)
     is_active = Column(Boolean, default=True)
     approval_status = Column(String, default="approved")
+    unique_code = Column(String(32), unique=True, nullable=True, index=True)
 
     user_rel = relationship("User", back_populates="instructor")
     students = relationship("Student", back_populates="instructor_rel")
@@ -414,6 +415,7 @@ class Student(Base):
     first_login_mail_sent = Column(Boolean, default=False)
     school = Column(String, default="", nullable=True)
     approval_status = Column(String, default="approved")
+    unique_code = Column(String(32), unique=True, nullable=True, index=True)
 
     user_rel = relationship("User", back_populates="student")
     instructor_rel = relationship("Instructor", back_populates="students")
@@ -740,6 +742,8 @@ class PublicBooking(Base):
     razorpay_order_id = Column(String(100), nullable=True, index=True)
     razorpay_payment_id = Column(String(100), nullable=True)
     razorpay_signature = Column(String(200), nullable=True)
+    instamojo_request_id = Column(String(100), nullable=True, index=True)
+    instamojo_payment_id = Column(String(100), nullable=True)
     upi_utr = Column(String(120), nullable=True)
     upi_proof_url = Column(Text, nullable=True)
     customer_name = Column(String(150), nullable=False, default="")
@@ -885,6 +889,14 @@ try:
             "ALTER TABLE public_bookings ADD COLUMN IF NOT EXISTS upi_proof_url TEXT DEFAULT ''",
             "ALTER TABLE public_bookings ADD COLUMN upi_utr VARCHAR(120) DEFAULT ''",
             "ALTER TABLE public_bookings ADD COLUMN upi_proof_url TEXT DEFAULT ''",
+            "ALTER TABLE public_bookings ADD COLUMN IF NOT EXISTS instamojo_request_id VARCHAR(100)",
+            "ALTER TABLE public_bookings ADD COLUMN IF NOT EXISTS instamojo_payment_id VARCHAR(100)",
+            "ALTER TABLE public_bookings ADD COLUMN instamojo_request_id VARCHAR(100)",
+            "ALTER TABLE public_bookings ADD COLUMN instamojo_payment_id VARCHAR(100)",
+            "ALTER TABLE instructors ADD COLUMN IF NOT EXISTS unique_code VARCHAR(32)",
+            "ALTER TABLE instructors ADD COLUMN unique_code VARCHAR(32)",
+            "ALTER TABLE students ADD COLUMN IF NOT EXISTS unique_code VARCHAR(32)",
+            "ALTER TABLE students ADD COLUMN unique_code VARCHAR(32)",
         ]:
             try:
                 db_migrate.execute(text(col_sql))
@@ -896,6 +908,22 @@ try:
             db_migrate.execute(text("UPDATE schools SET is_active = TRUE WHERE is_active IS NULL"))
         except Exception:
             pass
+        # Backfill unique_code for all existing instructors & students
+        try:
+            import secrets as _sec
+            _code_chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+            for tbl, pfx in [("instructors", "INS"), ("students", "STU")]:
+                missing_rows = db_migrate.execute(text(f"SELECT id FROM {tbl} WHERE unique_code IS NULL OR unique_code = ''")).fetchall()
+                for (rid,) in missing_rows:
+                    for _ in range(12):
+                        candidate = f"{pfx}-" + "".join(_sec.choice(_code_chars) for _ in range(6))
+                        exists = db_migrate.execute(text(f"SELECT 1 FROM {tbl} WHERE unique_code = :c"), {"c": candidate}).first()
+                        if not exists:
+                            db_migrate.execute(text(f"UPDATE {tbl} SET unique_code = :c WHERE id = :rid"), {"c": candidate, "rid": rid})
+                            break
+            db_migrate.commit()
+        except Exception:
+            db_migrate.rollback()
         db_migrate.execute(text("ALTER TABLE activity_log ADD COLUMN IF NOT EXISTS school VARCHAR(150) DEFAULT ''"))
         try:
             db_migrate.execute(text("""
@@ -2153,9 +2181,10 @@ def instructor_to_dict(i: Instructor, target_date: Optional[str] = None):
 
     return {
         "id": i.id,
+        "unique_code": getattr(i, "unique_code", None) or f"INS-{i.id}",
         "name": i.name,
         "email": i.email or (i.user_rel.email if i.user_rel else ""),
-        "phone": getattr(i, "phone", "") or "",
+        "phone": getattr(i, "phone", "") or (getattr(i.user_rel, "phone", "") if i.user_rel else "") or "",
         "dob": i.dob or "",
         "age": i.age,
         "gender": i.gender,
@@ -2257,6 +2286,7 @@ def student_to_dict(s: Student):
 
     return {
         "id": s.id,
+        "unique_code": getattr(s, "unique_code", None) or f"STU-{s.id}",
         "name": s.name,
         "email": s.email,
         "level": s.level,
@@ -2555,7 +2585,8 @@ def require_auth(authorization: Optional[str] = Header(None), db: OrmSession = D
             raise HTTPException(status_code=403, detail="Account scheduled for deletion")
         if user.is_active is False:
             raise HTTPException(status_code=403, detail="Account deactivated")
-        role = (user.role or role).lower().strip()
+        if role != "superadmin":
+            role = (user.role or role).lower().strip()
         email = (user.email or email).lower().strip()
         if not school:
             school = (getattr(user, "school_name", "") or "").strip()
@@ -2704,6 +2735,7 @@ def make_user_response(user: User, db_session: Optional[OrmSession] = None):
 
     if student_obj:
         res["student_id"] = student_obj.id
+        res["student_code"] = getattr(student_obj, "unique_code", None) or f"STU-{student_obj.id}"
         res["name"] = student_obj.name
         res["image"] = student_obj.image or getattr(user, "image", None) or ""
         res["phone"] = student_obj.whatsapp_number or getattr(user, "phone", None) or ""
@@ -2744,6 +2776,7 @@ def make_user_response(user: User, db_session: Optional[OrmSession] = None):
                 session.rollback()
     elif instructor_obj:
         res["instructor_id"] = instructor_obj.id
+        res["instructor_code"] = getattr(instructor_obj, "unique_code", None) or f"INS-{instructor_obj.id}"
         res["name"] = instructor_obj.name
         res["image"] = instructor_obj.image or getattr(user, "image", None) or ""
         # Auto-sync user.name in database if instructor has specific name
@@ -3220,7 +3253,7 @@ def auth_signup(data: UserSignup, request: Request, db: OrmSession = Depends(get
         elif role == "coach":
             linked_coach = db.query(Instructor).filter(Instructor.user_id == user.id).first()
             if linked_coach:
-                portal_link = f"{app_base_url}/coach-portal?id={linked_coach.id}"
+                portal_link = f"{app_base_url}/coach-portal?code={getattr(linked_coach, 'unique_code', None) or linked_coach.id}"
             else:
                 portal_link = f"{app_base_url}/coach-portal"
             portal_btn_label = "🏄 Open Your Coach Portal →"
@@ -4440,6 +4473,7 @@ def upload_video(file: UploadFile = File(...), background_tasks: BackgroundTasks
     return {"video_url": video_url, "url": video_url, "qualities": qualities}
 
 
+@app.post("/api/upload")
 @app.post("/api/upload-image")
 def upload_image(file: UploadFile = File(...)):
     file_ext = os.path.splitext(file.filename)[1] or ".jpg"
@@ -4607,12 +4641,168 @@ def get_instructors(school: Optional[str] = None, date: Optional[str] = None, db
     return [instructor_to_dict(i, target_date=date) for i in query.all()]
 
 
-@app.get("/api/instructors/{instructor_id}")
-def get_instructor(instructor_id: int, db: OrmSession = Depends(get_db)):
-    i = db.query(Instructor).filter(Instructor.id == instructor_id).first()
+@app.get("/api/coach-portal/{coach_ref}")
+def get_coach_portal_info(coach_ref: str, db: OrmSession = Depends(get_db)):
+    ref_clean = (coach_ref or "").strip()
+    if ref_clean.isdigit():
+        i = db.query(Instructor).filter(Instructor.id == int(ref_clean)).first()
+    else:
+        i = db.query(Instructor).filter(func.lower(Instructor.unique_code) == ref_clean.lower()).first()
     if not i:
         raise HTTPException(status_code=404, detail="Instructor not found")
+    user_obj = i.user_rel
+    if not user_obj and i.email:
+        user_obj = db.query(User).filter(func.lower(User.email) == i.email.strip().lower()).first()
+    has_pwd = bool(user_obj and user_obj.password_hash)
+    return {
+        "id": i.id,
+        "unique_code": getattr(i, "unique_code", None) or f"INS-{i.id}",
+        "name": i.name,
+        "email": i.email or (user_obj.email if user_obj else "") or "",
+        "school": i.school or "",
+        "image": i.image or "",
+        "is_head_coach": bool(getattr(i, "is_head_coach", False)),
+        "has_password": has_pwd,
+    }
+
+
+@app.post("/api/coach-portal/{coach_ref}/unlock")
+async def unlock_coach_portal(coach_ref: str, request: Request, db: OrmSession = Depends(get_db)):
+    body = await request.json()
+    password = (body.get("password") or "").strip()
+    if not password:
+        raise HTTPException(status_code=400, detail="Password is required")
+
+    ref_clean = (coach_ref or "").strip()
+    if ref_clean.isdigit():
+        i = db.query(Instructor).filter(Instructor.id == int(ref_clean)).first()
+    else:
+        i = db.query(Instructor).filter(func.lower(Instructor.unique_code) == ref_clean.lower()).first()
+    if not i:
+        raise HTTPException(status_code=404, detail="Instructor not found")
+
+    user_obj = i.user_rel
+    if not user_obj and i.email:
+        user_obj = db.query(User).filter(func.lower(User.email) == i.email.strip().lower()).first()
+        if user_obj and not i.user_id:
+            i.user_id = user_obj.id
+            db.commit()
+
+    if user_obj and user_obj.password_hash:
+        if not verify_password(password, user_obj.password_hash):
+            raise HTTPException(status_code=401, detail="Incorrect password. Please try again.")
+    else:
+        if len(password) < 6:
+            raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+        if user_obj:
+            user_obj.password_hash = hash_password(password)
+            user_obj.password_plain = password
+        else:
+            email_val = (i.email or f"coach_{i.id}@athnex.local").strip().lower()
+            user_obj = User(
+                name=i.name,
+                email=email_val,
+                password_hash=hash_password(password),
+                password_plain=password,
+                role="head_coach" if getattr(i, "is_head_coach", False) else "coach",
+                is_head_coach=bool(getattr(i, "is_head_coach", False)),
+                school_name=i.school or "",
+                approval_status=i.approval_status or "approved",
+                is_active=True,
+            )
+            db.add(user_obj)
+            db.flush()
+            i.user_id = user_obj.id
+        db.commit()
+        db.refresh(user_obj)
+
+    portal_jwt = generate_token({
+        "user_id": user_obj.id,
+        "instructor_id": i.id,
+        "email": (user_obj.email or i.email or "").lower().strip(),
+        "role": "head_coach" if getattr(i, "is_head_coach", False) else "coach",
+        "school": (i.school or "").strip(),
+    })
+    return {
+        "token": portal_jwt,
+        "user": make_user_response(user_obj, db),
+        "id": i.id,
+        "unique_code": getattr(i, "unique_code", None) or f"INS-{i.id}",
+        "is_head_coach": bool(getattr(i, "is_head_coach", False)),
+    }
+
+
+from sqlalchemy import event as _sa_event
+import secrets as _secrets_mod
+
+_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def _assign_unique_code(connection, table_name: str, prefix: str, target):
+    if getattr(target, "unique_code", None):
+        return
+    for _ in range(15):
+        candidate = f"{prefix}-" + "".join(_secrets_mod.choice(_CODE_ALPHABET) for _ in range(6))
+        row = connection.execute(
+            text(f"SELECT 1 FROM {table_name} WHERE unique_code = :c"),
+            {"c": candidate},
+        ).first()
+        if not row:
+            target.unique_code = candidate
+            return
+    target.unique_code = f"{prefix}-{_secrets_mod.token_hex(4).upper()}"
+
+
+@_sa_event.listens_for(Instructor, "before_insert")
+def _instructor_before_insert(mapper, connection, target):
+    _assign_unique_code(connection, "instructors", "INS", target)
+
+
+@_sa_event.listens_for(Student, "before_insert")
+def _student_before_insert(mapper, connection, target):
+    _assign_unique_code(connection, "students", "STU", target)
+
+
+@app.get("/api/instructors/{instructor_ref}")
+def get_instructor(instructor_ref: str, db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_auth)):
+    ref_clean = (instructor_ref or "").strip()
+    if ref_clean.isdigit():
+        i = db.query(Instructor).filter(Instructor.id == int(ref_clean)).first()
+    else:
+        i = db.query(Instructor).filter(func.lower(Instructor.unique_code) == ref_clean.lower()).first()
+    if not i:
+        raise HTTPException(status_code=404, detail="Instructor not found")
+    if auth.get("is_student"):
+        raise HTTPException(status_code=403, detail="Access denied")
+    if auth.get("is_coach") and auth.get("role") != "head_coach":
+        is_self = (
+            (auth.get("instructor_id") and int(auth["instructor_id"]) == int(i.id))
+            or (auth.get("user_id") and i.user_id and int(auth["user_id"]) == int(i.user_id))
+            or (auth.get("email") and i.email and auth["email"] == i.email.strip().lower())
+        )
+        if not is_self:
+            raise HTTPException(status_code=403, detail="You can only access your own coach profile")
+    else:
+        _assert_school_access(auth, i.school)
+    # Auto-link matching User by email if Instructor.user_id was left unlinked
+    if not i.user_id and i.email:
+        u_match = db.query(User).filter(func.lower(User.email) == i.email.strip().lower()).first()
+        if u_match:
+            i.user_id = u_match.id
+            if not getattr(i, "phone", None) and getattr(u_match, "phone", None):
+                i.phone = u_match.phone
+            try:
+                db.commit()
+                db.refresh(i)
+            except Exception:
+                db.rollback()
     d = instructor_to_dict(i)
+    if i.user_id and not d.get("has_password"):
+        u_linked = db.query(User).filter(User.id == i.user_id).first()
+        if u_linked:
+            d["has_password"] = bool(u_linked.password_hash or u_linked.password_plain)
+            if not d.get("phone") and getattr(u_linked, "phone", None):
+                d["phone"] = u_linked.phone
     # Include sessions
     d["sessions"] = [
         {
@@ -4632,7 +4822,7 @@ def get_instructor(instructor_id: int, db: OrmSession = Depends(get_db)):
     # SECURITY: Only return students from the same school as this instructor
     instructor_school = (i.school or "").strip()
     assigned_students_map = {}
-    direct_students = db.query(Student).filter(Student.instructor_id == instructor_id).all()
+    direct_students = db.query(Student).filter(Student.instructor_id == i.id).all()
     for ds in direct_students:
         # Cross-school check: student's school must match instructor's school
         student_school = (ds.school or "").strip()
@@ -4864,7 +5054,7 @@ def create_instructor(data: InstructorCreate, request: Request, db: OrmSession =
     if email_clean:
         try:
             app_base_url = get_app_base_url(request)
-            coach_portal_link = f"{app_base_url}/coach-portal?id={instructor.id}"
+            coach_portal_link = f"{app_base_url}/coach-portal?code={getattr(instructor, 'unique_code', None) or instructor.id}"
             pass_info = f"<li><strong>Password:</strong> {data.password.strip()}</li>" if (data.password and len(data.password.strip()) >= 6) else ""
             coach_html = f"""
             <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 24px; background: #0F172A; color: #F8FAFC; border-radius: 16px; max-width: 540px; margin: auto;">
@@ -5514,39 +5704,44 @@ def get_current_student(email: Optional[str] = None, user_id: Optional[int] = No
     return _build_student_detail(s, db=db)
 
 
-@app.get("/api/students/{student_id}")
-def get_student(student_id: int, db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_auth)):
-    # 1. Look up student by their primary key ID first
-    s = db.query(Student).filter(Student.id == student_id).first()
-    # 2. Only if no student with this Student.id exists, fall back to matching by user_id
-    if not s:
-        s = db.query(Student).filter(Student.user_id == student_id).first()
-    if not s:
-        # Check if student_id is a User ID with athlete role
-        u = db.query(User).filter(User.id == student_id).first()
-        if u and u.role == "athlete":
-            st_name = getattr(u, "name", None) or (u.email.split("@")[0].replace(".", " ").title() if u.email else "Registered Surfer")
-            today_str = datetime.now().strftime("%Y-%m-%d")
-            end_str = (datetime.now() + timedelta(days=2)).strftime("%Y-%m-%d")
-            s = Student(
-                user_id=u.id,
-                name=st_name,
-                email=u.email or "",
-                level="Beginner",
-                school=getattr(u, "school_name", "") or "",
-                approval_status=getattr(u, "approval_status", "approved") or "approved",
-                swimming_ability="Swimmer",
-                start_date=today_str,
-                end_date=end_str,
-                course_duration="3 Days Course",
-                session_time="06:30 AM - 08:30 AM"
-            )
-            db.add(s)
-            try:
-                db.commit()
-                db.refresh(s)
-            except Exception:
-                db.rollback()
+@app.get("/api/students/{student_ref}")
+def get_student(student_ref: str, db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_auth)):
+    ref_clean = (student_ref or "").strip()
+    if ref_clean.isdigit():
+        sid = int(ref_clean)
+        # 1. Look up student by their primary key ID first
+        s = db.query(Student).filter(Student.id == sid).first()
+        # 2. Only if no student with this Student.id exists, fall back to matching by user_id
+        if not s:
+            s = db.query(Student).filter(Student.user_id == sid).first()
+        if not s:
+            # Check if student_id is a User ID with athlete role
+            u = db.query(User).filter(User.id == sid).first()
+            if u and u.role == "athlete":
+                st_name = getattr(u, "name", None) or (u.email.split("@")[0].replace(".", " ").title() if u.email else "Registered Surfer")
+                today_str = datetime.now().strftime("%Y-%m-%d")
+                end_str = (datetime.now() + timedelta(days=2)).strftime("%Y-%m-%d")
+                s = Student(
+                    user_id=u.id,
+                    name=st_name,
+                    email=u.email or "",
+                    level="Beginner",
+                    school=getattr(u, "school_name", "") or "",
+                    approval_status=getattr(u, "approval_status", "approved") or "approved",
+                    swimming_ability="Swimmer",
+                    start_date=today_str,
+                    end_date=end_str,
+                    course_duration="3 Days Course",
+                    session_time="06:30 AM - 08:30 AM"
+                )
+                db.add(s)
+                try:
+                    db.commit()
+                    db.refresh(s)
+                except Exception:
+                    db.rollback()
+    else:
+        s = db.query(Student).filter(func.lower(Student.unique_code) == ref_clean.lower()).first()
     if not s:
         raise HTTPException(status_code=404, detail="Student not found")
     _assert_student_access(auth, s)
@@ -6156,23 +6351,16 @@ def get_invite_info(token: str, db: OrmSession = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Invalid or expired invite link")
     sch = db.query(School).first()
     sch_name = (student.school or (sch.name if sch else ""))
-    password_set = student.user_id is not None
+    password_set = bool(student.user_id and student.user_rel and student.user_rel.password_hash)
     instructor_name = None
     if student.instructor_id:
         instr = db.query(Instructor).filter(Instructor.id == student.instructor_id).first()
         if instr:
             instructor_name = instr.name
-    portal_jwt = generate_token({
-        "user_id": student.user_id,
-        "student_id": student.id,
-        "email": (student.email or "").lower().strip(),
-        "role": "athlete",
-        "school": sch_name,
-    })
     return {
         "valid": True,
-        "token": portal_jwt,
         "student_id": student.id,
+        "unique_code": getattr(student, "unique_code", None) or f"STU-{student.id}",
         "name": student.name,
         "email": student.email or "",
         "level": student.level or "Beginner",
@@ -7738,6 +7926,34 @@ def analytics_students(
 # ─── Schools ──────────────────────────────────────────────────────────────────
 
 def _build_schools_list(db: OrmSession, include_credentials: bool = False):
+    if not include_credentials:
+        rows = (
+            db.query(
+                School.id,
+                School.name,
+                School.country,
+                School.city,
+                School.website,
+                School.logo,
+                School.is_active,
+            )
+            .order_by(School.id.desc())
+            .all()
+        )
+        results = [
+            {
+                "id": r.id,
+                "name": r.name,
+                "country": r.country,
+                "city": r.city,
+                "website": r.website,
+                "logo": r.logo or "",
+                "is_active": True if r.is_active is None else bool(r.is_active),
+            }
+            for r in rows
+        ]
+        return JSONResponse(content=results, headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
+
     schools = db.query(School).order_by(School.id.desc()).all()
     results = []
     for s in schools:
@@ -7908,8 +8124,32 @@ class SchoolPosterRequest(BaseModel):
     services: Optional[List[Any]] = None
     certificate: Optional[Dict[str, Any]] = None
 
+def _offload_data_url_to_s3(val: str) -> tuple:
+    """If val is a large base64 data:image URL and S3 is configured, upload it to S3 and return (s3_url, True)."""
+    if not val or not isinstance(val, str) or not val.startswith("data:image/") or not S3_BUCKET_NAME:
+        return val, False
+    if len(val) < 16384 or ";base64," not in val:
+        return val, False
+    try:
+        header, b64_data = val.split(";base64,", 1)
+        mime = header.replace("data:", "").strip() or "image/jpeg"
+        ext = ".png" if "png" in mime else (".webp" if "webp" in mime else ".jpg")
+        raw_bytes = base64.b64decode(b64_data)
+        key = f"migrated/{uuid.uuid4()}{ext}"
+        s3_client.put_object(Bucket=S3_BUCKET_NAME, Key=key, Body=raw_bytes, ContentType=mime)
+        return f"https://{S3_BUCKET_NAME}.s3.{AWS_REGION}.amazonaws.com/{key}", True
+    except Exception as e:
+        print(f"S3 offload error: {e}")
+        return val, False
+
+
 @app.get("/api/schools/poster")
-def get_school_poster(school: Optional[str] = None, school_id: Optional[int] = None, db: OrmSession = Depends(get_db)):
+def get_school_poster(
+    school: Optional[str] = None,
+    school_id: Optional[int] = None,
+    include_certificate: bool = True,
+    db: OrmSession = Depends(get_db)
+):
     query = db.query(School)
     target = None
     if school_id:
@@ -7919,27 +8159,69 @@ def get_school_poster(school: Optional[str] = None, school_id: Optional[int] = N
     if not target:
         target = query.first()
 
+    dirty = False
     poster_url = getattr(target, 'poster_url', '') or '' if target else ''
+    if target and poster_url:
+        new_poster, changed = _offload_data_url_to_s3(poster_url)
+        if changed:
+            poster_url = new_poster
+            target.poster_url = new_poster
+            dirty = True
+
     services = []
     if target and getattr(target, 'services_json', None):
         try:
             services = json.loads(target.services_json) if isinstance(target.services_json, str) else target.services_json
         except Exception:
             services = []
+        if isinstance(services, list):
+            svc_changed = False
+            for svc in services:
+                if isinstance(svc, dict) and svc.get("coverUrl"):
+                    new_cov, ch = _offload_data_url_to_s3(svc["coverUrl"])
+                    if ch:
+                        svc["coverUrl"] = new_cov
+                        svc_changed = True
+            if svc_changed:
+                target.services_json = json.dumps(services)
+                dirty = True
 
     cert_data = {}
-    if target and getattr(target, 'certificate_json', None):
+    if target and getattr(target, 'certificate_json', None) and (include_certificate or len(str(target.certificate_json)) > 200000):
         try:
             cert_data = json.loads(target.certificate_json) if isinstance(target.certificate_json, str) else target.certificate_json
         except Exception:
             cert_data = {}
+        if isinstance(cert_data, dict):
+            cert_changed = False
+            if cert_data.get("custom_bg_url"):
+                new_bg, ch = _offload_data_url_to_s3(cert_data["custom_bg_url"])
+                if ch:
+                    cert_data["custom_bg_url"] = new_bg
+                    cert_changed = True
+            if isinstance(cert_data.get("courses"), dict):
+                for ck, cv in cert_data["courses"].items():
+                    if isinstance(cv, dict) and cv.get("custom_bg_url"):
+                        new_bg, ch = _offload_data_url_to_s3(cv["custom_bg_url"])
+                        if ch:
+                            cv["custom_bg_url"] = new_bg
+                            cert_changed = True
+            if cert_changed:
+                target.certificate_json = json.dumps(cert_data)
+                dirty = True
+
+    if dirty and target:
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
 
     return {
         "status": "success",
         "school": target.name if target else (school or ""),
         "poster_url": poster_url or "/surf-milestone-bg.jpg",
         "services": services,
-        "certificate": cert_data
+        "certificate": cert_data if include_certificate else {}
     }
 
 @app.post("/api/schools/poster")
@@ -8350,33 +8632,87 @@ def superadmin_login(data: SuperAdminLoginRequest, db: OrmSession = Depends(get_
 
 
 class PasswordResetRequest(BaseModel):
-    user_id: int
+    user_id: Optional[int] = None
+    instructor_id: Optional[int] = None
+    email: Optional[str] = None
     new_password: str
 
 @app.get("/api/superadmin/instructors")
 def get_superadmin_instructors(db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_superadmin)):
     result = []
-    coaches = db.query(User).filter(User.role == "coach").all()
-    for u in coaches:
+    seen_user_ids = set()
+    all_insts = db.query(Instructor).order_by(Instructor.id.desc()).all()
+    for inst in all_insts:
+        u = inst.user_rel
+        if not u and inst.email:
+            u = db.query(User).filter(func.lower(User.email) == inst.email.strip().lower()).first()
+        if u:
+            seen_user_ids.add(u.id)
+        result.append({
+            "user_id": u.id if u else None,
+            "instructor_id": inst.id,
+            "name": inst.name or (u.name if u else "Unnamed Coach"),
+            "email": inst.email or (u.email if u else "—"),
+            "school": inst.school or (getattr(u, "school_name", "") if u else ""),
+            "password_hash": (u.password_hash if u and u.password_hash else "—"),
+            "password_plain": (u.password_plain if u and u.password_plain else "—"),
+        })
+
+    orphan_coaches = db.query(User).filter(User.role.in_(["coach", "head_coach"])).all()
+    for u in orphan_coaches:
+        if u.id in seen_user_ids:
+            continue
         inst = u.instructor
-        name = inst.name if inst else "Unnamed Coach"
         result.append({
             "user_id": u.id,
             "instructor_id": inst.id if inst else None,
-            "name": name,
+            "name": (inst.name if inst else None) or u.name or "Unnamed Coach",
             "email": u.email,
+            "school": (inst.school if inst else None) or getattr(u, "school_name", "") or "",
             "password_hash": u.password_hash or "—",
-            "password_plain": u.password_plain or "—"
+            "password_plain": u.password_plain or "—",
         })
     return result
 
 @app.post("/api/superadmin/reset-password")
 def superadmin_reset_password(data: PasswordResetRequest, db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_superadmin)):
-    user = db.query(User).filter(User.id == data.user_id).first()
+    user = None
+    if data.user_id:
+        user = db.query(User).filter(User.id == data.user_id).first()
+    if not user and data.email:
+        user = db.query(User).filter(func.lower(User.email) == data.email.strip().lower()).first()
+    if not user and data.instructor_id:
+        inst = db.query(Instructor).filter(Instructor.id == data.instructor_id).first()
+        if inst:
+            clean_em = (data.email or inst.email or "").strip().lower()
+            if not clean_em:
+                raise HTTPException(status_code=400, detail="Coach email is required to set a password")
+            user = User(
+                email=clean_em,
+                name=inst.name or "",
+                password_hash=hash_password(data.new_password),
+                password_plain=data.new_password,
+                role="head_coach" if getattr(inst, "is_head_coach", False) else "coach",
+                school_name=inst.school or "",
+                phone=inst.phone or "",
+                auth_provider="email",
+                approval_status="approved",
+                is_active=True,
+                created_by_school=True,
+            )
+            db.add(user)
+            db.flush()
+            inst.user_id = user.id
+            db.commit()
+            return {"message": "Password set successfully"}
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     user.password_hash = hash_password(data.new_password)
     user.password_plain = data.new_password
+    if data.instructor_id:
+        inst = db.query(Instructor).filter(Instructor.id == data.instructor_id).first()
+        if inst and not inst.user_id:
+            inst.user_id = user.id
     db.commit()
     return {"message": "Password updated successfully"}
 
@@ -9080,6 +9416,8 @@ def _serialize_public_booking(b: PublicBooking) -> Dict[str, Any]:
         "checked_in": bool(b.checked_in),
         "razorpay_order_id": b.razorpay_order_id,
         "razorpay_payment_id": b.razorpay_payment_id,
+        "instamojo_request_id": b.instamojo_request_id or "",
+        "instamojo_payment_id": b.instamojo_payment_id or "",
         "upi_utr": b.upi_utr or "",
         "upi_proof_url": b.upi_proof_url or "",
         "customerName": b.customer_name,
@@ -9096,6 +9434,84 @@ def _serialize_public_booking(b: PublicBooking) -> Dict[str, Any]:
     }
 
 
+def _resolve_active_gateway_mode(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    key_id = (cfg.get("razorpay_key_id") or "").strip()
+    key_secret = (cfg.get("razorpay_key_secret") or "").strip()
+    rzp_enabled = cfg.get("enabled", True)
+    rzp_ready = bool(key_id and key_secret and rzp_enabled)
+
+    imojo_api_key = (cfg.get("instamojo_api_key") or "").strip()
+    imojo_auth_token = (cfg.get("instamojo_auth_token") or "").strip()
+    imojo_enabled = cfg.get("instamojo_enabled", True)
+    imojo_ready = bool(imojo_api_key and imojo_auth_token and imojo_enabled)
+
+    upi_id = (cfg.get("upi_id") or "").strip()
+    upi_qr_url = (cfg.get("upi_qr_url") or "").strip()
+    upi_enabled = cfg.get("upi_enabled", True)
+    upi_ready = bool((upi_id or upi_qr_url) and upi_enabled)
+
+    pref = (cfg.get("preferred_gateway") or "auto").strip().lower()
+    if pref == "instamojo" and imojo_ready:
+        mode = "instamojo"
+    elif pref == "razorpay" and rzp_ready:
+        mode = "razorpay"
+    elif rzp_ready:
+        mode = "razorpay"
+    elif imojo_ready:
+        mode = "instamojo"
+    elif upi_ready:
+        mode = "upi_manual"
+    else:
+        mode = "none"
+
+    return {
+        "mode": mode,
+        "rzp_ready": rzp_ready,
+        "imojo_ready": imojo_ready,
+        "upi_ready": upi_ready,
+        "key_id": key_id,
+        "key_secret": key_secret,
+        "imojo_api_key": imojo_api_key,
+        "imojo_auth_token": imojo_auth_token,
+        "imojo_test_mode": bool(cfg.get("instamojo_test_mode", False)),
+        "upi_id": upi_id,
+        "upi_qr_url": upi_qr_url,
+        "preferred_gateway": pref,
+    }
+
+
+def _instamojo_api_call(cfg: Dict[str, Any], method: str, path: str, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    import urllib.request
+    import urllib.parse
+    import urllib.error
+
+    api_key = (cfg.get("instamojo_api_key") or "").strip()
+    auth_token = (cfg.get("instamojo_auth_token") or "").strip()
+    if not api_key or not auth_token:
+        raise HTTPException(status_code=400, detail="Instamojo API Key or Auth Token is missing for this school.")
+    base = "https://test.instamojo.com/api/1.1" if cfg.get("instamojo_test_mode") else "https://api.instamojo.com/api/1.1"
+    url = f"{base}{path}"
+    data_bytes = urllib.parse.urlencode(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(
+        url,
+        data=data_bytes,
+        headers={
+            "X-Api-Key": api_key,
+            "X-Auth-Token": auth_token,
+            "Accept": "application/json",
+        },
+        method=method.upper(),
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="ignore")
+        raise HTTPException(status_code=502, detail=f"Instamojo error: {err_body}")
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Instamojo connection error: {e}")
+
+
 @app.get("/api/school/payment-config")
 def get_school_payment_config(
     school_id: Optional[int] = None,
@@ -9106,29 +9522,32 @@ def get_school_payment_config(
     if not school:
         raise HTTPException(status_code=404, detail="School not found")
     cfg = _parse_payment_config(school)
-    key_id = (cfg.get("razorpay_key_id") or "").strip()
-    key_secret = (cfg.get("razorpay_key_secret") or "").strip()
+    st = _resolve_active_gateway_mode(cfg)
     enabled = cfg.get("enabled", True)
     currency = (cfg.get("currency") or "INR").upper()
-    upi_id = (cfg.get("upi_id") or "").strip()
-    upi_qr_url = (cfg.get("upi_qr_url") or "").strip()
     upi_enabled = cfg.get("upi_enabled", True)
-    rzp_ready = bool(key_id and key_secret and enabled)
-    upi_ready = bool((upi_id or upi_qr_url) and upi_enabled)
+    imojo_enabled = cfg.get("instamojo_enabled", True)
     return {
         "school_id": school.id,
         "school_name": school.name,
-        "configured": rzp_ready,
+        "configured": st["rzp_ready"],
         "enabled": bool(enabled),
-        "gateway": "razorpay",
-        "razorpay_key_id": key_id,
-        "has_secret": bool(key_secret),
+        "gateway": st["mode"],
+        "preferred_gateway": st["preferred_gateway"],
+        "razorpay_key_id": st["key_id"],
+        "has_secret": bool(st["key_secret"]),
+        "instamojo_api_key": st["imojo_api_key"],
+        "has_instamojo_token": bool(st["imojo_auth_token"]),
+        "has_instamojo_salt": bool((cfg.get("instamojo_salt") or "").strip()),
+        "instamojo_enabled": bool(imojo_enabled),
+        "instamojo_test_mode": st["imojo_test_mode"],
+        "instamojo_configured": st["imojo_ready"],
         "currency": currency,
-        "upi_id": upi_id,
-        "upi_qr_url": upi_qr_url,
+        "upi_id": st["upi_id"],
+        "upi_qr_url": st["upi_qr_url"],
         "upi_enabled": bool(upi_enabled),
-        "upi_configured": upi_ready,
-        "active_mode": "razorpay" if rzp_ready else ("upi_manual" if upi_ready else "none"),
+        "upi_configured": st["upi_ready"],
+        "active_mode": st["mode"],
     }
 
 
@@ -9146,6 +9565,16 @@ async def save_school_payment_config(request: Request, db: OrmSession = Depends(
     key_id = (body.get("razorpay_key_id") if body.get("razorpay_key_id") is not None else existing.get("razorpay_key_id") or "").strip()
     incoming_secret = body.get("razorpay_key_secret")
     key_secret = (incoming_secret.strip() if isinstance(incoming_secret, str) and incoming_secret.strip() else (existing.get("razorpay_key_secret") or "").strip())
+
+    imojo_api_key = (body.get("instamojo_api_key") if body.get("instamojo_api_key") is not None else existing.get("instamojo_api_key") or "").strip()
+    incoming_imojo_token = body.get("instamojo_auth_token")
+    imojo_auth_token = (incoming_imojo_token.strip() if isinstance(incoming_imojo_token, str) and incoming_imojo_token.strip() else (existing.get("instamojo_auth_token") or "").strip())
+    incoming_imojo_salt = body.get("instamojo_salt")
+    imojo_salt = (incoming_imojo_salt.strip() if isinstance(incoming_imojo_salt, str) and incoming_imojo_salt.strip() else (existing.get("instamojo_salt") or "").strip())
+    imojo_enabled = body.get("instamojo_enabled") if body.get("instamojo_enabled") is not None else existing.get("instamojo_enabled", True)
+    imojo_test_mode = body.get("instamojo_test_mode") if body.get("instamojo_test_mode") is not None else existing.get("instamojo_test_mode", False)
+
+    preferred_gateway = (body.get("preferred_gateway") or existing.get("preferred_gateway") or "auto").strip().lower()
     currency = (body.get("currency") or existing.get("currency") or "INR").strip().upper()
     enabled = body.get("enabled") if body.get("enabled") is not None else existing.get("enabled", True)
     upi_id = (body.get("upi_id") if body.get("upi_id") is not None else existing.get("upi_id") or "").strip()
@@ -9153,9 +9582,15 @@ async def save_school_payment_config(request: Request, db: OrmSession = Depends(
     upi_enabled = body.get("upi_enabled") if body.get("upi_enabled") is not None else existing.get("upi_enabled", True)
 
     new_cfg = {
-        "gateway": "razorpay",
+        "gateway": preferred_gateway,
+        "preferred_gateway": preferred_gateway,
         "razorpay_key_id": key_id,
         "razorpay_key_secret": key_secret,
+        "instamojo_api_key": imojo_api_key,
+        "instamojo_auth_token": imojo_auth_token,
+        "instamojo_salt": imojo_salt,
+        "instamojo_enabled": bool(imojo_enabled),
+        "instamojo_test_mode": bool(imojo_test_mode),
         "currency": currency,
         "enabled": bool(enabled),
         "upi_id": upi_id,
@@ -9165,22 +9600,28 @@ async def save_school_payment_config(request: Request, db: OrmSession = Depends(
     }
     school.payment_config_json = json.dumps(new_cfg)
     db.commit()
-    rzp_ready = bool(key_id and key_secret and enabled)
-    upi_ready = bool((upi_id or upi_qr_url) and upi_enabled)
+    st = _resolve_active_gateway_mode(new_cfg)
     return {
         "school_id": school.id,
         "school_name": school.name,
-        "configured": rzp_ready,
+        "configured": st["rzp_ready"],
         "enabled": bool(enabled),
-        "gateway": "razorpay",
+        "gateway": st["mode"],
+        "preferred_gateway": st["preferred_gateway"],
         "razorpay_key_id": key_id,
         "has_secret": bool(key_secret),
+        "instamojo_api_key": imojo_api_key,
+        "has_instamojo_token": bool(imojo_auth_token),
+        "has_instamojo_salt": bool(imojo_salt),
+        "instamojo_enabled": bool(imojo_enabled),
+        "instamojo_test_mode": bool(imojo_test_mode),
+        "instamojo_configured": st["imojo_ready"],
         "currency": currency,
         "upi_id": upi_id,
         "upi_qr_url": upi_qr_url,
         "upi_enabled": bool(upi_enabled),
-        "upi_configured": upi_ready,
-        "active_mode": "razorpay" if rzp_ready else ("upi_manual" if upi_ready else "none"),
+        "upi_configured": st["upi_ready"],
+        "active_mode": st["mode"],
     }
 
 
@@ -9194,22 +9635,8 @@ def get_public_payment_config(
     if not school:
         raise HTTPException(status_code=404, detail="School not found")
     cfg = _parse_payment_config(school)
-    key_id = (cfg.get("razorpay_key_id") or "").strip()
-    key_secret = (cfg.get("razorpay_key_secret") or "").strip()
-    enabled = cfg.get("enabled", True)
-    rzp_ready = bool(key_id and key_secret and enabled)
-    upi_id = (cfg.get("upi_id") or "").strip()
-    upi_qr_url = (cfg.get("upi_qr_url") or "").strip()
-    upi_enabled = cfg.get("upi_enabled", True)
-    upi_ready = bool((upi_id or upi_qr_url) and upi_enabled)
-
-    # Priority 1: Razorpay if configured; Priority 2: Manual UPI/QR fallback ONLY if no Razorpay
-    if rzp_ready:
-        mode = "razorpay"
-    elif upi_ready:
-        mode = "upi_manual"
-    else:
-        mode = "none"
+    st = _resolve_active_gateway_mode(cfg)
+    mode = st["mode"]
 
     return {
         "school_id": school.id,
@@ -9217,9 +9644,11 @@ def get_public_payment_config(
         "configured": mode != "none",
         "mode": mode,
         "gateway": mode,
-        "razorpay_key_id": key_id if rzp_ready else "",
-        "upi_id": upi_id if mode == "upi_manual" else "",
-        "upi_qr_url": upi_qr_url if mode == "upi_manual" else "",
+        "razorpay_key_id": st["key_id"] if mode == "razorpay" else "",
+        "instamojo_enabled": st["imojo_ready"],
+        "instamojo_test_mode": st["imojo_test_mode"],
+        "upi_id": st["upi_id"] if mode == "upi_manual" else "",
+        "upi_qr_url": st["upi_qr_url"] if mode == "upi_manual" else "",
         "currency": (cfg.get("currency") or "INR").upper(),
     }
 
@@ -9329,6 +9758,26 @@ async def verify_public_razorpay_payment(request: Request, db: OrmSession = Depe
     import hashlib
 
     body = await request.json()
+    if method == "instamojo":
+        payment_request_id = (body.get("payment_request_id") or "").strip()
+        payment_id = (body.get("payment_id") or "").strip()
+        if not payment_request_id or not payment_id:
+            raise HTTPException(status_code=400, detail="Missing Instamojo verification fields")
+        school = _resolve_school_for_payment(db, school_id=b.school_id, school_name=b.school_name)
+        cfg = _parse_payment_config(school)
+        if not _verify_instamojo_payment_server(cfg, payment_request_id, payment_id):
+            raise HTTPException(status_code=400, detail="Instamojo balance payment not verified as Credit")
+        b.amount = float(b.amount or 0) + bal_amount
+        b.payment_status = "paid"
+        b.instamojo_request_id = payment_request_id
+        b.instamojo_payment_id = payment_id
+        b.notes = re.sub(r"Balance Due:\s*₹[0-9.,]+", f"Balance Paid in Full (₹{bal_amount:.2f})", b.notes or "")
+        act.append({"at": datetime.utcnow().isoformat(), "text": f"Remaining balance of ₹{bal_amount:.2f} paid via Instamojo ({payment_id})"})
+        b.activity_json = json.dumps(act)
+        db.commit()
+        db.refresh(b)
+        return {"status": "paid", "booking": _serialize_public_booking(b)}
+
     order_id = (body.get("razorpay_order_id") or "").strip()
     payment_id = (body.get("razorpay_payment_id") or "").strip()
     signature = (body.get("razorpay_signature") or "").strip()
@@ -9380,10 +9829,172 @@ async def verify_public_razorpay_payment(request: Request, db: OrmSession = Depe
     return {"status": "paid", "booking": _serialize_public_booking(booking)}
 
 
+def _verify_instamojo_payment_server(cfg: Dict[str, Any], payment_request_id: str, payment_id: str) -> bool:
+    resp = _instamojo_api_call(cfg, "GET", f"/payment-requests/{payment_request_id}/{payment_id}/")
+    pr = resp.get("payment_request") or {}
+    payment_obj = pr.get("payment")
+    if isinstance(payment_obj, dict):
+        if str(payment_obj.get("status") or "").strip().lower() == "credit":
+            return True
+    # Fallback: query the payment_request itself and scan payments[]
+    resp2 = _instamojo_api_call(cfg, "GET", f"/payment-requests/{payment_request_id}/")
+    pr2 = resp2.get("payment_request") or {}
+    for p in (pr2.get("payments") or []):
+        if str(p.get("payment_id") or "").strip() == payment_id and str(p.get("status") or "").strip().lower() == "credit":
+            return True
+    if str(pr2.get("status") or "").strip().lower() == "completed":
+        return True
+    return False
+
+
+@app.post("/api/public/instamojo/create-request")
+async def create_public_instamojo_request(request: Request, db: OrmSession = Depends(get_db)):
+    body = await request.json()
+    school = _resolve_school_for_payment(
+        db,
+        school_id=body.get("school_id"),
+        school_name=body.get("school_name"),
+    )
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found")
+
+    cfg = _parse_payment_config(school)
+    st = _resolve_active_gateway_mode(cfg)
+    if not st["imojo_ready"]:
+        raise HTTPException(status_code=400, detail="Instamojo is not configured or enabled for this school.")
+
+    amount_inr = float(body.get("amount") or 0)
+    if amount_inr < 9:
+        raise HTTPException(status_code=400, detail="Instamojo requires a minimum payment amount of ₹9.00")
+
+    purpose_raw = (body.get("service_name") or body.get("purpose") or f"{school.name} Booking").strip()
+    purpose = (purpose_raw[:28] if len(purpose_raw) > 28 else purpose_raw) or "Surf Booking"
+
+    import re as _re
+    raw_phone = str(body.get("customer_phone") or "").strip()
+    digits = _re.sub(r"\D", "", raw_phone)
+    clean_phone = digits[-10:] if len(digits) >= 10 else ""
+
+    imojo_payload = {
+        "purpose": purpose,
+        "amount": f"{amount_inr:.2f}",
+        "send_email": "false",
+        "send_sms": "false",
+        "allow_repeated_payments": "false",
+    }
+    buyer_name = (body.get("customer_name") or "").strip()
+    buyer_email = (body.get("customer_email") or "").strip()
+    redirect_url = (body.get("redirect_url") or "").strip()
+    if buyer_name:
+        imojo_payload["buyer_name"] = buyer_name[:75]
+    if buyer_email and "@" in buyer_email:
+        imojo_payload["email"] = buyer_email[:75]
+    if clean_phone:
+        imojo_payload["phone"] = clean_phone
+    if redirect_url.startswith("http://") or redirect_url.startswith("https://"):
+        imojo_payload["redirect_url"] = redirect_url
+
+    resp = _instamojo_api_call(cfg, "POST", "/payment-requests/", imojo_payload)
+    pr = resp.get("payment_request") or {}
+    req_id = (pr.get("id") or "").strip()
+    longurl = (pr.get("longurl") or "").strip()
+    if not req_id or not longurl:
+        raise HTTPException(status_code=502, detail=f"Instamojo did not return a payment URL: {resp}")
+
+    for_balance = bool(body.get("for_balance"))
+    booking_ref = (body.get("booking_ref") or f"ATH-{int(datetime.utcnow().timestamp()) % 1000000}").strip()
+
+    if for_balance:
+        existing_b = db.query(PublicBooking).filter(func.lower(PublicBooking.booking_ref) == booking_ref.lower()).first()
+        if existing_b:
+            existing_b.instamojo_request_id = req_id
+            db.commit()
+    else:
+        activity = [{"at": datetime.utcnow().isoformat(), "text": "Booking initiated — awaiting Instamojo payment"}]
+        booking = PublicBooking(
+            booking_ref=booking_ref,
+            school_id=school.id,
+            school_name=school.name,
+            student_id=body.get("student_id"),
+            service_type=body.get("service_type") or "Session",
+            service_name=body.get("service_name") or "Surf Session",
+            date_str=body.get("date_str") or "",
+            time_str=body.get("time_str") or "",
+            duration_mins=int(body.get("duration_mins") or 120),
+            people=int(body.get("people") or 1),
+            amount=amount_inr,
+            currency=(cfg.get("currency") or body.get("currency") or "INR").upper(),
+            payment_method="instamojo",
+            payment_status="pending",
+            status="pending_payment",
+            checked_in=False,
+            instamojo_request_id=req_id,
+            customer_name=buyer_name,
+            customer_email=buyer_email,
+            customer_phone=raw_phone,
+            participants_json=json.dumps(body.get("participants") or []),
+            emergency_contact=body.get("emergency_contact") or "",
+            notes=body.get("notes") or "",
+            activity_json=json.dumps(activity),
+        )
+        db.add(booking)
+        db.commit()
+        db.refresh(booking)
+
+    return {
+        "booking_ref": booking_ref,
+        "payment_request_id": req_id,
+        "longurl": longurl,
+        "amount": amount_inr,
+        "currency": (cfg.get("currency") or "INR").upper(),
+        "test_mode": st["imojo_test_mode"],
+    }
+
+
+@app.post("/api/public/instamojo/verify")
+async def verify_public_instamojo_payment(request: Request, db: OrmSession = Depends(get_db)):
+    body = await request.json()
+    payment_request_id = (body.get("payment_request_id") or "").strip()
+    payment_id = (body.get("payment_id") or "").strip()
+    booking_ref = (body.get("booking_ref") or "").strip()
+
+    if not payment_request_id or not payment_id:
+        raise HTTPException(status_code=400, detail="Missing Instamojo payment_request_id or payment_id")
+
+    booking = db.query(PublicBooking).filter(PublicBooking.instamojo_request_id == payment_request_id).first()
+    if not booking and booking_ref:
+        booking = db.query(PublicBooking).filter(func.lower(PublicBooking.booking_ref) == booking_ref.lower()).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found for this Instamojo request")
+
+    school = _resolve_school_for_payment(db, school_id=booking.school_id, school_name=booking.school_name)
+    cfg = _parse_payment_config(school)
+    if not _verify_instamojo_payment_server(cfg, payment_request_id, payment_id):
+        raise HTTPException(status_code=400, detail="Instamojo payment could not be verified as Credit")
+
+    booking.payment_status = "paid"
+    booking.status = "confirmed"
+    booking.instamojo_request_id = payment_request_id
+    booking.instamojo_payment_id = payment_id
+    if body.get("student_id"):
+        booking.student_id = int(body["student_id"])
+    try:
+        act = json.loads(booking.activity_json or "[]")
+    except Exception:
+        act = []
+    act.append({"at": datetime.utcnow().isoformat(), "text": f"Payment verified via Instamojo ({payment_id})"})
+    booking.activity_json = json.dumps(act)
+    db.commit()
+    db.refresh(booking)
+
+    return {"status": "paid", "booking": _serialize_public_booking(booking)}
+
+
 @app.get("/api/school/bookings")
 def list_school_bookings(
     school_id: Optional[int] = None,
     school_name: Optional[str] = None,
+    include_proof: bool = True,
     db: OrmSession = Depends(get_db),
     auth: Dict[str, Any] = Depends(require_auth)
 ):
@@ -9397,9 +10008,25 @@ def list_school_bookings(
     if school_id:
         q = q.filter(PublicBooking.school_id == school_id)
     elif school_name:
-        q = q.filter(func.lower(PublicBooking.school_name) == school_name.strip().lower())
+        clean_sch = school_name.strip().lower()
+        sch_row = db.query(School).filter(func.lower(func.trim(School.name)) == clean_sch).first()
+        if sch_row:
+            q = q.filter(
+                or_(
+                    PublicBooking.school_id == sch_row.id,
+                    func.lower(func.trim(PublicBooking.school_name)) == clean_sch,
+                )
+            )
+        else:
+            q = q.filter(func.lower(func.trim(PublicBooking.school_name)) == clean_sch)
     rows = q.order_by(PublicBooking.created_at.desc()).all()
-    return {"bookings": [_serialize_public_booking(b) for b in rows]}
+    serialized = []
+    for b in rows:
+        item = _serialize_public_booking(b)
+        if not include_proof:
+            item["upi_proof_url"] = ""
+        serialized.append(item)
+    return {"bookings": serialized}
 
 
 @app.get("/api/public/bookings/{ref}")
@@ -9408,6 +10035,89 @@ def get_public_booking(ref: str, db: OrmSession = Depends(get_db)):
     if not b:
         raise HTTPException(status_code=404, detail="Booking not found")
     return {"booking": _serialize_public_booking(b)}
+
+
+@app.post("/api/public/bookings/{ref}/pay-balance")
+async def pay_booking_balance(ref: str, request: Request, db: OrmSession = Depends(get_db)):
+    import hmac
+    import hashlib
+    import re
+
+    b = db.query(PublicBooking).filter(func.lower(PublicBooking.booking_ref) == ref.strip().lower()).first()
+    if not b:
+        raise HTTPException(status_code=404, detail="Booking not found")
+
+    body = await request.json()
+    method = (body.get("payment_method") or "razorpay").strip().lower()
+    bal_amount = float(body.get("amount") or 0)
+    if bal_amount <= 0:
+        raise HTTPException(status_code=400, detail="Valid balance amount is required")
+
+    try:
+        act = json.loads(b.activity_json or "[]")
+    except Exception:
+        act = []
+
+    if method == "upi_manual":
+        upi_utr = (body.get("upi_utr") or "").strip()
+        if not upi_utr:
+            raise HTTPException(status_code=400, detail="UPI UTR / Reference ID is required")
+        b.notes = re.sub(r"Balance Due:\s*₹[0-9.,]+", f"Balance UPI Pending (UTR: {upi_utr})", b.notes or "")
+        act.append({"at": datetime.utcnow().isoformat(), "text": f"Balance of ₹{bal_amount:.2f} submitted via UPI (UTR: {upi_utr}) — awaiting school verification"})
+        b.activity_json = json.dumps(act)
+        db.commit()
+        db.refresh(b)
+        return {"status": "pending_verification", "booking": _serialize_public_booking(b)}
+
+    if method == "instamojo":
+        payment_request_id = (body.get("payment_request_id") or "").strip()
+        payment_id = (body.get("payment_id") or "").strip()
+        if not payment_request_id or not payment_id:
+            raise HTTPException(status_code=400, detail="Missing Instamojo verification fields")
+        school = _resolve_school_for_payment(db, school_id=b.school_id, school_name=b.school_name)
+        cfg = _parse_payment_config(school)
+        if not _verify_instamojo_payment_server(cfg, payment_request_id, payment_id):
+            raise HTTPException(status_code=400, detail="Instamojo balance payment not verified as Credit")
+        b.amount = float(b.amount or 0) + bal_amount
+        b.payment_status = "paid"
+        b.instamojo_request_id = payment_request_id
+        b.instamojo_payment_id = payment_id
+        b.notes = re.sub(r"Balance Due:\s*₹[0-9.,]+", f"Balance Paid in Full (₹{bal_amount:.2f})", b.notes or "")
+        act.append({"at": datetime.utcnow().isoformat(), "text": f"Remaining balance of ₹{bal_amount:.2f} paid via Instamojo ({payment_id})"})
+        b.activity_json = json.dumps(act)
+        db.commit()
+        db.refresh(b)
+        return {"status": "paid", "booking": _serialize_public_booking(b)}
+
+    order_id = (body.get("razorpay_order_id") or "").strip()
+    payment_id = (body.get("razorpay_payment_id") or "").strip()
+    signature = (body.get("razorpay_signature") or "").strip()
+    if not order_id or not payment_id or not signature:
+        raise HTTPException(status_code=400, detail="Missing Razorpay verification fields")
+
+    school = _resolve_school_for_payment(db, school_id=b.school_id, school_name=b.school_name)
+    cfg = _parse_payment_config(school)
+    key_secret = (cfg.get("razorpay_key_secret") or "").strip()
+    if not key_secret:
+        raise HTTPException(status_code=400, detail="School payment secret missing")
+
+    expected = hmac.new(
+        key_secret.encode("utf-8"),
+        f"{order_id}|{payment_id}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(expected, signature):
+        raise HTTPException(status_code=400, detail="Invalid Razorpay payment signature")
+
+    b.amount = float(b.amount or 0) + bal_amount
+    b.payment_status = "paid"
+    b.razorpay_payment_id = payment_id
+    b.notes = re.sub(r"Balance Due:\s*₹[0-9.,]+", f"Balance Paid in Full (₹{bal_amount:.2f})", b.notes or "")
+    act.append({"at": datetime.utcnow().isoformat(), "text": f"Remaining balance of ₹{bal_amount:.2f} paid via Razorpay ({payment_id})"})
+    b.activity_json = json.dumps(act)
+    db.commit()
+    db.refresh(b)
+    return {"status": "paid", "booking": _serialize_public_booking(b)}
 
 
 @app.patch("/api/school/bookings/{ref}")
@@ -9590,23 +10300,28 @@ async def reject_school_upi_booking(ref: str, request: Request, db: OrmSession =
     return {"status": "rejected", "booking": _serialize_public_booking(b)}
 
 
-@app.get("/api/students/{student_id}/public-bookings")
-def get_student_public_bookings(student_id: int, db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_auth)):
-    st = db.query(Student).filter(Student.id == student_id).first()
+@app.get("/api/students/{student_ref}/public-bookings")
+def get_student_public_bookings(student_ref: str, db: OrmSession = Depends(get_db), auth: Dict[str, Any] = Depends(require_auth)):
+    ref_clean = (student_ref or "").strip()
+    if ref_clean.isdigit():
+        st = db.query(Student).filter(Student.id == int(ref_clean)).first()
+    else:
+        st = db.query(Student).filter(func.lower(Student.unique_code) == ref_clean.lower()).first()
+    resolved_sid = st.id if st else (int(ref_clean) if ref_clean.isdigit() else -1)
     if st:
         _assert_student_access(auth, st)
-    elif auth.get("is_student") and auth.get("student_id") != student_id:
+    elif auth.get("is_student") and auth.get("student_id") != resolved_sid:
         raise HTTPException(status_code=403, detail="Access denied")
     q = db.query(PublicBooking)
     if st and st.email:
         q = q.filter(
             or_(
-                PublicBooking.student_id == student_id,
+                PublicBooking.student_id == resolved_sid,
                 func.lower(PublicBooking.customer_email) == st.email.strip().lower(),
             )
         )
     else:
-        q = q.filter(PublicBooking.student_id == student_id)
+        q = q.filter(PublicBooking.student_id == resolved_sid)
     rows = q.order_by(PublicBooking.created_at.desc()).all()
     return {"bookings": [_serialize_public_booking(b) for b in rows]}
 

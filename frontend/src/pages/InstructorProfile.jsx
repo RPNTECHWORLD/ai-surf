@@ -323,7 +323,7 @@ const InstructorProfile = () => {
 
     setIsSavingPass(true);
     try {
-      const res = await fetch(`${API}/api/instructors/${id}/set-password`, {
+      const res = await fetch(`${API}/api/instructors/${instructor?.id || id}/set-password`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: coachEmail, password: newPass })
@@ -437,7 +437,7 @@ const InstructorProfile = () => {
       }
     }
 
-    const isSuper = (user?.role || '').toLowerCase().trim() === 'superadmin';
+    const isSuper = (currentUser?.role || '').toLowerCase().trim() === 'superadmin';
     const targetSchool = isFreelance
       ? 'individual / freelance coach'
       : (coachSchool || activeSchoolName || (isSuper ? 'all' : ''));
@@ -649,22 +649,42 @@ const InstructorProfile = () => {
 
   const fetchInstructor = async () => {
     try {
-      const saved = JSON.parse(sessionStorage.getItem('user') || '{}');
+      const saved = JSON.parse(sessionStorage.getItem('user') || localStorage.getItem('user') || '{}');
+      const savedRole = (saved?.role || '').toLowerCase().trim();
+      const isRegularCoach = (savedRole === 'coach' || savedRole === 'instructor') && !saved?.is_head_coach;
+      const ownCoachId = saved?.instructor_id || saved?.id;
+      const ownCoachCode = saved?.instructor_code || '';
+      const matchesOwn = (ownCoachId && String(id) === String(ownCoachId)) || (ownCoachCode && String(id).toLowerCase() === String(ownCoachCode).toLowerCase());
+      if (isRegularCoach && ownCoachId && !matchesOwn) {
+        navigate(`/instructors/${ownCoachCode || ownCoachId}`, { replace: true });
+        return;
+      }
 
-      // 1. Try direct fetch by ID (with 8s timeout so UI never hangs)
+      // 1. Try direct fetch by ID or unique_code (with 8s timeout so UI never hangs)
       let data = null;
+      let forbidden = false;
       try {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 8000);
-        const res = await fetch(`${API}/api/instructors/${id}`, { signal: controller.signal });
+        const res = await fetch(`${API}/api/instructors/${encodeURIComponent(id)}`, { signal: controller.signal });
         clearTimeout(timer);
         if (res.ok) {
           data = await res.json();
+        } else if (res.status === 403 || res.status === 401) {
+          forbidden = true;
+          if (ownCoachId && !matchesOwn && savedRole !== 'admin') {
+            navigate(`/instructors/${ownCoachCode || ownCoachId}`, { replace: true });
+            return;
+          }
+          if (res.status === 401) {
+            navigate(`/auth?redirect=${encodeURIComponent(window.location.pathname)}`, { replace: true });
+            return;
+          }
         }
       } catch (e) {}
 
-      // 2. If direct ID fetch failed, search all instructors list
-      if (!data) {
+      // 2. If direct ID fetch failed (and not forbidden), search scoped instructors list
+      if (!data && !forbidden) {
         try {
           const listRes = await fetch(`${API}/api/instructors`);
           if (listRes.ok) {
@@ -692,6 +712,9 @@ const InstructorProfile = () => {
         }
 
         setInstructor(data);
+        if (data.unique_code && String(id).toLowerCase() !== String(data.unique_code).toLowerCase()) {
+          navigate(`/instructors/${data.unique_code}`, { replace: true });
+        }
         if (data.email) setCoachEmail(data.email);
         if (Array.isArray(data.leaves)) setLeavesList(data.leaves);
 
@@ -1201,7 +1224,7 @@ const InstructorProfile = () => {
           </div>
           {canEditProfile && (
             <div className="ip-hero-actions" style={{ marginLeft: 'auto', display: 'flex', gap: '12px', alignItems: 'center' }}>
-              {(!instructor.has_password && !instructor.user_id && !instructor.password_plain) && (
+              {(!instructor.has_password && !instructor.user_id && !instructor.password_plain && !(canEditProfile && (sessionStorage.getItem('token') || '').includes('.'))) && (
                 <button
                   type="button"
                   className="btn-secondary"
@@ -2754,6 +2777,25 @@ const InstructorProfile = () => {
                               >
                                 {l.status === 'Approved' ? '✅ Approved' : (l.status === 'Rejected' ? '❌ Rejected' : '⏳ Pending Review')}
                               </span>
+                              {canEditProfile && (l.status || '').toLowerCase() === 'pending' && (
+                                <button
+                                  type="button"
+                                  disabled={withdrawingId === l.id}
+                                  onClick={() => handleCancelLeave(l.id)}
+                                  style={{
+                                    padding: '4px 10px',
+                                    borderRadius: '8px',
+                                    border: '1px solid #FECACA',
+                                    background: '#FEF2F2',
+                                    color: '#DC2626',
+                                    fontSize: '11.5px',
+                                    fontWeight: 700,
+                                    cursor: withdrawingId === l.id ? 'wait' : 'pointer',
+                                  }}
+                                >
+                                  {withdrawingId === l.id ? 'Cancelling...' : 'Cancel Leave'}
+                                </button>
+                              )}
                             </div>
                           </div>
 

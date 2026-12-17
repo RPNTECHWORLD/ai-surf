@@ -2277,14 +2277,21 @@ const Sessions = () => {
         ? 'Individual / Freelance Coach'
         : (effectiveSchool && !isSuperAdmin ? effectiveSchool : '');
 
-      if (!isSuperAdmin && !targetSchool) {
+      const coachInstId = isCoach ? (currentCoachInstructorId || currentUser?.id || null) : null;
+
+      if (!isSuperAdmin && !targetSchool && !coachInstId) {
         setSessions([]);
         return;
       }
 
-      const url = isSuperAdmin
-        ? (targetSchool ? `${API}/api/sessions?school=${encodeURIComponent(targetSchool)}` : `${API}/api/sessions`)
-        : `${API}/api/sessions?school=${encodeURIComponent(targetSchool)}`;
+      const sessQuery = new URLSearchParams();
+      if (isSuperAdmin) {
+        sessQuery.set('school', targetSchool || 'all');
+      } else {
+        if (targetSchool) sessQuery.set('school', targetSchool);
+        if (coachInstId) sessQuery.set('instructor_id', String(coachInstId));
+      }
+      const url = `${API}/api/sessions?${sessQuery.toString()}`;
 
       const r = await fetch(url);
       const data = await r.json();

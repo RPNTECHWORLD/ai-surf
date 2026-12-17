@@ -259,7 +259,7 @@ export default function PublicServiceBooking() {
         if (parsedServices.length === 0) {
           try {
             const posterRes = await fetch(
-              `${API}/api/schools/poster?school=${encodeURIComponent(matched.name)}&school_id=${matched.id}`
+              `${API}/api/schools/poster?school=${encodeURIComponent(matched.name)}&school_id=${matched.id}&include_certificate=false`
             );
             if (posterRes.ok) {
               const posterData = await posterRes.json();
@@ -520,6 +520,20 @@ export default function PublicServiceBooking() {
   const payableNow = isAdvanceSelected ? advanceAmount : grandTotal;
   const remainingBalance = isAdvanceSelected ? Math.max(0, Math.round((grandTotal - advanceAmount) * 100) / 100) : 0;
 
+  const isCheckoutReady = Boolean(
+    emailVerified &&
+    guestForm.firstName.trim() &&
+    guestForm.lastName.trim() &&
+    guestForm.email.trim() &&
+    guestForm.phone.trim() &&
+    guestForm.dob &&
+    guestForm.gender &&
+    guestForm.password.length >= 6 &&
+    guestForm.password === guestForm.confirmPassword &&
+    agreedTerms &&
+    (paymentConfig.mode !== 'upi_manual' || upiUtr.trim())
+  );
+
   const toggleExtra = (key) => {
     setSelectedExtras((prev) => ({ ...prev, [key]: !prev[key] }));
   };
@@ -548,6 +562,111 @@ export default function PublicServiceBooking() {
       script.onerror = () => resolve(false);
       document.body.appendChild(script);
     });
+
+  const loadInstamojoScript = () =>
+    new Promise((resolve) => {
+      if (window.Instamojo) {
+        resolve(true);
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = 'https://js.instamojo.com/v1/checkout.js';
+      script.async = true;
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      document.body.appendChild(script);
+    });
+
+  // Handle Instamojo redirect-return (?payment_request_id=...&payment_id=...&payment_status=...)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const prId = params.get('payment_request_id');
+    const payId = params.get('payment_id');
+    const payStatus = params.get('payment_status');
+    if (!prId || !payId) return;
+
+    const rawSnap = sessionStorage.getItem('athnex_pending_instamojo_checkout');
+    if (!rawSnap) return;
+    let snap = null;
+    try {
+      snap = JSON.parse(rawSnap);
+    } catch {
+      return;
+    }
+    if (!snap || !snap.refCode) return;
+
+    // Clean Instamojo query params from URL
+    const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+    window.history.replaceState({}, '', cleanUrl);
+
+    if (payStatus && payStatus.toLowerCase() !== 'credit') {
+      sessionStorage.removeItem('athnex_pending_instamojo_checkout');
+      setCheckoutError('Instamojo payment was not completed. Please try again.');
+      setStep(2);
+      return;
+    }
+
+    (async () => {
+      setStep(2);
+      setIsSubmittingCheckout(true);
+      try {
+        const verifyRes = await fetch(`${API}/api/public/instamojo/verify`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            booking_ref: snap.refCode,
+            payment_request_id: prId,
+            payment_id: payId,
+          }),
+        });
+        const verifyData = await verifyRes.json().catch(() => ({}));
+        if (!verifyRes.ok || verifyData.status !== 'paid') {
+          throw new Error(verifyData.detail || 'Instamojo payment verification failed.');
+        }
+
+        let createdStudentId = null;
+        const signupRes = await fetch(`${API}/api/auth/signup`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(snap.signupBody),
+        });
+        const signupData = await signupRes.json().catch(() => ({}));
+        if (signupRes.ok) {
+          if (signupData.access_token || signupData.token) {
+            const tok = signupData.access_token || signupData.token;
+            sessionStorage.setItem('token', tok);
+            localStorage.setItem('token', tok);
+          }
+          if (signupData.user) {
+            const uObj = { ...signupData.user, school: snap.schoolName, school_name: snap.schoolName };
+            sessionStorage.setItem('user', JSON.stringify(uObj));
+            localStorage.setItem('user', JSON.stringify(uObj));
+            createdStudentId = uObj.student_id || signupData.student?.id || null;
+          } else if (signupData.student?.id) {
+            createdStudentId = signupData.student.id;
+          }
+          if (createdStudentId) {
+            fetch(`${API}/api/school/bookings/${encodeURIComponent(snap.refCode)}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ student_id: createdStudentId }),
+            }).catch(() => {});
+          }
+        }
+        sessionStorage.removeItem('athnex_pending_instamojo_checkout');
+        const record = { ...snap.recordBase, studentId: createdStudentId, instamojoPaymentId: payId, paymentMethod: 'Instamojo' };
+        setConfirmedRecord(record);
+        setStep(3);
+        setIsSubmittingCheckout(false);
+        if (createdStudentId) {
+          navigate(`/students/${createdStudentId}`, { replace: true });
+        }
+      } catch (err) {
+        setCheckoutError(err.message || 'Instamojo payment verification failed.');
+        setIsSubmittingCheckout(false);
+      }
+    })();
+  }, [navigate]);
 
   const handleSendEmailOtp = async () => {
     const cleanEmail = guestForm.email.trim().toLowerCase();
@@ -864,6 +983,252 @@ export default function PublicServiceBooking() {
       return;
     }
 
+    const completePaidSignup = async (paymentId, methodLabel) => {
+      let createdStudentId = null;
+      const signupRes = await fetch(`${API}/api/auth/signup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: guestForm.email.trim().toLowerCase(),
+          password: guestForm.password,
+          role: 'athlete',
+          name: fullGuestName,
+          dob: guestForm.dob,
+          age: calculateAgeFromDob(guestForm.dob),
+          gender: guestForm.gender,
+          level: guestForm.level || 'Beginner',
+          swimming_ability: guestForm.swimmingAbility || 'Swimmer',
+          stance: guestForm.stance || 'regular',
+          phone: guestForm.phone.trim(),
+          whatsapp_number: guestForm.phone.trim(),
+          course_duration: chosenCourseDuration,
+          start_date: selectedDayObj.iso,
+          session_time: cleanSlotTime,
+          reminder_preference: 'WhatsApp Text',
+          guests_count: Math.max(0, participants - 1),
+          guests_details: extraGuestsDetails,
+          school: school.name,
+        }),
+      });
+
+      const signupData = await signupRes.json().catch(() => ({}));
+      if (!signupRes.ok) {
+        setCheckoutError(
+          signupData.detail ||
+            signupData.message ||
+            `Payment succeeded (${paymentId}), but account creation hit an issue. Reference: ${refCode}`
+        );
+      } else {
+        if (signupData.access_token || signupData.token) {
+          const tok = signupData.access_token || signupData.token;
+          sessionStorage.setItem('token', tok);
+          localStorage.setItem('token', tok);
+        }
+        if (signupData.user) {
+          const uObj = { ...signupData.user, school: school.name, school_name: school.name };
+          sessionStorage.setItem('user', JSON.stringify(uObj));
+          localStorage.setItem('user', JSON.stringify(uObj));
+          createdStudentId = uObj.student_id || signupData.student?.id || null;
+        } else if (signupData.student?.id) {
+          createdStudentId = signupData.student.id;
+        }
+
+        if (createdStudentId) {
+          fetch(`${API}/api/school/bookings/${encodeURIComponent(refCode)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ student_id: createdStudentId }),
+          }).catch(() => {});
+        }
+      }
+
+      const record = {
+        ref: refCode,
+        schoolName: school.name,
+        serviceName: getServiceName(primaryService),
+        serviceType: normalizeServiceType(primaryService),
+        primaryNotes: primaryService.description || '',
+        primaryCoach: primaryService.coach_name || '',
+        date: isFlexibleActive ? effectiveFlexibleDates.join(', ') : selectedDayObj.iso,
+        dateLabel: isFlexibleActive ? `Flexible (${effectiveFlexibleDates.length} days): ${effectiveFlexibleDates.join(', ')}` : selectedDayObj.fullLabel,
+        timeSlot: activeSlot?.label || '',
+        quantity: participants,
+        studentId: createdStudentId,
+        razorpayPaymentId: paymentId,
+        participants: [
+          { name: fullGuestName, level: guestForm.level || 'Beginner' },
+          ...extraGuestsDetails.map((g) => ({ name: g.name, level: g.level })),
+        ],
+        extras: chosenExtraItems.map((x) => ({
+          name: x.name,
+          type: x.type,
+          total: x.total,
+          timeLabel: x.svc?.serving_window || x.svc?.duration || 'Flexible',
+          notes: x.svc?.description || '',
+        })),
+        total: grandTotal,
+        firstName: firstNameOnly,
+        guestName: fullGuestName,
+        guestEmail: guestForm.email.trim(),
+        guestPhone: guestForm.phone.trim(),
+        emergencyContact: guestForm.emergencyContact.trim(),
+        paymentMethod: methodLabel,
+        cardLast4: '',
+        notes: guestForm.notes.trim(),
+        createdAt: new Date().toISOString(),
+      };
+
+      try {
+        const key = `athnex_public_bookings_${school.name}`;
+        const existing = JSON.parse(localStorage.getItem(key) || '[]');
+        localStorage.setItem(key, JSON.stringify([record, ...(Array.isArray(existing) ? existing : [])]));
+      } catch {
+        // ignore storage quota errors
+      }
+
+      setIsSubmittingCheckout(false);
+      setConfirmedRecord(record);
+      setStep(3);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    // Branch B: Instamojo Checkout Flow
+    if (paymentConfig.mode === 'instamojo') {
+      let reqData;
+      try {
+        const redirectTarget = `${window.location.origin}${window.location.pathname}`;
+        const reqRes = await fetch(`${API}/api/public/instamojo/create-request`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            school_id: school.id,
+            school_name: school.name,
+            service_type: normalizeServiceType(primaryService),
+            service_name: getServiceName(primaryService),
+            date_str: isFlexibleActive ? effectiveFlexibleDates.join(', ') : selectedDayObj.iso,
+            time_str: activeSlot?.label || '',
+            duration_mins: Number(primaryService.duration_mins || 120),
+            people: participants,
+            amount: payableNow,
+            currency: paymentConfig.currency || 'INR',
+            customer_name: fullGuestName,
+            customer_email: guestForm.email.trim().toLowerCase(),
+            customer_phone: guestForm.phone.trim(),
+            participants: [
+              { name: fullGuestName, level: guestForm.level || 'Beginner' },
+              ...extraGuestsDetails.map((g) => ({ name: g.name, level: g.level })),
+            ],
+            emergency_contact: guestForm.emergencyContact.trim(),
+            notes: bookingNotesText,
+            booking_ref: refCode,
+            redirect_url: redirectTarget,
+          }),
+        });
+        reqData = await reqRes.json().catch(() => ({}));
+        if (!reqRes.ok || !reqData.longurl || !reqData.payment_request_id) {
+          throw new Error(reqData.detail || 'Could not initiate Instamojo payment.');
+        }
+      } catch (err) {
+        setCheckoutError(err.message || 'Could not initiate Instamojo payment.');
+        setIsSubmittingCheckout(false);
+        return;
+      }
+
+      // Persist snapshot in case Instamojo performs a full-page redirect
+      try {
+        sessionStorage.setItem(
+          'athnex_pending_instamojo_checkout',
+          JSON.stringify({
+            refCode,
+            schoolName: school.name,
+            signupBody: {
+              email: guestForm.email.trim().toLowerCase(),
+              password: guestForm.password,
+              role: 'athlete',
+              name: fullGuestName,
+              dob: guestForm.dob,
+              age: calculateAgeFromDob(guestForm.dob),
+              gender: guestForm.gender,
+              level: guestForm.level || 'Beginner',
+              swimming_ability: guestForm.swimmingAbility || 'Swimmer',
+              stance: guestForm.stance || 'regular',
+              phone: guestForm.phone.trim(),
+              whatsapp_number: guestForm.phone.trim(),
+              course_duration: chosenCourseDuration,
+              start_date: selectedDayObj.iso,
+              session_time: cleanSlotTime,
+              reminder_preference: 'WhatsApp Text',
+              guests_count: Math.max(0, participants - 1),
+              guests_details: extraGuestsDetails,
+              school: school.name,
+            },
+            recordBase: {
+              ref: refCode,
+              schoolName: school.name,
+              serviceName: getServiceName(primaryService),
+              serviceType: normalizeServiceType(primaryService),
+              date: isFlexibleActive ? effectiveFlexibleDates.join(', ') : selectedDayObj.iso,
+              dateLabel: isFlexibleActive ? `Flexible (${effectiveFlexibleDates.length} days): ${effectiveFlexibleDates.join(', ')}` : selectedDayObj.fullLabel,
+              timeSlot: activeSlot?.label || '',
+              quantity: participants,
+              total: grandTotal,
+              firstName: firstNameOnly,
+              guestName: fullGuestName,
+              guestEmail: guestForm.email.trim(),
+              guestPhone: guestForm.phone.trim(),
+              emergencyContact: guestForm.emergencyContact.trim(),
+              notes: guestForm.notes.trim(),
+              createdAt: new Date().toISOString(),
+            },
+          })
+        );
+      } catch {
+        // ignore
+      }
+
+      const sdkReady = await loadInstamojoScript();
+      if (sdkReady && window.Instamojo) {
+        window.Instamojo.configure({
+          handlers: {
+            onSuccess: async (imResponse) => {
+              try {
+                const payId = imResponse?.paymentId || imResponse?.payment_id || '';
+                const verifyRes = await fetch(`${API}/api/public/instamojo/verify`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    booking_ref: refCode,
+                    payment_request_id: reqData.payment_request_id,
+                    payment_id: payId,
+                  }),
+                });
+                const verifyData = await verifyRes.json().catch(() => ({}));
+                if (!verifyRes.ok || verifyData.status !== 'paid') {
+                  throw new Error(verifyData.detail || 'Instamojo payment verification failed.');
+                }
+                sessionStorage.removeItem('athnex_pending_instamojo_checkout');
+                await completePaidSignup(payId, 'Instamojo');
+              } catch (err) {
+                setCheckoutError(err.message || 'Instamojo verification failed.');
+                setIsSubmittingCheckout(false);
+              }
+            },
+            onFailure: () => {
+              setIsSubmittingCheckout(false);
+              setCheckoutError('Instamojo payment failed. Please try again.');
+            },
+            onClose: () => {
+              setIsSubmittingCheckout(false);
+            },
+          },
+        });
+        window.Instamojo.open(reqData.longurl);
+      } else {
+        window.location.href = reqData.longurl;
+      }
+      return;
+    }
+
     const sdkReady = await loadRazorpayScript();
     if (!sdkReady || !window.Razorpay) {
       setCheckoutError('Could not load Razorpay Checkout. Please check your internet connection.');
@@ -945,112 +1310,7 @@ export default function PublicServiceBooking() {
             throw new Error(verifyData.detail || 'Payment verification failed.');
           }
 
-          let createdStudentId = null;
-          const signupRes = await fetch(`${API}/api/auth/signup`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              email: guestForm.email.trim().toLowerCase(),
-              password: guestForm.password,
-              role: 'athlete',
-              name: fullGuestName,
-              dob: guestForm.dob,
-              age: calculateAgeFromDob(guestForm.dob),
-              gender: guestForm.gender,
-              level: guestForm.level || 'Beginner',
-              swimming_ability: guestForm.swimmingAbility || 'Swimmer',
-              stance: guestForm.stance || 'regular',
-              phone: guestForm.phone.trim(),
-              whatsapp_number: guestForm.phone.trim(),
-              course_duration: chosenCourseDuration,
-              start_date: selectedDayObj.iso,
-              session_time: cleanSlotTime,
-              reminder_preference: 'WhatsApp Text',
-              guests_count: Math.max(0, participants - 1),
-              guests_details: extraGuestsDetails,
-              school: school.name,
-            }),
-          });
-
-          const signupData = await signupRes.json().catch(() => ({}));
-          if (!signupRes.ok) {
-            setCheckoutError(
-              signupData.detail ||
-                signupData.message ||
-                `Payment succeeded (${rzpResponse.razorpay_payment_id}), but account creation hit an issue. Reference: ${refCode}`
-            );
-          } else {
-            if (signupData.access_token || signupData.token) {
-              const tok = signupData.access_token || signupData.token;
-              sessionStorage.setItem('token', tok);
-              localStorage.setItem('token', tok);
-            }
-            if (signupData.user) {
-              const uObj = { ...signupData.user, school: school.name, school_name: school.name };
-              sessionStorage.setItem('user', JSON.stringify(uObj));
-              localStorage.setItem('user', JSON.stringify(uObj));
-              createdStudentId = uObj.student_id || signupData.student?.id || null;
-            } else if (signupData.student?.id) {
-              createdStudentId = signupData.student.id;
-            }
-
-            if (createdStudentId) {
-              fetch(`${API}/api/school/bookings/${encodeURIComponent(refCode)}`, {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ student_id: createdStudentId }),
-              }).catch(() => {});
-            }
-          }
-
-          const record = {
-            ref: refCode,
-            schoolName: school.name,
-            serviceName: getServiceName(primaryService),
-            serviceType: normalizeServiceType(primaryService),
-            primaryNotes: primaryService.description || '',
-            primaryCoach: primaryService.coach_name || '',
-            date: isFlexibleActive ? effectiveFlexibleDates.join(', ') : selectedDayObj.iso,
-            dateLabel: isFlexibleActive ? `Flexible (${effectiveFlexibleDates.length} days): ${effectiveFlexibleDates.join(', ')}` : selectedDayObj.fullLabel,
-            timeSlot: activeSlot?.label || '',
-            quantity: participants,
-            studentId: createdStudentId,
-            razorpayPaymentId: rzpResponse.razorpay_payment_id,
-            participants: [
-              { name: fullGuestName, level: guestForm.level || 'Beginner' },
-              ...extraGuestsDetails.map((g) => ({ name: g.name, level: g.level })),
-            ],
-            extras: chosenExtraItems.map((x) => ({
-              name: x.name,
-              type: x.type,
-              total: x.total,
-              timeLabel: x.svc?.serving_window || x.svc?.duration || 'Flexible',
-              notes: x.svc?.description || '',
-            })),
-            total: grandTotal,
-            firstName: firstNameOnly,
-            guestName: fullGuestName,
-            guestEmail: guestForm.email.trim(),
-            guestPhone: guestForm.phone.trim(),
-            emergencyContact: guestForm.emergencyContact.trim(),
-            paymentMethod: 'Razorpay',
-            cardLast4: '',
-            notes: guestForm.notes.trim(),
-            createdAt: new Date().toISOString(),
-          };
-
-          try {
-            const key = `athnex_public_bookings_${school.name}`;
-            const existing = JSON.parse(localStorage.getItem(key) || '[]');
-            localStorage.setItem(key, JSON.stringify([record, ...(Array.isArray(existing) ? existing : [])]));
-          } catch {
-            // ignore storage quota errors
-          }
-
-          setIsSubmittingCheckout(false);
-          setConfirmedRecord(record);
-          setStep(3);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+          await completePaidSignup(rzpResponse.razorpay_payment_id, 'Razorpay');
         } catch (err) {
           setCheckoutError(err.message || 'Payment verification error. Please contact the school.');
           setIsSubmittingCheckout(false);
@@ -1657,7 +1917,7 @@ export default function PublicServiceBooking() {
                         -
                       </button>
                       <span style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A', textAlign: 'center' }}>
-                        {participants} {primaryType === 'Rental' ? (participants === 1 ? 'item' : 'items') : (participants === 1 ? 'adult' : 'adults')}
+                        {primaryType === 'Rental' ? `${participants} ${participants === 1 ? 'item' : 'items'}` : participants}
                       </span>
                       <button
                         type="button"
@@ -1930,6 +2190,23 @@ export default function PublicServiceBooking() {
                       </div>
                     )}
                   </div>
+                  {!emailVerified && (
+                    <div style={{ gridColumn: '1 / -1', padding: '10px 14px', borderRadius: '10px', background: '#FFFBEB', border: '1px solid #FDE68A', fontSize: '12.5px', fontWeight: 700, color: '#92400E' }}>
+                      🔒 Verify your email above to unlock the remaining details.
+                    </div>
+                  )}
+                  <div
+                    style={{
+                      gridColumn: '1 / -1',
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                      gap: '14px',
+                      opacity: emailVerified ? 1 : 0.42,
+                      pointerEvents: emailVerified ? 'auto' : 'none',
+                      userSelect: emailVerified ? 'auto' : 'none',
+                      transition: 'opacity 0.2s ease',
+                    }}
+                  >
                   <div>
                     <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>WhatsApp / Phone *</label>
                     <input
@@ -2093,11 +2370,12 @@ export default function PublicServiceBooking() {
                       </button>
                     </div>
                   </div>
+                  </div>
                 </div>
               </section>
 
               {/* Card 2: Who's joining? */}
-              <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '26px', display: 'flex', flexDirection: 'column', gap: '16px', boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)' }}>
+              <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '26px', display: 'flex', flexDirection: 'column', gap: '16px', boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)', opacity: emailVerified ? 1 : 0.42, pointerEvents: emailVerified ? 'auto' : 'none', transition: 'opacity 0.2s ease' }}>
                 <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>Who&apos;s joining?</h2>
 
                 {participants > 1 && (
@@ -2199,6 +2477,11 @@ export default function PublicServiceBooking() {
                       Secured by Razorpay
                     </span>
                   )}
+                  {paymentConfig.mode === 'instamojo' && (
+                    <span style={{ padding: '4px 10px', borderRadius: '999px', fontSize: '11.5px', fontWeight: 700, background: '#F0FDF4', color: '#15803D', border: '1px solid #BBF7D0' }}>
+                      Secured by Instamojo
+                    </span>
+                  )}
                   {paymentConfig.mode === 'upi_manual' && (
                     <span style={{ padding: '4px 10px', borderRadius: '999px', fontSize: '11.5px', fontWeight: 700, background: '#EFF6FF', color: '#1D4ED8', border: '1px solid #BFDBFE' }}>
                       Direct UPI / QR
@@ -2213,6 +2496,17 @@ export default function PublicServiceBooking() {
                     </div>
                     <div style={{ fontSize: '13px', color: '#475569', lineHeight: 1.5 }}>
                       Click <strong>Pay ₹{payableNow.toFixed(2)} {isAdvanceSelected ? 'advance ' : ''}&amp; create account →</strong> to open Razorpay Checkout. Payment settles directly to <strong>{school?.name}</strong>.
+                    </div>
+                  </div>
+                )}
+
+                {paymentConfig.mode === 'instamojo' && (
+                  <div style={{ padding: '16px', borderRadius: '12px', background: '#F8FAFC', border: '1px solid #E2E8F0', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A' }}>
+                      UPI · GPay · PhonePe · Cards · NetBanking · Wallets
+                    </div>
+                    <div style={{ fontSize: '13px', color: '#475569', lineHeight: 1.5 }}>
+                      Click <strong>Pay ₹{payableNow.toFixed(2)} {isAdvanceSelected ? 'advance ' : ''}&amp; create account →</strong> to open Instamojo Checkout. Payment settles directly to <strong>{school?.name}</strong>.
                     </div>
                   </div>
                 )}
@@ -2306,14 +2600,14 @@ export default function PublicServiceBooking() {
 
                 {paymentConfig.mode === 'none' && (
                   <div style={{ padding: '14px 16px', borderRadius: '12px', background: '#FFFBEB', border: '1px solid #FDE68A', fontSize: '13px', color: '#92400E', lineHeight: 1.5 }}>
-                    Online payments are not configured by <strong>{school?.name}</strong> yet. Ask the school admin to add Razorpay or UPI details in Finance.
+                    Online payments are not configured by <strong>{school?.name}</strong> yet. Ask the school admin to add Razorpay, Instamojo, or UPI details in Finance.
                   </div>
                 )}
 
                 <div style={{ fontSize: '12px', color: '#64748B', lineHeight: 1.5 }}>
                   {paymentConfig.mode === 'upi_manual'
                     ? 'After you submit your UTR, the school admin will verify the payment and approve your booking & student account.'
-                    : 'Payments are encrypted. Your student account and session booking are created only after Razorpay confirms your payment.'}
+                    : `Payments are encrypted. Your student account and session booking are created only after ${paymentConfig.mode === 'instamojo' ? 'Instamojo' : 'Razorpay'} confirms your payment.`}
                 </div>
               </section>
             </div>
@@ -2434,18 +2728,20 @@ export default function PublicServiceBooking() {
 
               <button
                 type="submit"
-                disabled={isSubmittingCheckout}
+                disabled={isSubmittingCheckout || !isCheckoutReady}
                 style={{
                   width: '100%',
                   padding: '13px 18px',
                   borderRadius: '10px',
                   border: 'none',
                   background: isSubmittingCheckout ? '#64748B' : '#0F766E',
+                  opacity: isCheckoutReady ? 1 : 0.45,
                   color: '#FFFFFF',
                   fontSize: '14px',
                   fontWeight: 700,
-                  cursor: isSubmittingCheckout ? 'wait' : 'pointer',
-                  boxShadow: '0 4px 12px rgba(15, 118, 110, 0.25)',
+                  cursor: isSubmittingCheckout ? 'wait' : (isCheckoutReady ? 'pointer' : 'not-allowed'),
+                  boxShadow: isCheckoutReady ? '0 4px 12px rgba(15, 118, 110, 0.25)' : 'none',
+                  transition: 'opacity 0.2s ease',
                 }}
               >
                 {isSubmittingCheckout

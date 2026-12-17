@@ -29,6 +29,7 @@ export default function BookingsPage() {
   const [schoolName, setSchoolName] = useState(() => getActiveSchoolName());
   const [schoolSlots, setSchoolSlots] = useState([]);
   const [bookings, setBookings] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [toastMsg, setToastMsg] = useState('');
@@ -43,7 +44,11 @@ export default function BookingsPage() {
     const sch = getActiveSchoolName();
     setSchoolName(sch);
 
-    if (!sch) return;
+    if (!sch) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     let localSaved = [];
     try {
       const saved = JSON.parse(localStorage.getItem(`athnex_public_bookings_${sch}`) || '[]');
@@ -53,12 +58,12 @@ export default function BookingsPage() {
       setBookings([]);
     }
 
-    fetch(`${API}/api/school/bookings?school_name=${encodeURIComponent(sch)}`)
+    fetch(`${API}/api/school/bookings?school_name=${encodeURIComponent(sch)}&include_proof=false`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (!data || !Array.isArray(data.bookings)) return;
         const dbRows = data.bookings
-          .filter((b) => !b.payment_status || b.payment_status === 'paid')
+          .filter((b) => b.payment_status !== 'rejected')
           .map((b) => ({
             ref: b.booking_ref || b.ref,
             schoolName: b.school_name || sch,
@@ -90,7 +95,8 @@ export default function BookingsPage() {
         const dbRefs = new Set(dbRows.map((x) => x.ref));
         setBookings([...dbRows, ...localSaved.filter((x) => !dbRefs.has(x.ref))]);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setLoading(false));
 
     fetch(`${API}/api/session-slots?school_name=${encodeURIComponent(sch)}`)
       .then((r) => (r.ok ? r.json() : null))
@@ -99,7 +105,8 @@ export default function BookingsPage() {
           setSchoolSlots(data.slots.filter((s) => s.active !== false));
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setLoading(false));
   }, [bookingRef]);
 
   const showToast = (msg) => {
@@ -809,7 +816,9 @@ export default function BookingsPage() {
               {filteredBookings.length === 0 ? (
                 <div style={{ padding: '56px 24px', textAlign: 'center', color: '#64748B' }}>
                   <div style={{ fontSize: '32px', marginBottom: '8px' }}>📅</div>
-                  <div style={{ fontSize: '16px', fontWeight: 800, color: '#0F172A', marginBottom: '6px' }}>No bookings found</div>
+                  <div style={{ fontSize: '16px', fontWeight: 800, color: '#0F172A', marginBottom: '6px' }}>
+                    {loading ? 'Loading bookings...' : 'No bookings found'}
+                  </div>
                   <div style={{ fontSize: '13.5px' }}>
                     Customer bookings from your public booking page will appear here.
                   </div>

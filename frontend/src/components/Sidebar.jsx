@@ -213,7 +213,7 @@ const Sidebar = () => {
     }
 
     if (role === 'athlete') {
-      const athleteId = user?.student_id || 'me';
+      const athleteId = user?.student_code || user?.student_id || 'me';
       items.push({ label: 'My Profile', path: `/students/${athleteId}` });
     } else if (isHeadCoach) {
       items.push(
@@ -221,7 +221,7 @@ const Sidebar = () => {
         { label: 'Students', path: '/students' }
       );
     } else if (role === 'coach') {
-      const coachId = user?.instructor_id || user?.id || user?._id || 1;
+      const coachId = user?.instructor_code || user?.instructor_id || user?.id || user?._id || 1;
       items.push({ label: 'My Profile', path: `/instructors/${coachId}` });
       items.push({ label: 'My Students', path: '/students' });
     } else {

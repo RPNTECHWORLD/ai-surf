@@ -129,7 +129,7 @@ export default function PublicBookingPage() {
         if (parsedServices.length === 0) {
           try {
             const posterRes = await fetch(
-              `${API}/api/schools/poster?school=${encodeURIComponent(matched.name)}&school_id=${matched.id}`
+              `${API}/api/schools/poster?school=${encodeURIComponent(matched.name)}&school_id=${matched.id}&include_certificate=false`
             );
             if (posterRes.ok) {
               const posterData = await posterRes.json();

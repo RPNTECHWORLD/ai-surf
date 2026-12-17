@@ -1,4 +1,4 @@
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import './index.css';
 import LandingPage from './pages/LandingPage';
 import SchoolRegistration from './pages/SchoolRegistration';
@@ -46,6 +46,7 @@ const FinanceRoute = () => {
 };
 
 const PrivateRoute = ({ children }) => {
+  const location = useLocation();
   const token = sessionStorage.getItem('token') || localStorage.getItem('token');
   if (token) {
     // If session lost in mobile browser tab sleep, auto-restore from persistent storage
@@ -58,7 +59,8 @@ const PrivateRoute = ({ children }) => {
     }
     return children;
   }
-  return <Navigate to="/auth" replace />;
+  const nextPath = `${location.pathname}${location.search || ''}`;
+  return <Navigate to={`/auth?redirect=${encodeURIComponent(nextPath)}`} replace />;
 };
 
 function App() {

@@ -36,6 +36,48 @@ const getTodayIso = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
+const parseAdvanceInfo = (notes) => {
+  const txt = String(notes || '');
+  const balMatch = txt.match(/Balance Due:\s*₹([0-9.,]+)/i);
+  const totMatch = txt.match(/Total:\s*₹([0-9.,]+)/i);
+  const advMatch = txt.match(/Advance Paid:\s*₹([0-9.,]+)/i);
+  const balanceDue = balMatch ? parseFloat(balMatch[1].replace(/,/g, '')) : 0;
+  const totalAmount = totMatch ? parseFloat(totMatch[1].replace(/,/g, '')) : 0;
+  const advancePaid = advMatch ? parseFloat(advMatch[1].replace(/,/g, '')) : 0;
+  return {
+    balanceDue: Number.isNaN(balanceDue) ? 0 : balanceDue,
+    totalAmount: Number.isNaN(totalAmount) ? 0 : totalAmount,
+    advancePaid: Number.isNaN(advancePaid) ? 0 : advancePaid,
+    isBalanceUpiPending: /Balance UPI Pending/i.test(txt),
+  };
+};
+
+const loadRazorpayScript = () =>
+  new Promise((resolve) => {
+    if (window.Razorpay) {
+      resolve(true);
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+
+const loadInstamojoScript = () =>
+  new Promise((resolve) => {
+    if (window.Instamojo) {
+      resolve(true);
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://js.instamojo.com/v1/checkout.js';
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+
 const statusBadgeStyle = (status) => {
   const s = (status || '').toLowerCase();
   if (s === 'confirmed' || s === 'paid') {
@@ -70,12 +112,14 @@ export default function StudentFinance() {
   const [filterTab, setFilterTab] = useState('all'); // 'all' | 'paid' | 'pending' | 'cancelled'
   const [toast, setToast] = useState(null);
 
-  // Active inline action panel: { ref, mode: 'reschedule' | 'cancel' }
+  // Active inline action panel: { ref, mode: 'reschedule' | 'cancel' | 'pay_balance' }
   const [activePanel, setActivePanel] = useState(null);
   const [newDate, setNewDate] = useState('');
   const [newTime, setNewTime] = useState('');
   const [cancelReason, setCancelReason] = useState('');
   const [submittingRef, setSubmittingRef] = useState('');
+  const [balancePayConfig, setBalancePayConfig] = useState(null);
+  const [balanceUpiUtr, setBalanceUpiUtr] = useState('');
 
   const showToast = (msg, type = 'success') => {
     setToast({ msg, type });
@@ -257,6 +301,204 @@ export default function StudentFinance() {
     }
   };
 
+  const handlePayBalanceNow = async (b, balanceDue) => {
+    const ref = b.ref || b.booking_ref;
+    if (!balanceDue || balanceDue <= 0) return;
+
+    setSubmittingRef(ref);
+    try {
+      const cfgParams = new URLSearchParams();
+      if (b.school_id) cfgParams.set('school_id', String(b.school_id));
+      if (b.school_name) cfgParams.set('school_name', b.school_name);
+      const cfgRes = await fetch(`${API}/api/public/payment-config?${cfgParams.toString()}`);
+      const cfg = cfgRes.ok ? await cfgRes.json() : null;
+
+      if (!cfg || !cfg.configured) {
+        showToast('School payment gateway is not configured yet. Please pay at the school desk.', 'error');
+        setSubmittingRef('');
+        return;
+      }
+
+      if (cfg.mode === 'upi_manual') {
+        setBalancePayConfig(cfg);
+        setBalanceUpiUtr('');
+        setActivePanel({ ref, mode: 'pay_balance' });
+        setSubmittingRef('');
+        return;
+      }
+
+      if (cfg.mode === 'instamojo') {
+        const reqRes = await fetch(`${API}/api/public/instamojo/create-request`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            school_id: b.school_id || null,
+            school_name: b.school_name || '',
+            service_name: `Balance ${ref}`,
+            amount: balanceDue,
+            currency: b.currency || 'INR',
+            customer_name: b.customerName || user?.name || '',
+            customer_email: b.customerEmail || user?.email || '',
+            customer_phone: b.customerPhone || '',
+            booking_ref: ref,
+            for_balance: true,
+            redirect_url: `${window.location.origin}${window.location.pathname}`,
+          }),
+        });
+        const reqData = await reqRes.json().catch(() => ({}));
+        if (!reqRes.ok || !reqData?.longurl || !reqData?.payment_request_id) {
+          throw new Error(reqData?.detail || 'Could not initiate Instamojo balance payment');
+        }
+        const loadedIm = await loadInstamojoScript();
+        if (loadedIm && window.Instamojo) {
+          window.Instamojo.configure({
+            handlers: {
+              onSuccess: async (imResp) => {
+                try {
+                  const payId = imResp?.paymentId || imResp?.payment_id || '';
+                  const verifyRes = await fetch(`${API}/api/public/bookings/${encodeURIComponent(ref)}/pay-balance`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      payment_method: 'instamojo',
+                      amount: balanceDue,
+                      payment_request_id: reqData.payment_request_id,
+                      payment_id: payId,
+                    }),
+                  });
+                  const verifyData = await verifyRes.json().catch(() => ({}));
+                  if (!verifyRes.ok) throw new Error(verifyData?.detail || 'Verification failed');
+                  if (verifyData?.booking) {
+                    setBookings((prev) => prev.map((item) => ((item.ref || item.booking_ref) === ref ? verifyData.booking : item)));
+                  }
+                  setActivePanel(null);
+                  showToast(`Balance of ${formatCurrency(balanceDue, b.currency)} paid via Instamojo!`);
+                } catch (err) {
+                  showToast(err.message || 'Instamojo balance verification failed.', 'error');
+                } finally {
+                  setSubmittingRef('');
+                }
+              },
+              onFailure: () => {
+                showToast('Instamojo payment failed.', 'error');
+                setSubmittingRef('');
+              },
+              onClose: () => setSubmittingRef(''),
+            },
+          });
+          window.Instamojo.open(reqData.longurl);
+        } else {
+          window.location.href = reqData.longurl;
+        }
+        return;
+      }
+
+      const loaded = await loadRazorpayScript();
+      if (!loaded || !window.Razorpay) {
+        showToast('Could not load Razorpay checkout. Please try again.', 'error');
+        setSubmittingRef('');
+        return;
+      }
+
+      const orderRes = await fetch(`${API}/api/public/razorpay/create-order`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          school_id: b.school_id || null,
+          school_name: b.school_name || '',
+          amount: balanceDue,
+          currency: b.currency || 'INR',
+          booking_ref: `${ref}-BAL`,
+        }),
+      });
+      const orderData = await orderRes.json().catch(() => ({}));
+      if (!orderRes.ok || !orderData?.order_id) {
+        throw new Error(orderData?.detail || 'Could not create Razorpay order');
+      }
+
+      const rzp = new window.Razorpay({
+        key: orderData.key_id || cfg.razorpay_key_id,
+        amount: orderData.amount,
+        currency: orderData.currency || b.currency || 'INR',
+        name: b.school_name || 'Surf School',
+        description: `Balance payment for ${ref}`,
+        order_id: orderData.order_id,
+        prefill: {
+          name: b.customerName || user?.name || '',
+          email: b.customerEmail || user?.email || '',
+          contact: b.customerPhone || '',
+        },
+        theme: { color: '#0F766E' },
+        modal: {
+          ondismiss: () => setSubmittingRef(''),
+        },
+        handler: async (response) => {
+          try {
+            const verifyRes = await fetch(`${API}/api/public/bookings/${encodeURIComponent(ref)}/pay-balance`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                payment_method: 'razorpay',
+                amount: balanceDue,
+                razorpay_order_id: response.razorpay_order_id,
+                razorpay_payment_id: response.razorpay_payment_id,
+                razorpay_signature: response.razorpay_signature,
+              }),
+            });
+            const verifyData = await verifyRes.json().catch(() => ({}));
+            if (!verifyRes.ok) throw new Error(verifyData?.detail || 'Verification failed');
+            if (verifyData?.booking) {
+              setBookings((prev) => prev.map((item) => ((item.ref || item.booking_ref) === ref ? verifyData.booking : item)));
+            }
+            setActivePanel(null);
+            showToast(`Balance of ${formatCurrency(balanceDue, b.currency)} paid successfully!`);
+          } catch (err) {
+            showToast(err.message || 'Balance payment verification failed.', 'error');
+          } finally {
+            setSubmittingRef('');
+          }
+        },
+      });
+      rzp.open();
+    } catch (err) {
+      showToast(err.message || 'Could not initiate balance payment.', 'error');
+      setSubmittingRef('');
+    }
+  };
+
+  const handleSubmitBalanceUpi = async (e, b, balanceDue) => {
+    e.preventDefault();
+    const ref = b.ref || b.booking_ref;
+    if (!balanceUpiUtr.trim()) {
+      showToast('Please enter the UPI UTR / Reference ID.', 'error');
+      return;
+    }
+    setSubmittingRef(ref);
+    try {
+      const res = await fetch(`${API}/api/public/bookings/${encodeURIComponent(ref)}/pay-balance`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          payment_method: 'upi_manual',
+          amount: balanceDue,
+          upi_utr: balanceUpiUtr.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.detail || 'Could not submit UPI balance request.');
+      if (data?.booking) {
+        setBookings((prev) => prev.map((item) => ((item.ref || item.booking_ref) === ref ? data.booking : item)));
+      }
+      setActivePanel(null);
+      setBalanceUpiUtr('');
+      showToast('Balance UPI payment submitted! Awaiting school verification.');
+    } catch (err) {
+      showToast(err.message || 'Failed to submit UPI balance.', 'error');
+    } finally {
+      setSubmittingRef('');
+    }
+  };
+
   const summary = useMemo(() => {
     let totalPaid = 0;
     let pendingAmount = 0;
@@ -318,7 +560,7 @@ export default function StudentFinance() {
         </div>
       )}
 
-      <main style={{ maxWidth: '1160px', margin: '0 auto', padding: '28px 24px 60px' }}>
+      <main style={{ maxWidth: '1160px', margin: '0 auto', padding: '92px 24px 60px' }}>
         {/* Page Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '22px' }}>
           <div>
@@ -429,6 +671,9 @@ export default function StudentFinance() {
                 .filter(Boolean);
               const isRescheduling = activePanel?.ref === ref && activePanel?.mode === 'reschedule';
               const isCancelling = activePanel?.ref === ref && activePanel?.mode === 'cancel';
+              const isPayingBalance = activePanel?.ref === ref && activePanel?.mode === 'pay_balance';
+              const advInfo = parseAdvanceInfo(b.notes);
+              const hasBalanceDue = !isCancelled && advInfo.balanceDue > 0;
 
               return (
                 <div
@@ -500,6 +745,26 @@ export default function StudentFinance() {
 
                     {!isCancelled && (
                       <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                        {hasBalanceDue && (
+                          <button
+                            type="button"
+                            disabled={submittingRef === ref}
+                            onClick={() => handlePayBalanceNow(b, advInfo.balanceDue)}
+                            style={{
+                              padding: '8px 16px',
+                              borderRadius: '8px',
+                              border: 'none',
+                              background: '#0F766E',
+                              color: '#FFFFFF',
+                              fontSize: '12.5px',
+                              fontWeight: 700,
+                              cursor: submittingRef === ref ? 'wait' : 'pointer',
+                              boxShadow: '0 2px 6px rgba(15, 118, 110, 0.25)',
+                            }}
+                          >
+                            {submittingRef === ref ? 'Processing...' : `Pay Now (${formatCurrency(advInfo.balanceDue, b.currency)})`}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => openReschedulePanel(b)}
@@ -540,6 +805,85 @@ export default function StudentFinance() {
                     <div style={{ marginTop: '10px', fontSize: '12.5px', color: '#475569' }}>
                       <strong>Details:</strong> {b.notes}
                     </div>
+                  )}
+
+                  {hasBalanceDue && (
+                    <div style={{ marginTop: '10px', padding: '10px 14px', borderRadius: '8px', background: '#FFFBEB', border: '1px solid #FDE68A', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', fontSize: '13px', color: '#92400E', fontWeight: 700 }}>
+                      <span>
+                        Advance Paid: {formatCurrency(b.amount, b.currency)} · Remaining Balance Due: {formatCurrency(advInfo.balanceDue, b.currency)}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={submittingRef === ref}
+                        onClick={() => handlePayBalanceNow(b, advInfo.balanceDue)}
+                        style={{ padding: '6px 14px', borderRadius: '7px', border: 'none', background: '#0F766E', color: '#FFFFFF', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        {submittingRef === ref ? 'Processing...' : `Pay Now (${formatCurrency(advInfo.balanceDue, b.currency)}) →`}
+                      </button>
+                    </div>
+                  )}
+
+                  {isPayingBalance && balancePayConfig && (
+                    <form
+                      onSubmit={(e) => handleSubmitBalanceUpi(e, b, advInfo.balanceDue)}
+                      style={{
+                        marginTop: '14px',
+                        padding: '16px',
+                        borderRadius: '12px',
+                        background: '#FFFBEB',
+                        border: '1px solid #FDE68A',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '12px',
+                      }}
+                    >
+                      <div style={{ fontSize: '14px', fontWeight: 800, color: '#92400E' }}>
+                        Pay Remaining Balance via UPI ({formatCurrency(advInfo.balanceDue, b.currency)})
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
+                        {(balancePayConfig.upi_qr_url || balancePayConfig.upi_id) && (
+                          <img
+                            src={
+                              balancePayConfig.upi_qr_url ||
+                              `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(`upi://pay?pa=${balancePayConfig.upi_id}&pn=${b.school_name || 'Surf School'}&am=${advInfo.balanceDue.toFixed(2)}&cu=${b.currency || 'INR'}`)}`
+                            }
+                            alt="School UPI QR"
+                            style={{ width: '120px', height: '120px', borderRadius: '10px', border: '1px solid #FDE68A', background: '#FFFFFF', objectFit: 'contain' }}
+                          />
+                        )}
+                        <div style={{ flex: 1, minWidth: '200px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                          {balancePayConfig.upi_id && (
+                            <div style={{ fontSize: '13px', color: '#0F172A' }}>
+                              UPI ID: <strong style={{ color: '#0F766E' }}>{balancePayConfig.upi_id}</strong>
+                            </div>
+                          )}
+                          <input
+                            type="text"
+                            value={balanceUpiUtr}
+                            onChange={(e) => setBalanceUpiUtr(e.target.value)}
+                            placeholder="Enter 12-digit UPI UTR / Reference ID"
+                            required
+                            style={{ padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '13px' }}
+                          />
+                          <div style={{ display: 'flex', gap: '8px' }}>
+                            <button
+                              type="submit"
+                              disabled={submittingRef === ref}
+                              style={{ padding: '8px 16px', borderRadius: '8px', border: 'none', background: '#0F766E', color: '#FFFFFF', fontSize: '12.5px', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              {submittingRef === ref ? 'Submitting...' : 'Submit Balance UPI →'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setActivePanel(null)}
+                              style={{ padding: '8px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#475569', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer' }}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </form>
                   )}
 
                   {isCancelled && Number(b.refundAmount || 0) > 0 && (

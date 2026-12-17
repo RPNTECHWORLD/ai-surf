@@ -51,6 +51,20 @@ export default function FinancePage() {
   const [rzpSaving, setRzpSaving] = useState(false);
   const [rzpShowSecret, setRzpShowSecret] = useState(false);
 
+  // Instamojo Gateway Configuration State
+  const [imojoApiKey, setImojoApiKey] = useState('');
+  const [imojoAuthToken, setImojoAuthToken] = useState('');
+  const [imojoSalt, setImojoSalt] = useState('');
+  const [imojoHasToken, setImojoHasToken] = useState(false);
+  const [imojoHasSalt, setImojoHasSalt] = useState(false);
+  const [imojoConfigured, setImojoConfigured] = useState(false);
+  const [imojoEnabled, setImojoEnabled] = useState(true);
+  const [imojoTestMode, setImojoTestMode] = useState(false);
+  const [imojoSaving, setImojoSaving] = useState(false);
+  const [imojoShowToken, setImojoShowToken] = useState(false);
+  const [preferredGateway, setPreferredGateway] = useState('auto');
+  const [activeGatewayMode, setActiveGatewayMode] = useState('none');
+
   // Direct UPI / QR Fallback State (used ONLY when Razorpay is not configured)
   const [upiId, setUpiId] = useState('');
   const [upiQrUrl, setUpiQrUrl] = useState('');
@@ -93,6 +107,14 @@ export default function FinancePage() {
         setRzpHasSecret(Boolean(data.has_secret));
         setRzpConfigured(Boolean(data.configured));
         setRzpEnabled(data.enabled !== false);
+        setImojoApiKey(data.instamojo_api_key || '');
+        setImojoHasToken(Boolean(data.has_instamojo_token));
+        setImojoHasSalt(Boolean(data.has_instamojo_salt));
+        setImojoConfigured(Boolean(data.instamojo_configured));
+        setImojoEnabled(data.instamojo_enabled !== false);
+        setImojoTestMode(Boolean(data.instamojo_test_mode));
+        setPreferredGateway(data.preferred_gateway || 'auto');
+        setActiveGatewayMode(data.active_mode || 'none');
         setUpiId(data.upi_id || '');
         setUpiQrUrl(data.upi_qr_url || '');
         setUpiEnabled(data.upi_enabled !== false);
@@ -182,12 +204,78 @@ export default function FinancePage() {
       setRzpKeyId(data.razorpay_key_id || '');
       setRzpHasSecret(Boolean(data.has_secret));
       setRzpConfigured(Boolean(data.configured));
+      setActiveGatewayMode(data.active_mode || 'none');
       setRzpKeySecret('');
       showToast('Razorpay keys saved! Online payments are now live.');
     } catch (err) {
       showToast(err.message || 'Could not save Razorpay settings.');
     } finally {
       setRzpSaving(false);
+    }
+  };
+
+  const handleSaveInstamojo = async () => {
+    if (!schoolName) return;
+    if (!imojoApiKey.trim()) {
+      showToast('Please enter your Instamojo Private API Key.');
+      return;
+    }
+    if (!imojoAuthToken.trim() && !imojoHasToken) {
+      showToast('Please enter your Instamojo Private Auth Token.');
+      return;
+    }
+    setImojoSaving(true);
+    try {
+      const res = await fetch(`${API}/api/school/payment-config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          school_name: schoolName,
+          instamojo_api_key: imojoApiKey.trim(),
+          instamojo_auth_token: imojoAuthToken.trim() || undefined,
+          instamojo_salt: imojoSalt.trim() || undefined,
+          instamojo_enabled: imojoEnabled,
+          instamojo_test_mode: imojoTestMode,
+          preferred_gateway: preferredGateway,
+          currency: currencyCode,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'Failed to save Instamojo config');
+      }
+      const data = await res.json();
+      setImojoApiKey(data.instamojo_api_key || '');
+      setImojoHasToken(Boolean(data.has_instamojo_token));
+      setImojoHasSalt(Boolean(data.has_instamojo_salt));
+      setImojoConfigured(Boolean(data.instamojo_configured));
+      setActiveGatewayMode(data.active_mode || 'none');
+      setImojoAuthToken('');
+      setImojoSalt('');
+      showToast('Instamojo keys saved! Online payments are ready.');
+    } catch (err) {
+      showToast(err.message || 'Could not save Instamojo settings.');
+    } finally {
+      setImojoSaving(false);
+    }
+  };
+
+  const handleSavePreferredGateway = async (nextPref) => {
+    setPreferredGateway(nextPref);
+    if (!schoolName) return;
+    try {
+      const res = await fetch(`${API}/api/school/payment-config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ school_name: schoolName, preferred_gateway: nextPref }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.active_mode) {
+        setActiveGatewayMode(data.active_mode);
+        showToast(`Active checkout gateway updated: ${data.active_mode.toUpperCase()}`);
+      }
+    } catch {
+      // ignore
     }
   };
 
@@ -614,6 +702,131 @@ export default function FinancePage() {
           </div>
         </section>
 
+        {/* Instamojo Payment Setup Card */}
+        <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '24px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>Instamojo Payment Setup</h2>
+              <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: '#64748B' }}>
+                Connect your Instamojo account (API Key &amp; Auth Token) to accept UPI, Cards, Wallets &amp; NetBanking directly.
+              </p>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              {(rzpConfigured || imojoConfigured) && (
+                <select
+                  value={preferredGateway}
+                  onChange={(e) => handleSavePreferredGateway(e.target.value)}
+                  style={{ padding: '6px 10px', borderRadius: '999px', border: '1px solid #CBD5E1', fontSize: '12px', fontWeight: 700, color: '#0F172A', background: '#F8FAFC' }}
+                  title="Choose active online payment gateway"
+                >
+                  <option value="auto">Gateway: Auto ({activeGatewayMode})</option>
+                  <option value="instamojo">Prefer Instamojo</option>
+                  <option value="razorpay">Prefer Razorpay</option>
+                </select>
+              )}
+              <span
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: '999px',
+                  fontSize: '12.5px',
+                  fontWeight: 700,
+                  background: imojoConfigured ? '#DCFCE7' : '#FEF3C7',
+                  color: imojoConfigured ? '#166534' : '#92400E',
+                  border: imojoConfigured ? '1px solid #BBF7D0' : '1px solid #FDE68A',
+                }}
+              >
+                {imojoConfigured ? (activeGatewayMode === 'instamojo' ? '✓ Active Checkout' : '✓ Connected (Standby)') : 'Not connected'}
+              </span>
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <label style={{ fontSize: '12.5px', fontWeight: 700, color: '#334155' }}>Instamojo Private API Key</label>
+              <input
+                type="text"
+                value={imojoApiKey}
+                onChange={(e) => setImojoApiKey(e.target.value)}
+                placeholder="Enter Private API Key"
+                style={{ padding: '10px 13px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', color: '#0F172A' }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <label style={{ fontSize: '12.5px', fontWeight: 700, color: '#334155' }}>Instamojo Private Auth Token</label>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <input
+                  type={imojoShowToken ? 'text' : 'password'}
+                  value={imojoAuthToken}
+                  onChange={(e) => setImojoAuthToken(e.target.value)}
+                  placeholder={imojoHasToken ? '•••••••• (saved securely on server)' : 'Enter Private Auth Token'}
+                  style={{ flex: 1, padding: '10px 13px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', color: '#0F172A' }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setImojoShowToken((s) => !s)}
+                  style={{ padding: '0 12px', borderRadius: '10px', border: '1px solid #CBD5E1', background: '#F8FAFC', fontSize: '12.5px', fontWeight: 600, color: '#334155', cursor: 'pointer' }}
+                >
+                  {imojoShowToken ? 'Hide' : 'Show'}
+                </button>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <label style={{ fontSize: '12.5px', fontWeight: 700, color: '#334155' }}>Private Salt (Optional)</label>
+              <input
+                type="password"
+                value={imojoSalt}
+                onChange={(e) => setImojoSalt(e.target.value)}
+                placeholder={imojoHasSalt ? '•••••••• (saved)' : 'Optional webhook salt'}
+                style={{ padding: '10px 13px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', color: '#0F172A' }}
+              />
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '12px', paddingTop: '4px' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', alignItems: 'center' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 600, color: '#334155', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={imojoEnabled}
+                  onChange={(e) => setImojoEnabled(e.target.checked)}
+                  style={{ width: '16px', height: '16px', accentColor: '#0F766E' }}
+                />
+                Enable Instamojo checkout
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 600, color: '#475569', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={imojoTestMode}
+                  onChange={(e) => setImojoTestMode(e.target.checked)}
+                  style={{ width: '16px', height: '16px', accentColor: '#0284C7' }}
+                />
+                Sandbox / Test Mode (test.instamojo.com)
+              </label>
+            </div>
+
+            <button
+              type="button"
+              disabled={imojoSaving}
+              onClick={handleSaveInstamojo}
+              style={{
+                padding: '11px 22px',
+                borderRadius: '10px',
+                border: 'none',
+                background: '#0F766E',
+                color: '#FFFFFF',
+                fontSize: '13.5px',
+                fontWeight: 700,
+                cursor: imojoSaving ? 'not-allowed' : 'pointer',
+                opacity: imojoSaving ? 0.7 : 1,
+              }}
+            >
+              {imojoSaving ? 'Saving...' : 'Save Instamojo Keys'}
+            </button>
+          </div>
+        </section>
+
         {/* Direct UPI / QR Fallback Setup Card */}
         <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '24px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
@@ -629,12 +842,12 @@ export default function FinancePage() {
                 borderRadius: '999px',
                 fontSize: '12.5px',
                 fontWeight: 700,
-                background: rzpConfigured ? '#F1F5F9' : (upiConfigured ? '#DCFCE7' : '#FEF3C7'),
-                color: rzpConfigured ? '#475569' : (upiConfigured ? '#166534' : '#92400E'),
+                background: (rzpConfigured || imojoConfigured) ? '#F1F5F9' : (upiConfigured ? '#DCFCE7' : '#FEF3C7'),
+                color: (rzpConfigured || imojoConfigured) ? '#475569' : (upiConfigured ? '#166534' : '#92400E'),
                 border: '1px solid #E2E8F0',
               }}
             >
-              {rzpConfigured ? 'Standby (Razorpay active)' : (upiConfigured ? '✓ Active Checkout Mode' : 'Not configured')}
+              {(rzpConfigured || imojoConfigured) ? `Standby (${activeGatewayMode} active)` : (upiConfigured ? '✓ Active Checkout Mode' : 'Not configured')}
             </span>
           </div>
 
