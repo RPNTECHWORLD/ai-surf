@@ -164,9 +164,11 @@ export default function PublicServiceBooking() {
     razorpay_key_id: '',
     upi_id: '',
     upi_qr_url: '',
+    cash_enabled: false,
     currency: 'INR',
     loading: true,
   });
+  const [checkoutPayChoice, setCheckoutPayChoice] = useState('default'); // 'default' | 'cash'
   const [upiUtr, setUpiUtr] = useState('');
   const [upiProofUrl, setUpiProofUrl] = useState('');
   const [upiCopied, setUpiCopied] = useState(false);
@@ -318,7 +320,11 @@ export default function PublicServiceBooking() {
                 razorpay_key_id: payData.razorpay_key_id || '',
                 upi_id: payData.upi_id || '',
                 upi_qr_url: payData.upi_qr_url || '',
+                cash_enabled: false, // Boolean(payData.cash_enabled),
                 currency: payData.currency || 'INR',
+                allow_advance_payment: Boolean(payData.allow_advance_payment),
+                advance_type: payData.advance_type || 'percent',
+                advance_value: Number(payData.advance_value || 30),
                 loading: false,
               });
             }
@@ -481,7 +487,17 @@ export default function PublicServiceBooking() {
   };
 
   const primaryPrice = parsePriceNumber(primaryService?.price);
-  const primaryTotal = primaryPrice * participants * activeDatesCount;
+  const dayPricingTiers = useMemo(() => {
+    if (!Array.isArray(primaryService?.dayPricing)) return [];
+    return primaryService.dayPricing
+      .map((t) => ({ days: Number(t.days), price: Number(t.price) }))
+      .filter((t) => t.days > 0 && t.price >= 0 && !Number.isNaN(t.days) && !Number.isNaN(t.price))
+      .sort((a, b) => a.days - b.days);
+  }, [primaryService?.dayPricing]);
+  const matchedDayTier = dayPricingTiers.find((t) => t.days === activeDatesCount) || null;
+  const primaryTotal = matchedDayTier
+    ? matchedDayTier.price * participants
+    : primaryPrice * participants * activeDatesCount;
 
   const chosenExtraItems = useMemo(() => {
     const extrasList = extraServices
@@ -505,20 +521,28 @@ export default function PublicServiceBooking() {
 
   const grandTotal = primaryTotal + chosenExtraItems.reduce((sum, item) => sum + item.total, 0);
 
-  const isAdvanceEnabled = Boolean(primaryService?.allowAdvancePayment) && grandTotal > 0;
+  const isAdvanceEnabled = (Boolean(paymentConfig?.allow_advance_payment) || Boolean(primaryService?.allowAdvancePayment)) && grandTotal > 0;
   const advanceAmount = useMemo(() => {
     if (!isAdvanceEnabled) return grandTotal;
-    const advType = primaryService?.advanceType || 'percent';
-    const advVal = Number(primaryService?.advanceValue || 30);
+    const useSchoolCfg = Boolean(paymentConfig?.allow_advance_payment);
+    const advType = useSchoolCfg ? (paymentConfig?.advance_type || 'percent') : (primaryService?.advanceType || 'percent');
+    const advVal = useSchoolCfg ? Number(paymentConfig?.advance_value || 30) : Number(primaryService?.advanceValue || 30);
     if (advType === 'fixed') {
       return Math.min(grandTotal, Math.max(1, advVal || 1));
     }
     const pct = Math.min(99, Math.max(1, advVal || 30));
     return Math.round(((grandTotal * pct) / 100) * 100) / 100;
-  }, [isAdvanceEnabled, primaryService?.advanceType, primaryService?.advanceValue, grandTotal]);
+  }, [isAdvanceEnabled, paymentConfig?.allow_advance_payment, paymentConfig?.advance_type, paymentConfig?.advance_value, primaryService?.advanceType, primaryService?.advanceValue, grandTotal]);
   const isAdvanceSelected = isAdvanceEnabled && paymentChoice === 'advance';
   const payableNow = isAdvanceSelected ? advanceAmount : grandTotal;
   const remainingBalance = isAdvanceSelected ? Math.max(0, Math.round((grandTotal - advanceAmount) * 100) / 100) : 0;
+
+  const effectivePayMode =
+    checkoutPayChoice === 'cash' && paymentConfig.cash_enabled
+      ? 'cash'
+      : paymentConfig.mode === 'none' && paymentConfig.cash_enabled
+      ? 'cash'
+      : paymentConfig.mode;
 
   const isCheckoutReady = Boolean(
     emailVerified &&
@@ -758,15 +782,15 @@ export default function PublicServiceBooking() {
       setCheckoutError('Passwords do not match.');
       return;
     }
-    if (!paymentConfig.configured || paymentConfig.mode === 'none') {
-      setCheckoutError('Online payment is not configured by this school yet. Please contact the school admin.');
+    if (!effectivePayMode || effectivePayMode === 'none') {
+      setCheckoutError('Payment is not configured by this school yet. Please contact the school admin.');
       return;
     }
-    if (paymentConfig.mode === 'razorpay' && !paymentConfig.razorpay_key_id) {
+    if (effectivePayMode === 'razorpay' && !paymentConfig.razorpay_key_id) {
       setCheckoutError('Razorpay key is missing for this school. Please contact the school admin.');
       return;
     }
-    if (paymentConfig.mode === 'upi_manual' && !upiUtr.trim()) {
+    if (effectivePayMode === 'upi_manual' && !upiUtr.trim()) {
       setCheckoutError('Please enter your UPI UTR / Transaction Reference ID after paying.');
       return;
     }
@@ -823,8 +847,9 @@ export default function PublicServiceBooking() {
       return;
     }
 
-    // Branch A: Direct UPI / QR Manual Verification Flow (ONLY when Razorpay is not configured)
-    if (paymentConfig.mode === 'upi_manual') {
+    // Branch A: Direct UPI / QR OR Cash at School Manual Verification Flow
+    if (effectivePayMode === 'upi_manual' || effectivePayMode === 'cash') {
+      const isCashMode = effectivePayMode === 'cash';
       try {
         let createdStudentId = null;
         if (existingAuthData) {
@@ -895,7 +920,7 @@ export default function PublicServiceBooking() {
           }
         }
 
-        const upiRes = await fetch(`${API}/api/public/upi/submit-request`, {
+        const upiRes = await fetch(`${API}${isCashMode ? '/api/public/cash/submit-request' : '/api/public/upi/submit-request'}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -923,13 +948,13 @@ export default function PublicServiceBooking() {
               isAdvanceSelected ? `Advance Paid: ₹${payableNow.toFixed(2)} | Total: ₹${grandTotal.toFixed(2)} | Balance Due: ₹${remainingBalance.toFixed(2)}` : '',
             ].filter(Boolean).join(' · '),
             booking_ref: refCode,
-            upi_utr: upiUtr.trim(),
-            upi_proof_url: upiProofUrl,
+            upi_utr: isCashMode ? 'CASH' : upiUtr.trim(),
+            upi_proof_url: isCashMode ? '' : upiProofUrl,
           }),
         });
         const upiData = await upiRes.json().catch(() => ({}));
         if (!upiRes.ok) {
-          throw new Error(upiData.detail || 'Could not submit UPI payment request.');
+          throw new Error(upiData.detail || (isCashMode ? 'Could not submit cash booking request.' : 'Could not submit UPI payment request.'));
         }
 
         const record = {
@@ -1618,6 +1643,20 @@ export default function PublicServiceBooking() {
                     )}
                   </div>
                 )}
+              </section>
+
+              {/* Session / Service Schedule Card (Separate Box Below Stay) */}
+              <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '26px', display: 'flex', flexDirection: 'column', gap: '18px', boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)' }}>
+                <div>
+                  <h2 style={{ margin: '0 0 4px 0', fontSize: '21px', fontWeight: 800, color: '#0F172A' }}>
+                    {primaryType === 'Rental' ? 'Select rental date & duration' : 'Select session date & time'}
+                  </h2>
+                  <p style={{ margin: 0, fontSize: '13px', color: '#64748B' }}>
+                    {primaryType === 'Rental'
+                      ? 'Pick your rental start date, time slot, items, and number of days.'
+                      : 'Choose your preferred surf date, time slot, participants, and course days.'}
+                  </p>
+                </div>
 
                 {/* Flexible Dates Mode Toggle (only shown when enabled by school in Our Services) */}
                 {isFlexibleEnabled && (
@@ -1640,7 +1679,7 @@ export default function PublicServiceBooking() {
                           cursor: 'pointer',
                         }}
                       >
-                        Single Date
+                        Continue Dates
                       </button>
                       <button
                         type="button"
@@ -1661,7 +1700,7 @@ export default function PublicServiceBooking() {
                           cursor: 'pointer',
                         }}
                       >
-                        Flexible Dates (Multiple Days)
+                        Flexible Dates
                       </button>
                     </div>
                   </div>
@@ -1954,6 +1993,32 @@ export default function PublicServiceBooking() {
                         +
                       </button>
                     </div>
+                    {dayPricingTiers.length > 0 && !isFlexibleActive && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '4px' }}>
+                        {dayPricingTiers.map((tier) => {
+                          const isSelected = activeDatesCount === tier.days;
+                          return (
+                            <button
+                              key={tier.days}
+                              type="button"
+                              onClick={() => handleUpdateSessionDays(tier.days)}
+                              style={{
+                                padding: '5px 10px',
+                                borderRadius: '999px',
+                                border: isSelected ? '1.5px solid #0F766E' : '1px solid #CBD5E1',
+                                background: isSelected ? '#F0FDFA' : '#FFFFFF',
+                                color: isSelected ? '#0F766E' : '#334155',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {tier.days} {tier.days === 1 ? 'Day' : 'Days'} · ₹{tier.price.toLocaleString('en-IN')}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -2472,24 +2537,68 @@ export default function PublicServiceBooking() {
               <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '26px', display: 'flex', flexDirection: 'column', gap: '16px', boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
                   <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>Payment</h2>
-                  {paymentConfig.mode === 'razorpay' && (
+                  {effectivePayMode === 'razorpay' && (
                     <span style={{ padding: '4px 10px', borderRadius: '999px', fontSize: '11.5px', fontWeight: 700, background: '#F0FDFA', color: '#0F766E', border: '1px solid #99F6E4' }}>
                       Secured by Razorpay
                     </span>
                   )}
-                  {paymentConfig.mode === 'instamojo' && (
+                  {effectivePayMode === 'instamojo' && (
                     <span style={{ padding: '4px 10px', borderRadius: '999px', fontSize: '11.5px', fontWeight: 700, background: '#F0FDF4', color: '#15803D', border: '1px solid #BBF7D0' }}>
                       Secured by Instamojo
                     </span>
                   )}
-                  {paymentConfig.mode === 'upi_manual' && (
+                  {effectivePayMode === 'upi_manual' && (
                     <span style={{ padding: '4px 10px', borderRadius: '999px', fontSize: '11.5px', fontWeight: 700, background: '#EFF6FF', color: '#1D4ED8', border: '1px solid #BFDBFE' }}>
                       Direct UPI / QR
                     </span>
                   )}
+                  {effectivePayMode === 'cash' && (
+                    <span style={{ padding: '4px 10px', borderRadius: '999px', fontSize: '11.5px', fontWeight: 700, background: '#FFFBEB', color: '#B45309', border: '1px solid #FDE68A' }}>
+                      💵 Cash at School
+                    </span>
+                  )}
                 </div>
 
-                {paymentConfig.mode === 'razorpay' && (
+                {/* Cash at School option commented out per request
+                {paymentConfig.cash_enabled && paymentConfig.mode !== 'none' && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                    <button
+                      type="button"
+                      onClick={() => setCheckoutPayChoice('default')}
+                      style={{
+                        padding: '10px 12px',
+                        borderRadius: '10px',
+                        border: effectivePayMode !== 'cash' ? '1.5px solid #0F766E' : '1px solid #CBD5E1',
+                        background: effectivePayMode !== 'cash' ? '#F0FDFA' : '#FFFFFF',
+                        color: effectivePayMode !== 'cash' ? '#0F766E' : '#334155',
+                        fontSize: '13px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      💳 {paymentConfig.mode === 'upi_manual' ? 'Direct UPI / QR' : `Pay Online (${paymentConfig.mode === 'instamojo' ? 'Instamojo' : 'Razorpay'})`}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCheckoutPayChoice('cash')}
+                      style={{
+                        padding: '10px 12px',
+                        borderRadius: '10px',
+                        border: effectivePayMode === 'cash' ? '1.5px solid #B45309' : '1px solid #CBD5E1',
+                        background: effectivePayMode === 'cash' ? '#FFFBEB' : '#FFFFFF',
+                        color: effectivePayMode === 'cash' ? '#B45309' : '#334155',
+                        fontSize: '13px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      💵 Pay Cash at School
+                    </button>
+                  </div>
+                )}
+                */}
+
+                {effectivePayMode === 'razorpay' && (
                   <div style={{ padding: '16px', borderRadius: '12px', background: '#F8FAFC', border: '1px solid #E2E8F0', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                     <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A' }}>
                       UPI · GPay · PhonePe · Cards · NetBanking
@@ -2500,7 +2609,7 @@ export default function PublicServiceBooking() {
                   </div>
                 )}
 
-                {paymentConfig.mode === 'instamojo' && (
+                {effectivePayMode === 'instamojo' && (
                   <div style={{ padding: '16px', borderRadius: '12px', background: '#F8FAFC', border: '1px solid #E2E8F0', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                     <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A' }}>
                       UPI · GPay · PhonePe · Cards · NetBanking · Wallets
@@ -2511,7 +2620,7 @@ export default function PublicServiceBooking() {
                   </div>
                 )}
 
-                {paymentConfig.mode === 'upi_manual' && (() => {
+                {effectivePayMode === 'upi_manual' && (() => {
                   const upiUri = paymentConfig.upi_id
                     ? `upi://pay?pa=${encodeURIComponent(paymentConfig.upi_id)}&pn=${encodeURIComponent(school?.name || 'Surf School')}&am=${payableNow.toFixed(2)}&cu=${paymentConfig.currency || 'INR'}`
                     : '';
@@ -2598,16 +2707,29 @@ export default function PublicServiceBooking() {
                   );
                 })()}
 
-                {paymentConfig.mode === 'none' && (
+                {effectivePayMode === 'cash' && (
+                  <div style={{ padding: '16px', borderRadius: '12px', background: '#FFFBEB', border: '1px solid #FDE68A', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div style={{ fontSize: '14px', fontWeight: 800, color: '#92400E' }}>
+                      💵 Pay ₹{payableNow.toFixed(2)} in Cash at {school?.name}
+                    </div>
+                    <div style={{ fontSize: '13px', color: '#78350F', lineHeight: 1.5 }}>
+                      Your booking &amp; student account will be submitted as <strong>Pending Cash Approval</strong>. Pay cash in hand at the school desk so the admin can confirm your booking.
+                    </div>
+                  </div>
+                )}
+
+                {effectivePayMode === 'none' && (
                   <div style={{ padding: '14px 16px', borderRadius: '12px', background: '#FFFBEB', border: '1px solid #FDE68A', fontSize: '13px', color: '#92400E', lineHeight: 1.5 }}>
-                    Online payments are not configured by <strong>{school?.name}</strong> yet. Ask the school admin to add Razorpay, Instamojo, or UPI details in Finance.
+                    Online payments are not configured by <strong>{school?.name}</strong> yet. Ask the school admin to add Razorpay, Instamojo, UPI, or Cash details in Finance.
                   </div>
                 )}
 
                 <div style={{ fontSize: '12px', color: '#64748B', lineHeight: 1.5 }}>
-                  {paymentConfig.mode === 'upi_manual'
+                  {effectivePayMode === 'cash'
+                    ? 'After you submit, pay cash in hand at the school desk — the school admin will approve your booking & student account.'
+                    : effectivePayMode === 'upi_manual'
                     ? 'After you submit your UTR, the school admin will verify the payment and approve your booking & student account.'
-                    : `Payments are encrypted. Your student account and session booking are created only after ${paymentConfig.mode === 'instamojo' ? 'Instamojo' : 'Razorpay'} confirms your payment.`}
+                    : `Payments are encrypted. Your student account and session booking are created only after ${effectivePayMode === 'instamojo' ? 'Instamojo' : 'Razorpay'} confirms your payment.`}
                 </div>
               </section>
             </div>
@@ -2746,7 +2868,9 @@ export default function PublicServiceBooking() {
               >
                 {isSubmittingCheckout
                   ? 'Submitting...'
-                  : paymentConfig.mode === 'upi_manual'
+                  : effectivePayMode === 'cash'
+                    ? `Confirm ₹${payableNow.toFixed(2)} Cash Booking →`
+                    : effectivePayMode === 'upi_manual'
                     ? `Submit ₹${payableNow.toFixed(2)} ${isAdvanceSelected ? 'Advance ' : ''}UPI Request →`
                     : `Pay ₹${payableNow.toFixed(2)} ${isAdvanceSelected ? 'advance ' : ''}& create account →`}
               </button>

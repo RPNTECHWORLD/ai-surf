@@ -519,6 +519,8 @@ const OurServices = () => {
   const [configureStep, setConfigureStep] = useState(1); // 1: Service details, 2: Schedule & capacity, 3: Publish
   const [editingServiceId, setEditingServiceId] = useState(null);
   const [savingServices, setSavingServices] = useState(false);
+  const [coverUploading, setCoverUploading] = useState(false);
+  const [coverUploadedName, setCoverUploadedName] = useState('');
   const [serviceForm, setServiceForm] = useState({
     name: '',
     category: 'Session',
@@ -529,6 +531,7 @@ const OurServices = () => {
     price: '',
     unit: 'person',
     tax: 'Included · 0%',
+    dayPricing: [],
     cancellation: 'Free until 24h before',
     bookingCutoff: '2 hours before start',
     equipmentIncluded: true,
@@ -621,6 +624,56 @@ const OurServices = () => {
     : (school?.name?.name || user?.school_name || user?.school || 'Surf Academy');
 
   const schoolId = school?.id || user?.school_id || null;
+
+  // Overall School-Wide Advance Payment Settings
+  const [showAdvanceModal, setShowAdvanceModal] = useState(false);
+  const [schoolAdvanceEnabled, setSchoolAdvanceEnabled] = useState(false);
+  const [schoolAdvanceType, setSchoolAdvanceType] = useState('percent');
+  const [schoolAdvanceValue, setSchoolAdvanceValue] = useState('30');
+  const [savingAdvance, setSavingAdvance] = useState(false);
+
+  useEffect(() => {
+    if (!schoolName && !schoolId) return;
+    const qp = new URLSearchParams();
+    if (schoolId) qp.set('school_id', String(schoolId));
+    if (schoolName) qp.set('school_name', schoolName);
+    fetch(`${API}/api/school/payment-config?${qp.toString()}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data) return;
+        setSchoolAdvanceEnabled(Boolean(data.allow_advance_payment));
+        setSchoolAdvanceType(data.advance_type || 'percent');
+        setSchoolAdvanceValue(String(data.advance_value ?? 30));
+      })
+      .catch(() => {});
+  }, [schoolId, schoolName]);
+
+  const handleSaveSchoolAdvance = async () => {
+    setSavingAdvance(true);
+    try {
+      const res = await fetch(`${API}/api/school/payment-config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          school_id: schoolId || undefined,
+          school_name: schoolName,
+          allow_advance_payment: Boolean(schoolAdvanceEnabled),
+          advance_type: schoolAdvanceType || 'percent',
+          advance_value: Number(schoolAdvanceValue || 30),
+        }),
+      });
+      if (!res.ok) throw new Error('Failed to save advance payment settings');
+      const data = await res.json();
+      setSchoolAdvanceEnabled(Boolean(data.allow_advance_payment));
+      setSchoolAdvanceType(data.advance_type || 'percent');
+      setSchoolAdvanceValue(String(data.advance_value ?? 30));
+      setShowAdvanceModal(false);
+    } catch (err) {
+      alert(err.message || 'Could not save advance payment settings.');
+    } finally {
+      setSavingAdvance(false);
+    }
+  };
   const [posterAnalytics, setPosterAnalytics] = useState(() => computePosterCoachAnalytics([]));
 
   const [savedCertSnapshot, setSavedCertSnapshot] = useState('');
@@ -1315,6 +1368,7 @@ const OurServices = () => {
       price: '',
       unit: 'person',
       tax: 'Included · 0%',
+      dayPricing: [],
       cancellation: 'Free until 24h before',
       bookingCutoff: '2 hours before start',
       equipmentIncluded: true,
@@ -1367,6 +1421,7 @@ const OurServices = () => {
       price: svc.price !== undefined && svc.price !== null ? String(svc.price) : '',
       unit: svc.unit || 'person',
       tax: svc.tax || 'Included · 0%',
+      dayPricing: Array.isArray(svc.dayPricing) ? svc.dayPricing.map(d => ({ days: String(d.days || ''), price: String(d.price || '') })) : [],
       cancellation: svc.cancellation || 'Free until 24h before',
       bookingCutoff: svc.bookingCutoff || '2 hours before start',
       equipmentIncluded: svc.equipmentIncluded !== undefined ? Boolean(svc.equipmentIncluded) : true,
@@ -1423,7 +1478,15 @@ const OurServices = () => {
     }
 
     const finalVisibility = overrideVisibility || serviceForm.visibility || 'Public';
-    const cleanPrice = serviceForm.price === '' ? 0 : Number(serviceForm.price);
+    const cleanDayPricing = serviceForm.category === 'Session'
+      ? (Array.isArray(serviceForm.dayPricing) ? serviceForm.dayPricing : [])
+          .map(d => ({ days: Number(d.days), price: Number(d.price) }))
+          .filter(d => d.days > 0 && d.price >= 0 && !Number.isNaN(d.days) && !Number.isNaN(d.price))
+          .sort((a, b) => a.days - b.days)
+      : [];
+    const cleanPrice = serviceForm.category === 'Session' && cleanDayPricing.length > 0
+      ? cleanDayPricing[0].price
+      : (serviceForm.price === '' ? 0 : Number(serviceForm.price));
     const isMealCat = serviceForm.category === 'Meals';
     const isRentalCat = serviceForm.category === 'Rental';
     const isStayCat = serviceForm.category === 'Stay';
@@ -1463,6 +1526,12 @@ const OurServices = () => {
       unit: (serviceForm.unit || 'person').trim() || 'person',
       tax: (serviceForm.tax || '').trim() || 'Included · 0%',
       cancellation: (serviceForm.cancellation || '').trim(),
+      dayPricing: serviceForm.category === 'Session'
+        ? (Array.isArray(serviceForm.dayPricing) ? serviceForm.dayPricing : [])
+            .map(d => ({ days: Number(d.days), price: Number(d.price) }))
+            .filter(d => d.days > 0 && d.price >= 0 && !Number.isNaN(d.days) && !Number.isNaN(d.price))
+            .sort((a, b) => a.days - b.days)
+        : [],
       bookingCutoff: (serviceForm.bookingCutoff || '').trim(),
       equipmentIncluded: Boolean(serviceForm.equipmentIncluded),
       minAge: (serviceForm.minAge || '').trim(),
@@ -2518,6 +2587,27 @@ const OurServices = () => {
               </button>
             ) : activeTab === 'catalogue' ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowAdvanceModal(true)}
+                  style={{
+                    background: schoolAdvanceEnabled ? '#F0FDFA' : '#FFFFFF',
+                    color: schoolAdvanceEnabled ? '#0F766E' : '#0F172A',
+                    border: schoolAdvanceEnabled ? '1.5px solid #0D9488' : '1.5px solid #CBD5E1',
+                    borderRadius: '10px',
+                    padding: '10px 16px',
+                    fontSize: '13px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '7px'
+                  }}
+                >
+                  💳 {schoolAdvanceEnabled
+                    ? `Advance: ${schoolAdvanceType === 'fixed' ? `₹${schoolAdvanceValue}` : `${schoolAdvanceValue}%`}`
+                    : 'Advance Payment'}
+                </button>
                 <button
                   type="button"
                   onClick={openPublishPageTab}
@@ -6856,20 +6946,22 @@ const OurServices = () => {
                       </div>
                     )}
 
-                    <div style={{ display: 'grid', gridTemplateColumns: serviceForm.category === 'Meals' ? '1fr 1fr' : '1fr 1fr 1fr', gap: '12px' }}>
-                      <div>
-                        <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
-                          {serviceForm.category === 'Meals' ? 'Price per person / meal · INR (₹)' : 'Price · INR (₹)'}
-                        </label>
-                        <input
-                          type="number"
-                          min="0"
-                          value={serviceForm.price}
-                          onChange={(e) => setServiceForm(prev => ({ ...prev, price: e.target.value }))}
-                          placeholder="e.g., 1500"
-                          style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
-                        />
-                      </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: (serviceForm.category === 'Meals' || serviceForm.category === 'Session') ? '1fr 1fr' : '1fr 1fr 1fr', gap: '12px' }}>
+                      {serviceForm.category !== 'Session' && (
+                        <div>
+                          <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                            {serviceForm.category === 'Meals' ? 'Price per person / meal · INR (₹)' : 'Price · INR (₹)'}
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            value={serviceForm.price}
+                            onChange={(e) => setServiceForm(prev => ({ ...prev, price: e.target.value }))}
+                            placeholder="e.g., 1500"
+                            style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
+                          />
+                        </div>
+                      )}
                       {serviceForm.category !== 'Meals' && (
                         <div>
                           <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Charge per</label>
@@ -6891,10 +6983,7 @@ const OurServices = () => {
                                 <option value="session">Session</option>
                               </>
                             ) : (
-                              <>
-                                <option value="person">Person</option>
-                                <option value="session">Session</option>
-                              </>
+                              <option value="person">Person</option>
                             )}
                           </select>
                         </div>
@@ -6936,6 +7025,107 @@ const OurServices = () => {
                               placeholder="e.g., 2 hours before start"
                               style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
                             />
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {serviceForm.category === 'Session' && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '14px', background: '#F0FDFA', borderRadius: '12px', border: '1px solid #99F6E4' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                          <div>
+                            <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#0F766E' }}>
+                              Course Days &amp; Package Pricing (Per Person)
+                            </div>
+                            <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '2px' }}>
+                              Set separate per-person amounts for 1 day, 3 days, 5 days, etc.
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                            {[1, 3, 5, 7].map((presetDay) => {
+                              const already = (serviceForm.dayPricing || []).some(d => Number(d.days) === presetDay);
+                              if (already) return null;
+                              return (
+                                <button
+                                  key={presetDay}
+                                  type="button"
+                                  onClick={() => setServiceForm(prev => ({
+                                    ...prev,
+                                    dayPricing: [...(prev.dayPricing || []), { days: String(presetDay), price: '' }]
+                                  }))}
+                                  style={{ padding: '4px 9px', borderRadius: '999px', border: '1px solid #0D9488', background: '#FFFFFF', color: '#0F766E', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}
+                                >
+                                  + {presetDay} {presetDay === 1 ? 'Day' : 'Days'}
+                                </button>
+                              );
+                            })}
+                            <button
+                              type="button"
+                              onClick={() => setServiceForm(prev => ({
+                                ...prev,
+                                dayPricing: [...(prev.dayPricing || []), { days: '', price: '' }]
+                              }))}
+                              style={{ padding: '4px 10px', borderRadius: '999px', border: 'none', background: '#0F766E', color: '#FFFFFF', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              + Custom Day
+                            </button>
+                          </div>
+                        </div>
+
+                        {(serviceForm.dayPricing || []).length > 0 && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            {(serviceForm.dayPricing || []).map((tier, idx) => (
+                              <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr auto', gap: '8px', alignItems: 'center' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#FFFFFF', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '0 10px' }}>
+                                  <input
+                                    type="number"
+                                    min="1"
+                                    max="60"
+                                    value={tier.days}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setServiceForm(prev => ({
+                                        ...prev,
+                                        dayPricing: prev.dayPricing.map((item, i) => i === idx ? { ...item, days: val } : item)
+                                      }));
+                                    }}
+                                    placeholder="3"
+                                    style={{ width: '100%', padding: '8px 0', border: 'none', outline: 'none', fontSize: '13px', fontWeight: 700, color: '#0F172A' }}
+                                  />
+                                  <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748B', whiteSpace: 'nowrap' }}>
+                                    {Number(tier.days) === 1 ? 'Day' : 'Days'}
+                                  </span>
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#FFFFFF', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '0 10px' }}>
+                                  <span style={{ fontSize: '13px', fontWeight: 700, color: '#0F766E' }}>₹</span>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    value={tier.price}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setServiceForm(prev => ({
+                                        ...prev,
+                                        dayPricing: prev.dayPricing.map((item, i) => i === idx ? { ...item, price: val } : item)
+                                      }));
+                                    }}
+                                    placeholder="Amount per person"
+                                    style={{ width: '100%', padding: '8px 0', border: 'none', outline: 'none', fontSize: '13px', fontWeight: 700, color: '#0F172A' }}
+                                  />
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setServiceForm(prev => ({
+                                    ...prev,
+                                    dayPricing: prev.dayPricing.filter((_, i) => i !== idx)
+                                  }))}
+                                  style={{ padding: '7px 10px', borderRadius: '8px', border: '1px solid #FECACA', background: '#FEF2F2', color: '#DC2626', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                                  title="Remove"
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                            ))}
                           </div>
                         )}
                       </div>
@@ -7086,12 +7276,34 @@ const OurServices = () => {
 
                         {/* Individual Rooms List */}
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                          <div
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: 'minmax(0, 1.2fr) minmax(0, 1.2fr) 58px 94px 32px',
+                              gap: '6px',
+                              padding: '0 10px',
+                              border: '1px solid transparent',
+                              boxSizing: 'border-box',
+                              width: '100%',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              color: '#9D174D',
+                              textTransform: 'uppercase',
+                              letterSpacing: '0.3px',
+                            }}
+                          >
+                            <span>Room Name</span>
+                            <span>Room Type</span>
+                            <span>Guests</span>
+                            <span>Status</span>
+                            <span />
+                          </div>
                           {(serviceForm.stayRooms || []).map((room, rIdx) => (
                             <div
                               key={room.id || rIdx}
                               style={{
                                 display: 'grid',
-                                gridTemplateColumns: 'minmax(0, 1.2fr) minmax(0, 1.2fr) 58px auto auto',
+                                gridTemplateColumns: 'minmax(0, 1.2fr) minmax(0, 1.2fr) 58px 94px 32px',
                                 gap: '6px',
                                 alignItems: 'center',
                                 background: '#FFFFFF',
@@ -7256,38 +7468,6 @@ const OurServices = () => {
                         />
                         Allow Flexible Dates (Customers can pick multiple custom dates)
                       </label>
-                      <div style={{ width: '100%', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px', paddingTop: '4px', borderTop: '1px dashed #CBD5E1' }}>
-                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 600, color: '#0F172A', cursor: 'pointer' }}>
-                          <input
-                            type="checkbox"
-                            checked={Boolean(serviceForm.allowAdvancePayment)}
-                            onChange={(e) => setServiceForm(prev => ({ ...prev, allowAdvancePayment: e.target.checked }))}
-                            style={{ accentColor: '#0D9488' }}
-                          />
-                          Allow Advance Payment (Pay partial now, balance later)
-                        </label>
-                        {serviceForm.allowAdvancePayment && (
-                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                            <select
-                              value={serviceForm.advanceType || 'percent'}
-                              onChange={(e) => setServiceForm(prev => ({ ...prev, advanceType: e.target.value }))}
-                              style={{ padding: '5px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px', background: '#FFFFFF' }}
-                            >
-                              <option value="percent">% of Total</option>
-                              <option value="fixed">Fixed ₹</option>
-                            </select>
-                            <input
-                              type="number"
-                              min="1"
-                              max={serviceForm.advanceType === 'fixed' ? undefined : 99}
-                              value={serviceForm.advanceValue}
-                              onChange={(e) => setServiceForm(prev => ({ ...prev, advanceValue: e.target.value }))}
-                              placeholder={serviceForm.advanceType === 'fixed' ? '500' : '30'}
-                              style={{ width: '74px', padding: '5px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px', background: '#FFFFFF' }}
-                            />
-                          </div>
-                        )}
-                      </div>
                     </div>
                     )}
                   </>
@@ -7343,24 +7523,28 @@ const OurServices = () => {
                             style={{
                               padding: '8px 14px',
                               borderRadius: '8px',
-                              background: '#0D9488',
+                              background: coverUploading ? '#64748B' : (serviceForm.coverUrl ? '#059669' : '#0D9488'),
                               color: '#FFFFFF',
                               fontSize: '12.5px',
                               fontWeight: 700,
-                              cursor: 'pointer',
+                              cursor: coverUploading ? 'wait' : 'pointer',
                               display: 'inline-flex',
                               alignItems: 'center',
                               gap: '6px',
                             }}
                           >
-                            📷 Upload Photo
+                            {coverUploading ? '⏳ Uploading...' : (serviceForm.coverUrl ? '✓ Uploaded' : '📷 Upload Photo')}
                             <input
                               type="file"
                               accept="image/*"
+                              disabled={coverUploading}
                               style={{ display: 'none' }}
                               onChange={async (e) => {
                                 const file = e.target.files?.[0];
+                                e.target.value = '';
                                 if (!file) return;
+                                setCoverUploading(true);
+                                setCoverUploadedName(file.name);
                                 try {
                                   const fd = new FormData();
                                   fd.append('file', file);
@@ -7370,6 +7554,7 @@ const OurServices = () => {
                                     const url = data?.url || data?.file_url || '';
                                     if (url) {
                                       setServiceForm(prev => ({ ...prev, coverUrl: url }));
+                                      setCoverUploading(false);
                                       return;
                                     }
                                   }
@@ -7379,7 +7564,9 @@ const OurServices = () => {
                                   if (typeof reader.result === 'string') {
                                     setServiceForm(prev => ({ ...prev, coverUrl: reader.result }));
                                   }
+                                  setCoverUploading(false);
                                 };
+                                reader.onerror = () => setCoverUploading(false);
                                 reader.readAsDataURL(file);
                               }}
                             />
@@ -7387,14 +7574,20 @@ const OurServices = () => {
                           <input
                             type="text"
                             value={serviceForm.coverUrl}
-                            onChange={(e) => setServiceForm(prev => ({ ...prev, coverUrl: e.target.value }))}
+                            onChange={(e) => {
+                              setCoverUploadedName('');
+                              setServiceForm(prev => ({ ...prev, coverUrl: e.target.value }));
+                            }}
                             placeholder="Or paste image URL (leave blank to use academy poster)"
                             style={{ flex: 1, minWidth: '180px', padding: '8px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
                           />
                           {serviceForm.coverUrl && (
                             <button
                               type="button"
-                              onClick={() => setServiceForm(prev => ({ ...prev, coverUrl: '' }))}
+                              onClick={() => {
+                                setCoverUploadedName('');
+                                setServiceForm(prev => ({ ...prev, coverUrl: '' }));
+                              }}
                               style={{ padding: '7px 10px', borderRadius: '8px', border: '1px solid #FECACA', background: '#FEF2F2', color: '#DC2626', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
                             >
                               Remove
@@ -7402,11 +7595,23 @@ const OurServices = () => {
                           )}
                         </div>
                         {serviceForm.coverUrl && (
-                          <img
-                            src={serviceForm.coverUrl}
-                            alt="Service Cover Preview"
-                            style={{ width: '160px', height: '160px', aspectRatio: '1 / 1', objectFit: 'cover', borderRadius: '12px', border: '1px solid #E2E8F0' }}
-                          />
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                            <img
+                              src={serviceForm.coverUrl.startsWith('/uploads/') ? `${API}${serviceForm.coverUrl}` : serviceForm.coverUrl}
+                              alt="Service Cover Preview"
+                              style={{ width: '120px', height: '120px', aspectRatio: '1 / 1', objectFit: 'cover', borderRadius: '12px', border: '1px solid #E2E8F0' }}
+                            />
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '4px 10px', borderRadius: '999px', background: '#DCFCE7', color: '#166534', border: '1px solid #BBF7D0', fontSize: '12px', fontWeight: 700, width: 'fit-content' }}>
+                                ✓ Photo Uploaded
+                              </span>
+                              {coverUploadedName && (
+                                <span style={{ fontSize: '12px', color: '#475569', fontWeight: 600 }}>
+                                  {coverUploadedName}
+                                </span>
+                              )}
+                            </div>
+                          </div>
                         )}
                       </div>
                     </div>
@@ -7972,6 +8177,112 @@ const OurServices = () => {
         }
       `}</style>
       </main>
+
+      {showAdvanceModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.55)',
+            zIndex: 9999,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+          }}
+          onClick={() => setShowAdvanceModal(false)}
+        >
+          <div
+            style={{
+              background: '#FFFFFF',
+              borderRadius: '16px',
+              padding: '24px',
+              width: '100%',
+              maxWidth: '440px',
+              boxShadow: '0 20px 40px rgba(15, 23, 42, 0.2)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '16px',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#0F172A' }}>
+                Overall Advance Payment
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowAdvanceModal(false)}
+                style={{ background: 'none', border: 'none', fontSize: '18px', cursor: 'pointer', color: '#64748B' }}
+              >
+                ✕
+              </button>
+            </div>
+            <p style={{ margin: 0, fontSize: '13px', color: '#64748B', lineHeight: 1.5 }}>
+              Allow customers to pay a partial advance online during checkout and pay the remaining balance later across all services.
+            </p>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '12px', borderRadius: '10px', background: '#F8FAFC', border: '1px solid #E2E8F0', cursor: 'pointer', fontSize: '13.5px', fontWeight: 700, color: '#0F172A' }}>
+              <input
+                type="checkbox"
+                checked={schoolAdvanceEnabled}
+                onChange={(e) => setSchoolAdvanceEnabled(e.target.checked)}
+                style={{ width: '16px', height: '16px', accentColor: '#0F766E' }}
+              />
+              Enable Advance Payment (Overall)
+            </label>
+
+            {schoolAdvanceEnabled && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                    Advance Type
+                  </label>
+                  <select
+                    value={schoolAdvanceType}
+                    onChange={(e) => setSchoolAdvanceType(e.target.value)}
+                    style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', background: '#FFFFFF' }}
+                  >
+                    <option value="percent">% of Total</option>
+                    <option value="fixed">Fixed ₹</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                    {schoolAdvanceType === 'fixed' ? 'Amount (₹)' : 'Percentage (%)'}
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max={schoolAdvanceType === 'fixed' ? undefined : 99}
+                    value={schoolAdvanceValue}
+                    onChange={(e) => setSchoolAdvanceValue(e.target.value)}
+                    style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '4px' }}>
+              <button
+                type="button"
+                onClick={() => setShowAdvanceModal(false)}
+                style={{ padding: '10px 16px', borderRadius: '10px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#334155', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingAdvance}
+                onClick={handleSaveSchoolAdvance}
+                style={{ padding: '10px 18px', borderRadius: '10px', border: 'none', background: '#0F766E', color: '#FFFFFF', fontSize: '13px', fontWeight: 700, cursor: savingAdvance ? 'not-allowed' : 'pointer', opacity: savingAdvance ? 0.7 : 1 }}
+              >
+                {savingAdvance ? 'Saving...' : 'Save Settings'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -9547,7 +9547,11 @@ def get_school_payment_config(
         "upi_qr_url": st["upi_qr_url"],
         "upi_enabled": bool(upi_enabled),
         "upi_configured": st["upi_ready"],
+        "cash_enabled": bool(cfg.get("cash_enabled", False)),
         "active_mode": st["mode"],
+        "allow_advance_payment": bool(cfg.get("allow_advance_payment", False)),
+        "advance_type": (cfg.get("advance_type") or "percent").lower(),
+        "advance_value": float(cfg.get("advance_value") or 30),
     }
 
 
@@ -9580,6 +9584,10 @@ async def save_school_payment_config(request: Request, db: OrmSession = Depends(
     upi_id = (body.get("upi_id") if body.get("upi_id") is not None else existing.get("upi_id") or "").strip()
     upi_qr_url = (body.get("upi_qr_url") if body.get("upi_qr_url") is not None else existing.get("upi_qr_url") or "").strip()
     upi_enabled = body.get("upi_enabled") if body.get("upi_enabled") is not None else existing.get("upi_enabled", True)
+    cash_enabled = body.get("cash_enabled") if body.get("cash_enabled") is not None else existing.get("cash_enabled", False)
+    allow_advance_payment = body.get("allow_advance_payment") if body.get("allow_advance_payment") is not None else existing.get("allow_advance_payment", False)
+    advance_type = (body.get("advance_type") or existing.get("advance_type") or "percent").strip().lower()
+    advance_value = float(body.get("advance_value") if body.get("advance_value") is not None else (existing.get("advance_value") or 30))
 
     new_cfg = {
         "gateway": preferred_gateway,
@@ -9596,6 +9604,10 @@ async def save_school_payment_config(request: Request, db: OrmSession = Depends(
         "upi_id": upi_id,
         "upi_qr_url": upi_qr_url,
         "upi_enabled": bool(upi_enabled),
+        "cash_enabled": bool(cash_enabled),
+        "allow_advance_payment": bool(allow_advance_payment),
+        "advance_type": advance_type,
+        "advance_value": advance_value,
         "updated_at": datetime.utcnow().isoformat(),
     }
     school.payment_config_json = json.dumps(new_cfg)
@@ -9621,7 +9633,11 @@ async def save_school_payment_config(request: Request, db: OrmSession = Depends(
         "upi_qr_url": upi_qr_url,
         "upi_enabled": bool(upi_enabled),
         "upi_configured": st["upi_ready"],
+        "cash_enabled": bool(cash_enabled),
         "active_mode": st["mode"],
+        "allow_advance_payment": bool(allow_advance_payment),
+        "advance_type": advance_type,
+        "advance_value": advance_value,
     }
 
 
@@ -9638,18 +9654,24 @@ def get_public_payment_config(
     st = _resolve_active_gateway_mode(cfg)
     mode = st["mode"]
 
+    cash_enabled = bool(cfg.get("cash_enabled", False))
+
     return {
         "school_id": school.id,
         "school_name": school.name,
-        "configured": mode != "none",
+        "configured": mode != "none" or cash_enabled,
         "mode": mode,
         "gateway": mode,
+        "cash_enabled": cash_enabled,
         "razorpay_key_id": st["key_id"] if mode == "razorpay" else "",
         "instamojo_enabled": st["imojo_ready"],
         "instamojo_test_mode": st["imojo_test_mode"],
         "upi_id": st["upi_id"] if mode == "upi_manual" else "",
         "upi_qr_url": st["upi_qr_url"] if mode == "upi_manual" else "",
         "currency": (cfg.get("currency") or "INR").upper(),
+        "allow_advance_payment": bool(cfg.get("allow_advance_payment", False)),
+        "advance_type": (cfg.get("advance_type") or "percent").lower(),
+        "advance_value": float(cfg.get("advance_value") or 30),
     }
 
 
@@ -10183,9 +10205,7 @@ def check_public_email_availability(email: str, db: OrmSession = Depends(get_db)
     return {"available": True, "message": "Email is available"}
 
 
-@app.post("/api/public/upi/submit-request")
-async def submit_public_upi_request(request: Request, db: OrmSession = Depends(get_db)):
-    body = await request.json()
+def _create_manual_pending_booking(body: Dict[str, Any], db: OrmSession, is_cash: bool = False):
     school = _resolve_school_for_payment(
         db,
         school_id=body.get("school_id"),
@@ -10194,8 +10214,8 @@ async def submit_public_upi_request(request: Request, db: OrmSession = Depends(g
     if not school:
         raise HTTPException(status_code=404, detail="School not found")
 
-    upi_utr = (body.get("upi_utr") or "").strip()
-    if not upi_utr:
+    upi_utr = "CASH" if is_cash else (body.get("upi_utr") or "").strip()
+    if not is_cash and not upi_utr:
         raise HTTPException(status_code=400, detail="UPI UTR / Transaction Reference ID is required")
 
     booking_ref = (body.get("booking_ref") or f"ATH-{uuid.uuid4().hex[:6].upper()}").strip()
@@ -10210,9 +10230,11 @@ async def submit_public_upi_request(request: Request, db: OrmSession = Depends(g
                 if usr:
                     usr.approval_status = "pending"
 
-    activity = [
-        {"at": datetime.utcnow().isoformat(), "text": f"UPI payment request submitted (UTR: {upi_utr}) — awaiting school verification"}
-    ]
+    activity_text = (
+        "Cash at school payment requested — awaiting cash collection & school approval"
+        if is_cash
+        else f"UPI payment request submitted (UTR: {upi_utr}) — awaiting school verification"
+    )
     booking = PublicBooking(
         booking_ref=booking_ref,
         school_id=school.id,
@@ -10226,23 +10248,35 @@ async def submit_public_upi_request(request: Request, db: OrmSession = Depends(g
         people=int(body.get("people") or 1),
         amount=float(body.get("amount") or 0),
         currency=str(body.get("currency") or "INR").upper(),
-        payment_method="upi_manual",
+        payment_method="cash" if is_cash else "upi_manual",
         payment_status="pending_verification",
         status="pending_approval",
         upi_utr=upi_utr,
-        upi_proof_url=str(body.get("upi_proof_url") or ""),
+        upi_proof_url="" if is_cash else str(body.get("upi_proof_url") or ""),
         customer_name=str(body.get("customer_name") or ""),
         customer_email=str(body.get("customer_email") or ""),
         customer_phone=str(body.get("customer_phone") or ""),
         participants_json=json.dumps(participants),
         emergency_contact=str(body.get("emergency_contact") or ""),
         notes=str(body.get("notes") or ""),
-        activity_json=json.dumps(activity),
+        activity_json=json.dumps([{"at": datetime.utcnow().isoformat(), "text": activity_text}]),
     )
     db.add(booking)
     db.commit()
     db.refresh(booking)
     return {"status": "pending_verification", "booking": _serialize_public_booking(booking)}
+
+
+@app.post("/api/public/upi/submit-request")
+async def submit_public_upi_request(request: Request, db: OrmSession = Depends(get_db)):
+    body = await request.json()
+    return _create_manual_pending_booking(body, db, is_cash=False)
+
+
+@app.post("/api/public/cash/submit-request")
+async def submit_public_cash_request(request: Request, db: OrmSession = Depends(get_db)):
+    body = await request.json()
+    return _create_manual_pending_booking(body, db, is_cash=True)
 
 
 @app.post("/api/school/bookings/{ref}/approve-upi")
@@ -10267,7 +10301,10 @@ def approve_school_upi_booking(ref: str, db: OrmSession = Depends(get_db)):
         act = json.loads(b.activity_json or "[]")
     except Exception:
         act = []
-    act.append({"at": datetime.utcnow().isoformat(), "text": f"UPI payment verified & approved (UTR: {b.upi_utr or 'N/A'})"})
+    if b.payment_method == "cash":
+        act.append({"at": datetime.utcnow().isoformat(), "text": "Cash payment collected & approved by school"})
+    else:
+        act.append({"at": datetime.utcnow().isoformat(), "text": f"UPI payment verified & approved (UTR: {b.upi_utr or 'N/A'})"})
     b.activity_json = json.dumps(act)
     db.commit()
     db.refresh(b)
@@ -10293,7 +10330,10 @@ async def reject_school_upi_booking(ref: str, request: Request, db: OrmSession =
         act = json.loads(b.activity_json or "[]")
     except Exception:
         act = []
-    act.append({"at": datetime.utcnow().isoformat(), "text": f"UPI payment rejected{f': {reason}' if reason else ''}"})
+    if b.payment_method == "cash":
+        act.append({"at": datetime.utcnow().isoformat(), "text": f"Cash booking rejected{f': {reason}' if reason else ''}"})
+    else:
+        act.append({"at": datetime.utcnow().isoformat(), "text": f"UPI payment rejected{f': {reason}' if reason else ''}"})
     b.activity_json = json.dumps(act)
     db.commit()
     db.refresh(b)

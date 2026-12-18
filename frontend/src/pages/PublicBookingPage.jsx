@@ -182,10 +182,25 @@ export default function PublicBookingPage() {
     };
   }, [schoolSlug, serviceSlug]);
 
+  const sessionServices = useMemo(
+    () => services.filter((svc) => normalizeServiceType(svc) === 'Session'),
+    [services]
+  );
+
+  const rentalServices = useMemo(
+    () => services.filter((svc) => normalizeServiceType(svc) === 'Rental'),
+    [services]
+  );
+
+  const addonServices = useMemo(
+    () => services.filter((svc) => normalizeServiceType(svc) === 'Add-ons'),
+    [services]
+  );
+
   const experienceServices = useMemo(() => {
     return services.filter((svc) => {
       const type = normalizeServiceType(svc);
-      if (activeFilter === 'All services') return type !== 'Meals' && type !== 'Stay';
+      if (activeFilter === 'All services') return type === 'Session';
       return type === activeFilter;
     });
   }, [services, activeFilter]);
@@ -498,102 +513,151 @@ export default function PublicBookingPage() {
           </div>
         </section>
 
-        {/* Find Your Next Experience Grid */}
-        <section style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-          <h2 style={{ margin: 0, fontSize: '26px', fontWeight: 800, letterSpacing: '-0.02em', color: '#0F172A' }}>
-            {activeFilter === 'All services' ? 'Find your next experience' : `${activeFilter} options`}
-          </h2>
+        {/* Category-Separated Service Sections */}
+        {(() => {
+          const renderServiceCard = (svc, idx) => {
+            const svcType = normalizeServiceType(svc);
+            const categoryLabel = (svc.category || svcType).toUpperCase();
+            const durationLabel = (svc.duration || svc.durationOrTime || svc.serving_window || svc.time_slot || (svcType === 'Stay' ? 'NIGHTLY' : 'FLEXIBLE')).toUpperCase();
+            const priceNum = parsePriceNumber(svc.price);
+            const chargePer = svc.charge_per || svc.unit || (svcType === 'Rental' ? 'item' : svcType === 'Stay' ? 'night' : 'person');
+            const ctaLabel =
+              svcType === 'Rental'
+                ? 'Reserve equipment →'
+                : svcType === 'Meals'
+                ? 'Choose date & quantity →'
+                : svcType === 'Stay'
+                ? 'Book a room →'
+                : svcType === 'Add-ons'
+                ? 'Select add-on →'
+                : 'Choose a session →';
 
-          {experienceServices.length === 0 ? (
-            <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '36px', textAlign: 'center', color: '#64748B', fontSize: '14px', fontWeight: 600 }}>
-              No {activeFilter === 'All services' ? 'services' : activeFilter.toLowerCase()} published yet.
-            </div>
-          ) : (
-            <div className="pbp-cards-grid">
-              {experienceServices.map((svc, idx) => {
-                const svcType = normalizeServiceType(svc);
-                const categoryLabel = (svc.category || svcType).toUpperCase();
-                const durationLabel = (svc.duration || svc.durationOrTime || svc.serving_window || svc.time_slot || (svcType === 'Stay' ? 'NIGHTLY' : 'FLEXIBLE')).toUpperCase();
-                const priceNum = parsePriceNumber(svc.price);
-                const chargePer = svc.charge_per || svc.unit || (svcType === 'Rental' ? 'item' : svcType === 'Stay' ? 'night' : 'person');
-                const ctaLabel =
-                  svcType === 'Rental'
-                    ? 'Reserve equipment →'
-                    : svcType === 'Meals'
-                    ? 'Choose date & quantity →'
-                    : svcType === 'Stay'
-                    ? 'Book a room →'
-                    : 'Choose a session →';
+            return (
+              <div
+                key={svc.id || `${getServiceName(svc)}-${idx}`}
+                style={{
+                  background: '#FFFFFF',
+                  border: '1px solid #E2E8F0',
+                  borderRadius: '16px',
+                  padding: '24px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  gap: '20px',
+                  boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: '10.5px', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: svcType === 'Stay' ? '#BE185D' : '#0F766E' }}>
+                      {svcType === 'Stay'
+                        ? `STAY · ${(svc.availability || durationLabel).toUpperCase()}`
+                        : `${svcType.toUpperCase()} · ${categoryLabel} / ${durationLabel}`}
+                    </div>
+                    <h3 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A', lineHeight: 1.25 }}>
+                      {getServiceName(svc)}
+                    </h3>
+                    <p style={{ margin: 0, fontSize: '13.5px', color: '#64748B', lineHeight: 1.55 }}>
+                      {svc.description || 'Guided coastal experience with certified instructors and quality gear.'}
+                    </p>
+                  </div>
+                  {svc.coverUrl && (
+                    <img
+                      src={svc.coverUrl}
+                      alt={getServiceName(svc)}
+                      style={{ width: '104px', height: '104px', aspectRatio: '1 / 1', objectFit: 'cover', borderRadius: '12px', border: '1px solid #E2E8F0', flexShrink: 0 }}
+                    />
+                  )}
+                </div>
 
-                return (
-                  <div
-                    key={svc.id || `${getServiceName(svc)}-${idx}`}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                  <div style={{ fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>
+                    {priceNum > 0 ? `₹${priceNum}` : 'Price on request'}{' '}
+                    {priceNum > 0 && (
+                      <span style={{ fontSize: '14px', fontWeight: 600, color: '#64748B' }}>/ {chargePer}</span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openBookingModal(svc)}
                     style={{
-                      background: '#FFFFFF',
-                      border: '1px solid #E2E8F0',
-                      borderRadius: '16px',
-                      padding: '24px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      justifyContent: 'space-between',
-                      gap: '20px',
-                      boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)',
+                      width: '100%',
+                      padding: '12px 16px',
+                      borderRadius: '10px',
+                      border: 'none',
+                      background: '#0F766E',
+                      color: '#FFFFFF',
+                      fontSize: '13.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px' }}>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: '10.5px', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: svcType === 'Stay' ? '#BE185D' : '#0F766E' }}>
-                          {svcType === 'Stay'
-                            ? `STAY · ${(svc.availability || durationLabel).toUpperCase()}`
-                            : `${svcType.toUpperCase()} · ${categoryLabel} / ${durationLabel}`}
-                        </div>
-                        <h3 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A', lineHeight: 1.25 }}>
-                          {getServiceName(svc)}
-                        </h3>
-                        <p style={{ margin: 0, fontSize: '13.5px', color: '#64748B', lineHeight: 1.55 }}>
-                          {svc.description || 'Guided coastal experience with certified instructors and quality gear.'}
-                        </p>
-                      </div>
-                      {svc.coverUrl && (
-                        <img
-                          src={svc.coverUrl}
-                          alt={getServiceName(svc)}
-                          style={{ width: '104px', height: '104px', aspectRatio: '1 / 1', objectFit: 'cover', borderRadius: '12px', border: '1px solid #E2E8F0', flexShrink: 0 }}
-                        />
-                      )}
-                    </div>
+                    {ctaLabel}
+                  </button>
+                </div>
+              </div>
+            );
+          };
 
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                      <div style={{ fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>
-                        {priceNum > 0 ? `₹${priceNum}` : 'Price on request'}{' '}
-                        {priceNum > 0 && (
-                          <span style={{ fontSize: '14px', fontWeight: 600, color: '#64748B' }}>/ {chargePer}</span>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => openBookingModal(svc)}
-                        style={{
-                          width: '100%',
-                          padding: '12px 16px',
-                          borderRadius: '10px',
-                          border: 'none',
-                          background: '#0F766E',
-                          color: '#FFFFFF',
-                          fontSize: '13.5px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                        }}
-                      >
-                        {ctaLabel}
-                      </button>
-                    </div>
+          if (activeFilter !== 'All services') {
+            return (
+              <section style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                <h2 style={{ margin: 0, fontSize: '26px', fontWeight: 800, letterSpacing: '-0.02em', color: '#0F172A' }}>
+                  {activeFilter}
+                </h2>
+                {experienceServices.length === 0 ? (
+                  <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '36px', textAlign: 'center', color: '#64748B', fontSize: '14px', fontWeight: 600 }}>
+                    No {activeFilter.toLowerCase()} published yet.
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
+                ) : (
+                  <div className="pbp-cards-grid">
+                    {experienceServices.map((svc, idx) => renderServiceCard(svc, idx))}
+                  </div>
+                )}
+              </section>
+            );
+          }
+
+          return (
+            <>
+              {sessionServices.length > 0 && (
+                <section style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                  <h2 style={{ margin: 0, fontSize: '26px', fontWeight: 800, letterSpacing: '-0.02em', color: '#0F172A' }}>
+                    Sessions
+                  </h2>
+                  <div className="pbp-cards-grid">
+                    {sessionServices.map((svc, idx) => renderServiceCard(svc, idx))}
+                  </div>
+                </section>
+              )}
+              {rentalServices.length > 0 && (
+                <section style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                  <h2 style={{ margin: 0, fontSize: '26px', fontWeight: 800, letterSpacing: '-0.02em', color: '#0F172A' }}>
+                    Rentals
+                  </h2>
+                  <div className="pbp-cards-grid">
+                    {rentalServices.map((svc, idx) => renderServiceCard(svc, idx))}
+                  </div>
+                </section>
+              )}
+              {addonServices.length > 0 && (
+                <section style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                  <h2 style={{ margin: 0, fontSize: '26px', fontWeight: 800, letterSpacing: '-0.02em', color: '#0F172A' }}>
+                    Add-ons
+                  </h2>
+                  <div className="pbp-cards-grid">
+                    {addonServices.map((svc, idx) => renderServiceCard(svc, idx))}
+                  </div>
+                </section>
+              )}
+              {services.length === 0 && (
+                <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '36px', textAlign: 'center', color: '#64748B', fontSize: '14px', fontWeight: 600 }}>
+                  No services published yet.
+                </div>
+              )}
+            </>
+          );
+        })()}
 
         {/* Meals Section */}
         {mealServices.length > 0 && activeFilter === 'All services' && (

@@ -74,6 +74,10 @@ export default function FinancePage() {
   const [upiActionRef, setUpiActionRef] = useState('');
   const [previewProofImg, setPreviewProofImg] = useState('');
 
+  // Cash at School (Pay in Person) State
+  const [cashEnabled, setCashEnabled] = useState(false);
+  const [cashSaving, setCashSaving] = useState(false);
+
   useEffect(() => {
     const sch = getActiveSchoolName();
     setSchoolName(sch);
@@ -119,6 +123,7 @@ export default function FinancePage() {
         setUpiQrUrl(data.upi_qr_url || '');
         setUpiEnabled(data.upi_enabled !== false);
         setUpiConfigured(Boolean(data.upi_configured));
+        setCashEnabled(Boolean(data.cash_enabled));
         if (data.currency) {
           setCurrencyCode(data.currency);
           setSavedCurrencyCode(data.currency);
@@ -321,6 +326,32 @@ export default function FinancePage() {
       showToast(err.message || 'Could not save UPI settings.');
     } finally {
       setUpiSaving(false);
+    }
+  };
+
+  const handleSaveCash = async () => {
+    if (!schoolName) return;
+    setCashSaving(true);
+    try {
+      const res = await fetch(`${API}/api/school/payment-config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          school_name: schoolName,
+          cash_enabled: cashEnabled,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'Failed to save Cash settings');
+      }
+      const data = await res.json();
+      setCashEnabled(Boolean(data.cash_enabled));
+      showToast(data.cash_enabled ? 'Cash at School option enabled on booking page!' : 'Cash at School option disabled.');
+    } catch (err) {
+      showToast(err.message || 'Could not save Cash settings.');
+    } finally {
+      setCashSaving(false);
     }
   };
 
@@ -911,16 +942,22 @@ export default function FinancePage() {
           </div>
         </section>
 
-        {/* Pending UPI Verification Requests */}
+        {/* Cash at School (Pay in Person) Setup Card (commented out per request)
+        <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '24px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          ...
+        </section>
+        */}
+
+        {/* Pending UPI & Cash Verification Requests */}
         {pendingUpiRequests.length > 0 && (
           <section style={{ background: '#FFFBEB', border: '1.5px solid #FCD34D', borderRadius: '16px', padding: '22px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
               <div>
                 <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#92400E' }}>
-                  ⏳ Pending UPI Payment Requests ({pendingUpiRequests.length})
+                  ⏳ Pending Payment Approvals ({pendingUpiRequests.length})
                 </h2>
                 <p style={{ margin: '4px 0 0 0', fontSize: '12.5px', color: '#B45309' }}>
-                  Verify the UTR number / screenshot in your bank app before approving the booking &amp; student account.
+                  Verify the UPI UTR / screenshot or collect Cash in hand before approving the booking &amp; student account.
                 </p>
               </div>
             </div>
@@ -946,7 +983,12 @@ export default function FinancePage() {
                       {req.guestName || req.customerName} • {sym}{Number(req.total || req.amount || 0).toLocaleString('en-IN')} ({req.ref})
                     </div>
                     <div style={{ fontSize: '12.5px', color: '#475569' }}>
-                      {req.serviceType} · {req.serviceName} • {req.date} • UTR: <strong style={{ color: '#0F766E' }}>{req.upi_utr || 'N/A'}</strong>
+                      {req.serviceType} · {req.serviceName} • {req.date} •{' '}
+                      {(req.paymentMethod === 'cash' || req.payment_method === 'cash' || req.upi_utr === 'CASH') ? (
+                        <strong style={{ color: '#B45309' }}>💵 Cash at School (Collect in Hand)</strong>
+                      ) : (
+                        <>UTR: <strong style={{ color: '#0F766E' }}>{req.upi_utr || 'N/A'}</strong></>
+                      )}
                     </div>
                     <div style={{ fontSize: '12px', color: '#64748B' }}>
                       {req.customerEmail} {req.customerPhone ? `• ${req.customerPhone}` : ''}
