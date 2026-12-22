@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
+import { getCurrencySymbol } from '../utils/currencies';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -122,6 +123,7 @@ export default function PublicServiceBooking() {
   const [selectedSlotId, setSelectedSlotId] = useState('slot-0');
   const [participants, setParticipants] = useState(2);
   const [selectedExtras, setSelectedExtras] = useState({});
+  const [extraDaysMap, setExtraDaysMap] = useState({});
 
   const [guestForm, setGuestForm] = useState({
     firstName: '',
@@ -151,8 +153,8 @@ export default function PublicServiceBooking() {
   const [checkoutError, setCheckoutError] = useState('');
   const [isSubmittingCheckout, setIsSubmittingCheckout] = useState(false);
   const [participantList, setParticipantList] = useState([
-    { name: '', level: 'Beginner', whatsapp_number: '', email: '' },
-    { name: '', level: 'Beginner', whatsapp_number: '', email: '' },
+    { name: '', level: 'Beginner', gender: 'Male', dob: '', swimming_ability: 'Swimmer', whatsapp_number: '', email: '' },
+    { name: '', level: 'Beginner', gender: 'Male', dob: '', swimming_ability: 'Swimmer', whatsapp_number: '', email: '' },
   ]);
   const [paymentMethod, setPaymentMethod] = useState('Razorpay');
   const [cardDetails, setCardDetails] = useState({ number: '', expiry: '', cvv: '' });
@@ -201,7 +203,7 @@ export default function PublicServiceBooking() {
     setParticipantList((prev) => {
       const next = [];
       for (let i = 0; i < participants; i += 1) {
-        next.push(prev[i] || { name: '', level: 'Beginner', whatsapp_number: '', email: '' });
+        next.push(prev[i] || { name: '', level: 'Beginner', gender: 'Male', dob: '', swimming_ability: 'Swimmer', whatsapp_number: '', email: '' });
       }
       return next;
     });
@@ -320,7 +322,7 @@ export default function PublicServiceBooking() {
                 razorpay_key_id: payData.razorpay_key_id || '',
                 upi_id: payData.upi_id || '',
                 upi_qr_url: payData.upi_qr_url || '',
-                cash_enabled: false, // Boolean(payData.cash_enabled),
+                cash_enabled: Boolean(payData.cash_enabled),
                 currency: payData.currency || 'INR',
                 allow_advance_payment: Boolean(payData.allow_advance_payment),
                 advance_type: payData.advance_type || 'percent',
@@ -494,10 +496,48 @@ export default function PublicServiceBooking() {
       .filter((t) => t.days > 0 && t.price >= 0 && !Number.isNaN(t.days) && !Number.isNaN(t.price))
       .sort((a, b) => a.days - b.days);
   }, [primaryService?.dayPricing]);
-  const matchedDayTier = dayPricingTiers.find((t) => t.days === activeDatesCount) || null;
-  const primaryTotal = matchedDayTier
-    ? matchedDayTier.price * participants
-    : primaryPrice * participants * activeDatesCount;
+
+  useEffect(() => {
+    if (dayPricingTiers.length > 0 && sessionDays === 1 && !dayPricingTiers.some((t) => t.days === 1)) {
+      handleUpdateSessionDays(dayPricingTiers[0].days);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [primaryService?.id, dayPricingTiers.length]);
+
+  const { perPersonPrimaryTotal, primaryUnitDisplay, matchedBaseDays, extraSessionDays } = useMemo(() => {
+    if (dayPricingTiers.length === 0) {
+      return {
+        perPersonPrimaryTotal: primaryPrice * activeDatesCount,
+        primaryUnitDisplay: primaryPrice,
+        matchedBaseDays: null,
+        extraSessionDays: 0,
+      };
+    }
+    const oneDayTier = dayPricingTiers.find((t) => t.days === 1);
+    const singleDayRate = oneDayTier
+      ? oneDayTier.price
+      : (primaryPrice > 0 ? primaryPrice : Math.round((dayPricingTiers[0].price / dayPricingTiers[0].days) * 100) / 100);
+    const bestBaseTier = [...dayPricingTiers].reverse().find((t) => t.days <= activeDatesCount) || null;
+    if (bestBaseTier) {
+      const extraDays = Math.max(0, activeDatesCount - bestBaseTier.days);
+      const totalPerPerson = bestBaseTier.price + extraDays * singleDayRate;
+      return {
+        perPersonPrimaryTotal: totalPerPerson,
+        primaryUnitDisplay: totalPerPerson,
+        matchedBaseDays: bestBaseTier.days,
+        extraSessionDays: extraDays,
+      };
+    }
+    const fallbackTotal = singleDayRate * activeDatesCount;
+    return {
+      perPersonPrimaryTotal: fallbackTotal,
+      primaryUnitDisplay: fallbackTotal,
+      matchedBaseDays: null,
+      extraSessionDays: 0,
+    };
+  }, [dayPricingTiers, primaryPrice, activeDatesCount]);
+
+  const primaryTotal = perPersonPrimaryTotal * participants;
 
   const chosenExtraItems = useMemo(() => {
     const extrasList = extraServices
@@ -505,57 +545,72 @@ export default function PublicServiceBooking() {
         const key = svc.id || `${getServiceSlug(svc)}-${idx}`;
         if (!selectedExtras[key]) return null;
         const unitPrice = parsePriceNumber(svc.price);
+        const typeStr = normalizeServiceType(svc);
+        const daysCount = (typeStr === 'Rental' || typeStr === 'Add-ons')
+          ? Math.max(1, Number(extraDaysMap[key] || 1))
+          : 1;
         return {
           key,
           svc,
-          type: normalizeServiceType(svc),
+          type: typeStr,
           name: getServiceName(svc),
           unitPrice,
           qty: participants,
-          total: unitPrice * participants,
+          days: daysCount,
+          total: unitPrice * participants * daysCount,
         };
       })
       .filter(Boolean);
     return stayAddonItem ? [stayAddonItem, ...extrasList] : extrasList;
-  }, [extraServices, selectedExtras, participants, stayAddonItem]);
+  }, [extraServices, selectedExtras, extraDaysMap, participants, stayAddonItem]);
 
   const grandTotal = primaryTotal + chosenExtraItems.reduce((sum, item) => sum + item.total, 0);
 
-  const isAdvanceEnabled = (Boolean(paymentConfig?.allow_advance_payment) || Boolean(primaryService?.allowAdvancePayment)) && grandTotal > 0;
+  const isAdvanceEnabled = (Boolean(primaryService?.allowAdvancePayment) || Boolean(paymentConfig?.allow_advance_payment)) && grandTotal > 0;
   const advanceAmount = useMemo(() => {
     if (!isAdvanceEnabled) return grandTotal;
-    const useSchoolCfg = Boolean(paymentConfig?.allow_advance_payment);
-    const advType = useSchoolCfg ? (paymentConfig?.advance_type || 'percent') : (primaryService?.advanceType || 'percent');
-    const advVal = useSchoolCfg ? Number(paymentConfig?.advance_value || 30) : Number(primaryService?.advanceValue || 30);
+    const useServiceCfg = Boolean(primaryService?.allowAdvancePayment);
+    const advType = useServiceCfg ? (primaryService?.advanceType || 'percent') : (paymentConfig?.advance_type || 'percent');
+    const advVal = useServiceCfg ? Number(primaryService?.advanceValue || 30) : Number(paymentConfig?.advance_value || 30);
     if (advType === 'fixed') {
       return Math.min(grandTotal, Math.max(1, advVal || 1));
     }
     const pct = Math.min(99, Math.max(1, advVal || 30));
     return Math.round(((grandTotal * pct) / 100) * 100) / 100;
-  }, [isAdvanceEnabled, paymentConfig?.allow_advance_payment, paymentConfig?.advance_type, paymentConfig?.advance_value, primaryService?.advanceType, primaryService?.advanceValue, grandTotal]);
+  }, [isAdvanceEnabled, paymentConfig?.allow_advance_payment, paymentConfig?.advance_type, paymentConfig?.advance_value, primaryService?.allowAdvancePayment, primaryService?.advanceType, primaryService?.advanceValue, grandTotal]);
   const isAdvanceSelected = isAdvanceEnabled && paymentChoice === 'advance';
   const payableNow = isAdvanceSelected ? advanceAmount : grandTotal;
   const remainingBalance = isAdvanceSelected ? Math.max(0, Math.round((grandTotal - advanceAmount) * 100) / 100) : 0;
 
+  const currCode = paymentConfig.currency || 'INR';
+  const sym = getCurrencySymbol(currCode);
+
   const effectivePayMode =
     checkoutPayChoice === 'cash' && paymentConfig.cash_enabled
       ? 'cash'
-      : paymentConfig.mode === 'none' && paymentConfig.cash_enabled
+      : (paymentConfig.mode === 'none' || paymentConfig.mode === 'cash') && paymentConfig.cash_enabled
       ? 'cash'
       : paymentConfig.mode;
+
+  const allExtraParticipantsFilled =
+    participants <= 1 ||
+    participantList.slice(1, participants).every((p) => Boolean((p?.name || '').trim()));
 
   const isCheckoutReady = Boolean(
     emailVerified &&
     guestForm.firstName.trim() &&
     guestForm.lastName.trim() &&
     guestForm.email.trim() &&
-    guestForm.phone.trim() &&
+    guestForm.phone.replace(/\D/g, '').length >= 10 &&
     guestForm.dob &&
     guestForm.gender &&
     guestForm.password.length >= 6 &&
     guestForm.password === guestForm.confirmPassword &&
+    guestForm.emergencyContact.trim() &&
+    allExtraParticipantsFilled &&
     agreedTerms &&
-    (paymentConfig.mode !== 'upi_manual' || upiUtr.trim())
+    effectivePayMode !== 'none' &&
+    (effectivePayMode !== 'upi_manual' || upiUtr.trim())
   );
 
   const toggleExtra = (key) => {
@@ -802,9 +857,35 @@ export default function PublicServiceBooking() {
       guestForm.courseDuration === 'CUSTOM'
         ? guestForm.customCourseDuration.trim() || primaryService.duration || '1 Day Course'
         : guestForm.courseDuration || primaryService.duration || '1 Day Course';
+    const baseServiceName = getServiceName(primaryService);
+    const dayPkgSummary =
+      matchedBaseDays && extraSessionDays > 0
+        ? `${activeDatesCount} Days (${matchedBaseDays}D + ${extraSessionDays} Extra)`
+        : activeDatesCount > 1
+          ? `${activeDatesCount} Days`
+          : '';
+    const extrasSummary = chosenExtraItems
+      .map((x) => (x.days && x.days > 1 ? `${x.name} (${x.days}d)` : x.name))
+      .join(', ');
+    const fullBookingServiceName =
+      [baseServiceName, dayPkgSummary].filter(Boolean).join(' · ') +
+      (extrasSummary ? ` + ${extrasSummary}` : '');
+    const bookingNotesText = [
+      guestForm.notes.trim(),
+      dayPkgSummary ? `Duration: ${dayPkgSummary}` : '',
+      extrasSummary ? `Add-ons: ${extrasSummary}` : '',
+      isAdvanceSelected
+        ? `Advance Paid: ₹${payableNow.toFixed(2)} | Total: ₹${grandTotal.toFixed(2)} | Balance Due: ₹${remainingBalance.toFixed(2)}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
     const extraGuestsDetails = participantList.slice(1).map((p, i) => ({
       name: p.name.trim() || `Participant ${i + 1}`,
       level: p.level || 'Beginner',
+      gender: p.gender || 'Male',
+      dob: p.dob || '',
+      swimming_ability: p.swimming_ability || 'Swimmer',
       whatsapp_number: (p.whatsapp_number || '').trim(),
       email: (p.email || '').trim(),
     }));
@@ -928,7 +1009,7 @@ export default function PublicServiceBooking() {
             school_name: school.name,
             student_id: createdStudentId,
             service_type: normalizeServiceType(primaryService),
-            service_name: getServiceName(primaryService),
+            service_name: fullBookingServiceName,
             date_str: isFlexibleActive ? effectiveFlexibleDates.join(', ') : selectedDayObj.iso,
             time_str: activeSlot?.label || '',
             duration_mins: Number(primaryService.duration_mins || 120),
@@ -943,10 +1024,7 @@ export default function PublicServiceBooking() {
               ...extraGuestsDetails.map((g) => ({ name: g.name, level: g.level })),
             ],
             emergency_contact: guestForm.emergencyContact.trim(),
-            notes: [
-              guestForm.notes.trim(),
-              isAdvanceSelected ? `Advance Paid: ₹${payableNow.toFixed(2)} | Total: ₹${grandTotal.toFixed(2)} | Balance Due: ₹${remainingBalance.toFixed(2)}` : '',
-            ].filter(Boolean).join(' · '),
+            notes: bookingNotesText,
             booking_ref: refCode,
             upi_utr: isCashMode ? 'CASH' : upiUtr.trim(),
             upi_proof_url: isCashMode ? '' : upiProofUrl,
@@ -960,7 +1038,7 @@ export default function PublicServiceBooking() {
         const record = {
           ref: refCode,
           schoolName: school.name,
-          serviceName: getServiceName(primaryService),
+          serviceName: fullBookingServiceName,
           serviceType: normalizeServiceType(primaryService),
           primaryNotes: primaryService.description || '',
           primaryCoach: primaryService.coach_name || '',
@@ -1129,7 +1207,7 @@ export default function PublicServiceBooking() {
             school_id: school.id,
             school_name: school.name,
             service_type: normalizeServiceType(primaryService),
-            service_name: getServiceName(primaryService),
+            service_name: fullBookingServiceName,
             date_str: isFlexibleActive ? effectiveFlexibleDates.join(', ') : selectedDayObj.iso,
             time_str: activeSlot?.label || '',
             duration_mins: Number(primaryService.duration_mins || 120),
@@ -1270,7 +1348,7 @@ export default function PublicServiceBooking() {
           school_id: school.id,
           school_name: school.name,
           service_type: normalizeServiceType(primaryService),
-          service_name: getServiceName(primaryService),
+          service_name: fullBookingServiceName,
           date_str: isFlexibleActive ? effectiveFlexibleDates.join(', ') : selectedDayObj.iso,
           time_str: activeSlot?.label || '',
           duration_mins: Number(primaryService.duration_mins || 120),
@@ -1285,7 +1363,7 @@ export default function PublicServiceBooking() {
             ...extraGuestsDetails.map((g) => ({ name: g.name, level: g.level })),
           ],
           emergency_contact: guestForm.emergencyContact.trim(),
-          notes: guestForm.notes.trim(),
+          notes: bookingNotesText,
           booking_ref: refCode,
         }),
       });
@@ -1549,7 +1627,7 @@ export default function PublicServiceBooking() {
                             >
                               {stayServices.map((st, idx) => (
                                 <option key={st.id || idx} value={st.id || getServiceSlug(st)}>
-                                  {getServiceName(st)} · ₹{parsePriceNumber(st.price)}/{st.unit || 'night'}
+                                  {getServiceName(st)} · {sym}{parsePriceNumber(st.price)}/{st.unit || 'night'}
                                 </option>
                               ))}
                             </select>
@@ -2013,7 +2091,7 @@ export default function PublicServiceBooking() {
                                 cursor: 'pointer',
                               }}
                             >
-                              {tier.days} {tier.days === 1 ? 'Day' : 'Days'} · ₹{tier.price.toLocaleString('en-IN')}
+                              {tier.days} {tier.days === 1 ? 'Day' : 'Days'} · {sym}{tier.price.toLocaleString('en-IN')}
                             </button>
                           );
                         })}
@@ -2041,34 +2119,70 @@ export default function PublicServiceBooking() {
                       const type = normalizeServiceType(svc);
                       const price = parsePriceNumber(svc.price);
                       const unit = svc.charge_per || (type === 'Rental' ? 'item' : 'person');
+                      const showDaysPicker = checked && (type === 'Rental' || type === 'Add-ons');
+                      const extraDays = Math.max(1, Number(extraDaysMap[key] || 1));
 
                       return (
-                        <label
+                        <div
                           key={key}
                           style={{
                             display: 'flex',
-                            alignItems: 'flex-start',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
                             gap: '12px',
-                            cursor: 'pointer',
+                            flexWrap: 'wrap',
                             paddingBottom: idx < extraServices.length - 1 ? '12px' : 0,
                             borderBottom: idx < extraServices.length - 1 ? '1px solid #F1F5F9' : 'none',
                           }}
                         >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleExtra(key)}
-                            style={{ marginTop: '3px', width: '16px', height: '16px', accentColor: '#0F766E', cursor: 'pointer' }}
-                          />
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                            <div style={{ fontSize: '14.5px', fontWeight: 700, color: '#0F172A' }}>
-                              {type} · {getServiceName(svc)} · {price > 0 ? `₹${price} / ${unit}` : 'Included'}
+                          <label
+                            style={{
+                              display: 'flex',
+                              alignItems: 'flex-start',
+                              gap: '12px',
+                              cursor: 'pointer',
+                              flex: '1 1 220px',
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleExtra(key)}
+                              style={{ marginTop: '3px', width: '16px', height: '16px', accentColor: '#0F766E', cursor: 'pointer' }}
+                            />
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                              <div style={{ fontSize: '14.5px', fontWeight: 700, color: '#0F172A' }}>
+                                {type} · {getServiceName(svc)} · {price > 0 ? `${sym}${price} / ${unit}` : 'Included'}
+                              </div>
+                              <div style={{ fontSize: '12.5px', color: '#64748B' }}>
+                                {selectedDayObj.shortLabel} · {svc.serving_window || svc.duration || 'Flexible'} · {participants} {unit === 'item' ? 'items' : 'people'}
+                                {showDaysPicker ? ` · ${extraDays} ${extraDays === 1 ? 'day' : 'days'}` : ''}
+                              </div>
                             </div>
-                            <div style={{ fontSize: '12.5px', color: '#64748B' }}>
-                              {selectedDayObj.shortLabel} · {svc.serving_window || svc.duration || 'Flexible'} · {participants} {unit === 'item' ? 'items' : 'people'}
+                          </label>
+
+                          {showDaysPicker && (
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', border: '1px solid #CBD5E1', borderRadius: '10px', padding: '5px 10px', background: '#F8FAFC' }}>
+                              <button
+                                type="button"
+                                onClick={() => setExtraDaysMap((prev) => ({ ...prev, [key]: Math.max(1, (Number(prev[key] || 1)) - 1) }))}
+                                style={{ background: 'none', border: 'none', fontSize: '15px', fontWeight: 800, color: '#334155', cursor: 'pointer', padding: '0 4px' }}
+                              >
+                                -
+                              </button>
+                              <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#0F172A', minWidth: '46px', textAlign: 'center' }}>
+                                {extraDays} {extraDays === 1 ? 'day' : 'days'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setExtraDaysMap((prev) => ({ ...prev, [key]: Math.min(30, (Number(prev[key] || 1)) + 1) }))}
+                                style={{ background: 'none', border: 'none', fontSize: '15px', fontWeight: 800, color: '#0F766E', cursor: 'pointer', padding: '0 4px' }}
+                              >
+                                +
+                              </button>
                             </div>
-                          </div>
-                        </label>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
@@ -2098,27 +2212,27 @@ export default function PublicServiceBooking() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '13.5px', color: '#334155', paddingTop: '6px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px' }}>
                   <span>
-                    {primaryType} · {getServiceName(primaryService)} · {participants} × ₹{primaryPrice}
-                    {activeDatesCount > 1 ? ` × ${activeDatesCount} days` : ''}
+                    {primaryType} · {getServiceName(primaryService)} · {participants} × {sym}{dayPricingTiers.length > 0 ? primaryUnitDisplay : primaryPrice}
+                    {dayPricingTiers.length === 0 && activeDatesCount > 1 ? ` × ${activeDatesCount} days` : (dayPricingTiers.length > 0 ? ` (${activeDatesCount} ${activeDatesCount === 1 ? 'day' : 'days'})` : '')}
                   </span>
-                  <strong style={{ color: '#0F172A' }}>₹{primaryTotal.toFixed(2)}</strong>
+                  <strong style={{ color: '#0F172A' }}>{sym}{primaryTotal.toFixed(2)}</strong>
                 </div>
 
                 {chosenExtraItems.map((item) => (
                   <div key={item.key} style={{ display: 'flex', justifyContent: 'space-between', gap: '12px' }}>
-                    <span>{item.type} · {item.name} · {item.qty} × ₹{item.unitPrice}</span>
-                    <strong style={{ color: '#0F172A' }}>₹{item.total.toFixed(2)}</strong>
+                    <span>{item.type} · {item.name} · {item.qty} × {sym}{item.unitPrice}{item.days > 1 ? ` × ${item.days} days` : ''}</span>
+                    <strong style={{ color: '#0F172A' }}>{sym}{item.total.toFixed(2)}</strong>
                   </div>
                 ))}
               </div>
 
               <div style={{ borderTop: '1px solid #E2E8F0', paddingTop: '14px', display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
                 <span style={{ fontSize: '18px', fontWeight: 800, color: '#0F172A' }}>Total</span>
-                <span style={{ fontSize: '22px', fontWeight: 800, color: '#0F172A' }}>₹{grandTotal.toFixed(2)}</span>
+                <span style={{ fontSize: '22px', fontWeight: 800, color: '#0F172A' }}>{sym}{grandTotal.toFixed(2)}</span>
               </div>
 
               <div style={{ fontSize: '11.5px', color: '#64748B', marginTop: '-8px' }}>
-                INR · Taxes included · No booking fee
+                {currCode} · Taxes included · No booking fee
               </div>
 
               <button
@@ -2479,6 +2593,42 @@ export default function PublicServiceBooking() {
                             }}
                             style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
                           />
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px' }}>
+                            <select
+                              value={p.gender || 'Male'}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setParticipantList((prev) => prev.map((item, idx) => (idx === actualIdx ? { ...item, gender: val } : item)));
+                              }}
+                              style={{ width: '100%', padding: '9px 10px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                            >
+                              <option value="Male">Male</option>
+                              <option value="Female">Female</option>
+                              <option value="Other">Other</option>
+                            </select>
+                            <select
+                              value={p.swimming_ability || 'Swimmer'}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setParticipantList((prev) => prev.map((item, idx) => (idx === actualIdx ? { ...item, swimming_ability: val } : item)));
+                              }}
+                              style={{ width: '100%', padding: '9px 10px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                            >
+                              <option value="Swimmer">Swimmer</option>
+                              <option value="Non-Swimmer">Non-Swimmer</option>
+                            </select>
+                            <input
+                              type="date"
+                              title="Date of Birth (optional)"
+                              max={new Date().toISOString().split('T')[0]}
+                              value={p.dob || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setParticipantList((prev) => prev.map((item, idx) => (idx === actualIdx ? { ...item, dob: val } : item)));
+                              }}
+                              style={{ width: '100%', padding: '8px 10px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '12.5px', boxSizing: 'border-box' }}
+                            />
+                          </div>
                           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                             <input
                               type="tel"
@@ -2559,8 +2709,7 @@ export default function PublicServiceBooking() {
                   )}
                 </div>
 
-                {/* Cash at School option commented out per request
-                {paymentConfig.cash_enabled && paymentConfig.mode !== 'none' && (
+                {paymentConfig.cash_enabled && paymentConfig.mode !== 'none' && paymentConfig.mode !== 'cash' && (
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                     <button
                       type="button"
@@ -2596,7 +2745,6 @@ export default function PublicServiceBooking() {
                     </button>
                   </div>
                 )}
-                */}
 
                 {effectivePayMode === 'razorpay' && (
                   <div style={{ padding: '16px', borderRadius: '12px', background: '#F8FAFC', border: '1px solid #E2E8F0', display: 'flex', flexDirection: 'column', gap: '10px' }}>
@@ -2604,7 +2752,7 @@ export default function PublicServiceBooking() {
                       UPI · GPay · PhonePe · Cards · NetBanking
                     </div>
                     <div style={{ fontSize: '13px', color: '#475569', lineHeight: 1.5 }}>
-                      Click <strong>Pay ₹{payableNow.toFixed(2)} {isAdvanceSelected ? 'advance ' : ''}&amp; create account →</strong> to open Razorpay Checkout. Payment settles directly to <strong>{school?.name}</strong>.
+                      Click <strong>Pay {sym}{payableNow.toFixed(2)} {isAdvanceSelected ? 'advance ' : ''}&amp; create account →</strong> to open Razorpay Checkout. Payment settles directly to <strong>{school?.name}</strong>.
                     </div>
                   </div>
                 )}
@@ -2615,7 +2763,7 @@ export default function PublicServiceBooking() {
                       UPI · GPay · PhonePe · Cards · NetBanking · Wallets
                     </div>
                     <div style={{ fontSize: '13px', color: '#475569', lineHeight: 1.5 }}>
-                      Click <strong>Pay ₹{payableNow.toFixed(2)} {isAdvanceSelected ? 'advance ' : ''}&amp; create account →</strong> to open Instamojo Checkout. Payment settles directly to <strong>{school?.name}</strong>.
+                      Click <strong>Pay {sym}{payableNow.toFixed(2)} {isAdvanceSelected ? 'advance ' : ''}&amp; create account →</strong> to open Instamojo Checkout. Payment settles directly to <strong>{school?.name}</strong>.
                     </div>
                   </div>
                 )}
@@ -2638,7 +2786,7 @@ export default function PublicServiceBooking() {
                         )}
                         <div style={{ flex: '1 1 220px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                           <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A' }}>
-                            Scan QR or Pay ₹{payableNow.toFixed(2)} via UPI
+                            Scan QR or Pay {sym}{payableNow.toFixed(2)} via UPI
                           </div>
                           {paymentConfig.upi_id && (
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -2710,7 +2858,7 @@ export default function PublicServiceBooking() {
                 {effectivePayMode === 'cash' && (
                   <div style={{ padding: '16px', borderRadius: '12px', background: '#FFFBEB', border: '1px solid #FDE68A', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                     <div style={{ fontSize: '14px', fontWeight: 800, color: '#92400E' }}>
-                      💵 Pay ₹{payableNow.toFixed(2)} in Cash at {school?.name}
+                      💵 Pay {sym}{payableNow.toFixed(2)} in Cash at {school?.name}
                     </div>
                     <div style={{ fontSize: '13px', color: '#78350F', lineHeight: 1.5 }}>
                       Your booking &amp; student account will be submitted as <strong>Pending Cash Approval</strong>. Pay cash in hand at the school desk so the admin can confirm your booking.
@@ -2750,7 +2898,7 @@ export default function PublicServiceBooking() {
                     {primaryType.toUpperCase()} · {activeSlot?.label ? `${activeSlot.label} ` : ''}{getServiceName(primaryService)}
                   </div>
                   <div style={{ color: '#475569', marginTop: '2px' }}>
-                    {participants} × ₹{primaryPrice} = ₹{primaryTotal.toFixed(2)}
+                    {participants} × {sym}{dayPricingTiers.length > 0 ? primaryUnitDisplay : primaryPrice}{dayPricingTiers.length > 0 ? ` (${activeDatesCount} ${activeDatesCount === 1 ? 'day' : 'days'})` : (activeDatesCount > 1 ? ` × ${activeDatesCount} days` : '')} = {sym}{primaryTotal.toFixed(2)}
                   </div>
                 </div>
 
@@ -2760,7 +2908,7 @@ export default function PublicServiceBooking() {
                       {x.type.toUpperCase()} · {x.name}
                     </div>
                     <div style={{ color: '#475569', marginTop: '2px' }}>
-                      {x.qty} × ₹{x.unitPrice} = ₹{x.total.toFixed(2)}
+                      {x.qty} × {sym}{x.unitPrice}{x.days > 1 ? ` × ${x.days} days` : ''} = {sym}{x.total.toFixed(2)}
                     </div>
                   </div>
                 ))}
@@ -2768,12 +2916,12 @@ export default function PublicServiceBooking() {
 
               <div style={{ borderTop: '1px solid #E2E8F0', paddingTop: '14px', display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
                 <span style={{ fontSize: '18px', fontWeight: 800, color: '#0F172A' }}>Total</span>
-                <span style={{ fontSize: '22px', fontWeight: 800, color: '#0F172A' }}>₹{grandTotal.toFixed(2)}</span>
+                <span style={{ fontSize: '22px', fontWeight: 800, color: '#0F172A' }}>{sym}{grandTotal.toFixed(2)}</span>
               </div>
 
               <div style={{ fontSize: '11.5px', color: '#64748B', lineHeight: 1.5, marginTop: '-8px' }}>
-                <div>Tax included: ₹0.00 · Booking fee: ₹0.00</div>
-                <div>{isAdvanceSelected ? `Paying ₹${payableNow.toFixed(2)} advance now · Balance ₹${remainingBalance.toFixed(2)} due later.` : 'You pay in INR. No further payment due.'}</div>
+                <div>Tax included: {sym}0.00 · Booking fee: {sym}0.00</div>
+                <div>{isAdvanceSelected ? `Paying ${sym}${payableNow.toFixed(2)} advance now · Balance ${sym}${remainingBalance.toFixed(2)} due later.` : `You pay in ${currCode}. No further payment due.`}</div>
               </div>
 
               {isAdvanceEnabled && (
@@ -2798,7 +2946,7 @@ export default function PublicServiceBooking() {
                       }}
                     >
                       <div>Pay Full</div>
-                      <div style={{ fontSize: '13px', fontWeight: 800 }}>₹{grandTotal.toFixed(2)}</div>
+                      <div style={{ fontSize: '13px', fontWeight: 800 }}>{sym}{grandTotal.toFixed(2)}</div>
                     </button>
                     <button
                       type="button"
@@ -2816,13 +2964,13 @@ export default function PublicServiceBooking() {
                       }}
                     >
                       <div>Pay Advance</div>
-                      <div style={{ fontSize: '13px', fontWeight: 800 }}>₹{advanceAmount.toFixed(2)}</div>
+                      <div style={{ fontSize: '13px', fontWeight: 800 }}>{sym}{advanceAmount.toFixed(2)}</div>
                     </button>
                   </div>
                   {isAdvanceSelected && (
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: 700, color: '#0F766E', paddingTop: '2px' }}>
                       <span>Balance due later:</span>
-                      <span>₹{remainingBalance.toFixed(2)}</span>
+                      <span>{sym}{remainingBalance.toFixed(2)}</span>
                     </div>
                   )}
                 </div>
@@ -2832,8 +2980,19 @@ export default function PublicServiceBooking() {
                 <div style={{ fontSize: '11px', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#0F766E' }}>
                   CANCELLATION TERMS
                 </div>
-                <div style={{ fontSize: '12px', color: '#64748B', lineHeight: 1.5 }}>
-                  Free cancellation up to 24h before. Refunds return to the original payment method.
+                <div style={{ fontSize: '12px', color: '#64748B', lineHeight: 1.6 }}>
+                  {(() => {
+                    const hMatch = String(primaryService?.cancellation || '24').match(/\d+/);
+                    const hrs = hMatch ? hMatch[0] : '24';
+                    return (
+                      <>
+                        <span style={{ display: 'inline-block', fontWeight: 800, color: '#0F766E', background: '#F0FDFA', border: '1px solid #99F6E4', padding: '2px 8px', borderRadius: '6px', marginRight: '6px' }}>
+                          Free cancellation until {hrs} hours before
+                        </span>
+                        Refunds return to the original payment method.
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -2869,10 +3028,10 @@ export default function PublicServiceBooking() {
                 {isSubmittingCheckout
                   ? 'Submitting...'
                   : effectivePayMode === 'cash'
-                    ? `Confirm ₹${payableNow.toFixed(2)} Cash Booking →`
+                    ? `Confirm ${sym}${payableNow.toFixed(2)} Cash Booking →`
                     : effectivePayMode === 'upi_manual'
-                    ? `Submit ₹${payableNow.toFixed(2)} ${isAdvanceSelected ? 'Advance ' : ''}UPI Request →`
-                    : `Pay ₹${payableNow.toFixed(2)} ${isAdvanceSelected ? 'advance ' : ''}& create account →`}
+                    ? `Submit ${sym}${payableNow.toFixed(2)} ${isAdvanceSelected ? 'Advance ' : ''}UPI Request →`
+                    : `Pay ${sym}${payableNow.toFixed(2)} ${isAdvanceSelected ? 'advance ' : ''}& create account →`}
               </button>
 
               <div style={{ fontSize: '12px', color: '#0F766E', lineHeight: 1.6 }}>

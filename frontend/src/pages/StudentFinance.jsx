@@ -313,8 +313,13 @@ export default function StudentFinance() {
       const cfgRes = await fetch(`${API}/api/public/payment-config?${cfgParams.toString()}`);
       const cfg = cfgRes.ok ? await cfgRes.json() : null;
 
-      if (!cfg || !cfg.configured) {
-        showToast('School payment gateway is not configured yet. Please pay at the school desk.', 'error');
+      if (!cfg || !cfg.configured || cfg.mode === 'none' || cfg.mode === 'cash') {
+        showToast(
+          (cfg?.cash_enabled || cfg?.mode === 'cash')
+            ? 'Please pay the remaining balance in cash at the school desk.'
+            : 'School payment gateway is not configured yet. Please pay at the school desk.',
+          (cfg?.cash_enabled || cfg?.mode === 'cash') ? 'success' : 'error'
+        );
         setSubmittingRef('');
         return;
       }
@@ -564,7 +569,7 @@ export default function StudentFinance() {
         {/* Page Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '22px' }}>
           <div>
-            <h1 style={{ margin: 0, fontSize: '24px', fontWeight: 800, color: '#0F172A' }}>My Finance &amp; Bookings</h1>
+            <h1 style={{ margin: 0, fontSize: '24px', fontWeight: 800, color: '#0F172A' }}>My Purchases &amp; Bookings</h1>
             <p style={{ margin: '4px 0 0', fontSize: '13.5px', color: '#64748B' }}>
               View your payments, reschedule session dates or time slots, and manage cancellations.
             </p>

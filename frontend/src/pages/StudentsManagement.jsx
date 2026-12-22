@@ -371,7 +371,7 @@ const StudentsManagement = () => {
   const handleAddSingleGuest = () => {
     setForm(prev => ({
       ...prev,
-      guests: [...(prev.guests || []), { name: '', dob: '', age: '', swimming_ability: 'Swimmer', level: 'Beginner', phone: '' }]
+      guests: [...(prev.guests || []), { name: '', dob: '', age: '', gender: 'Male', swimming_ability: 'Swimmer', level: 'Beginner', phone: '' }]
     }));
   };
 
@@ -1033,20 +1033,20 @@ const StudentsManagement = () => {
     const startDate = parseLocalDateOnly(rawStart);
     if (!startDate) return student.end_date || student.endDate || '';
 
-    // If student has a valid end_date in YYYY-MM-DD or DD-MM-YYYY format and >= startDate, use it
+    const totalDays = getStudentCourseTotalDays(student);
+    const end = new Date(startDate);
+    end.setDate(startDate.getDate() + (totalDays - 1));
+
+    // If student has a valid end_date >= calculated course end (or manual override when totalDays <= 1), use it
     if (student.end_date) {
       const parsedEnd = parseLocalDateOnly(student.end_date);
-      if (parsedEnd && parsedEnd >= startDate) {
+      if (parsedEnd && parsedEnd >= startDate && (totalDays <= 1 || parsedEnd >= end)) {
         const y = parsedEnd.getFullYear();
         const m = String(parsedEnd.getMonth() + 1).padStart(2, '0');
         const d = String(parsedEnd.getDate()).padStart(2, '0');
         return `${y}-${m}-${d}`;
       }
     }
-
-    const totalDays = getStudentCourseTotalDays(student);
-    const end = new Date(startDate);
-    end.setDate(startDate.getDate() + (totalDays - 1));
 
     const y = end.getFullYear();
     const m = String(end.getMonth() + 1).padStart(2, '0');
@@ -5195,7 +5195,7 @@ const StudentsManagement = () => {
                             borderRadius: '8px',
                             padding: '10px 12px',
                             display: 'grid',
-                            gridTemplateColumns: '70px 1.4fr 1.1fr 1fr 1fr 30px',
+                            gridTemplateColumns: '60px 1.3fr 1.05fr 0.85fr 1fr 1fr 30px',
                             gap: '8px',
                             alignItems: 'center'
                           }}>
@@ -5227,6 +5227,15 @@ const StudentsManagement = () => {
                                 </span>
                               )}
                             </div>
+                            <select
+                              value={g.gender || 'Male'}
+                              onChange={e => handleSingleGuestChange(gIdx, 'gender', e.target.value)}
+                              style={{ height: '36px', fontSize: '12px', padding: '0 6px', borderRadius: '6px', border: '1px solid #CBD5E1', outline: 'none' }}
+                            >
+                              <option value="Male">Male</option>
+                              <option value="Female">Female</option>
+                              <option value="Other">Other</option>
+                            </select>
                             <select
                               value={g.swimming_ability || 'Swimmer'}
                               onChange={e => handleSingleGuestChange(gIdx, 'swimming_ability', e.target.value)}

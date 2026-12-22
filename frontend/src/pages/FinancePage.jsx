@@ -1,16 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Sidebar from '../components/Sidebar';
+import { CURRENCY_OPTIONS } from '../utils/currencies';
 
 const API = import.meta.env.VITE_API_URL || '';
-
-const CURRENCY_OPTIONS = [
-  { code: 'INR', symbol: '₹', label: 'INR - Indian rupee (₹)' },
-  { code: 'USD', symbol: '$', label: 'USD - US dollar ($)' },
-  { code: 'EUR', symbol: '€', label: 'EUR - Euro (€)' },
-  { code: 'GBP', symbol: '£', label: 'GBP - British pound (£)' },
-  { code: 'AUD', symbol: 'A$', label: 'AUD - Australian dollar (A$)' },
-];
 
 const getActiveSchoolName = () => {
   try {
@@ -28,6 +21,43 @@ const getNextMondayLabel = () => {
   const diff = (8 - d.getDay()) % 7 || 7;
   d.setDate(d.getDate() + diff);
   return d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+};
+
+const parseFinanceAdvanceInfo = (notes) => {
+  const txt = String(notes || '');
+  const balMatch = txt.match(/Balance Due:\s*₹([0-9.,]+)/i);
+  const totMatch = txt.match(/Total:\s*₹([0-9.,]+)/i);
+  const advMatch = txt.match(/Advance Paid:\s*₹([0-9.,]+)/i);
+  const balanceDue = balMatch ? parseFloat(balMatch[1].replace(/,/g, '')) : 0;
+  const totalAmount = totMatch ? parseFloat(totMatch[1].replace(/,/g, '')) : 0;
+  const advancePaid = advMatch ? parseFloat(advMatch[1].replace(/,/g, '')) : 0;
+  const isBalanceSettled = /Balance Paid in Full/i.test(txt);
+  const isAdvance = (!Number.isNaN(balanceDue) && balanceDue > 0) || (!Number.isNaN(advancePaid) && advancePaid > 0);
+  return {
+    isAdvance,
+    isBalanceSettled,
+    balanceDue: Number.isNaN(balanceDue) ? 0 : balanceDue,
+    totalAmount: Number.isNaN(totalAmount) ? 0 : totalAmount,
+    advancePaid: Number.isNaN(advancePaid) ? 0 : advancePaid,
+  };
+};
+
+const formatFinanceTimeIST = (isoStr) => {
+  if (!isoStr) return '';
+  const s = String(isoStr).trim();
+  const normalized = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s) && !/[Z+-]\d{2}:?\d{2}$/i.test(s) && !s.endsWith('Z')
+    ? `${s}Z`
+    : s;
+  const d = new Date(normalized);
+  if (Number.isNaN(d.getTime())) return s;
+  return d.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
 };
 
 export default function FinancePage() {
@@ -437,6 +467,7 @@ export default function FinancePage() {
         byServiceMap.set(k, (byServiceMap.get(k) || 0) + Number(ex.total || 0));
       });
 
+      const advInfo = parseFinanceAdvanceInfo(b.notes);
       const txCode = `P-${String(b.ref || '').replace(/^ATH-/, '') || idx + 1001}`;
       txRows.push({
         id: `${txCode}-${b.ref}`,
@@ -444,6 +475,13 @@ export default function FinancePage() {
         bookingRef: b.ref,
         customer: b.guestName || b.customerName || 'Guest',
         serviceLabel: primaryKey,
+        sessionDate: b.date || '',
+        sessionTime: b.time || b.time_str || '',
+        bookedAtIST: formatFinanceTimeIST(b.createdAt),
+        isAdvance: advInfo.isAdvance,
+        isBalanceSettled: advInfo.isBalanceSettled,
+        balanceDue: advInfo.balanceDue,
+        totalOrderAmount: advInfo.totalAmount || gross,
         gross,
         refund,
         fee,
@@ -942,11 +980,61 @@ export default function FinancePage() {
           </div>
         </section>
 
-        {/* Cash at School (Pay in Person) Setup Card (commented out per request)
+        {/* Cash at School (Pay in Person) Setup Card */}
         <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '24px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          ...
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>Cash at School (Pay in Person)</h2>
+              <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: '#64748B' }}>
+                Let students book online and pay cash in hand at your school desk. Bookings stay pending until you collect cash and approve them.
+              </p>
+            </div>
+            <span
+              style={{
+                padding: '6px 12px',
+                borderRadius: '999px',
+                fontSize: '12.5px',
+                fontWeight: 700,
+                background: cashEnabled ? '#DCFCE7' : '#F1F5F9',
+                color: cashEnabled ? '#166534' : '#475569',
+                border: '1px solid #E2E8F0',
+              }}
+            >
+              {cashEnabled ? '✓ Enabled' : 'Disabled'}
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 600, color: '#334155', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={cashEnabled}
+                onChange={(e) => setCashEnabled(e.target.checked)}
+                style={{ width: '16px', height: '16px', accentColor: '#0F766E' }}
+              />
+              Allow students to choose "Pay Cash at School" during checkout
+            </label>
+
+            <button
+              type="button"
+              disabled={cashSaving}
+              onClick={handleSaveCash}
+              style={{
+                padding: '10px 20px',
+                borderRadius: '10px',
+                border: 'none',
+                background: '#0F766E',
+                color: '#FFFFFF',
+                fontSize: '13.5px',
+                fontWeight: 700,
+                cursor: cashSaving ? 'not-allowed' : 'pointer',
+                opacity: cashSaving ? 0.7 : 1,
+              }}
+            >
+              {cashSaving ? 'Saving...' : 'Save Cash Settings'}
+            </button>
+          </div>
         </section>
-        */}
 
         {/* Pending UPI & Cash Verification Requests */}
         {pendingUpiRequests.length > 0 && (
@@ -979,20 +1067,48 @@ export default function FinancePage() {
                   }}
                 >
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                    <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A' }}>
-                      {req.guestName || req.customerName} • {sym}{Number(req.total || req.amount || 0).toLocaleString('en-IN')} ({req.ref})
-                    </div>
-                    <div style={{ fontSize: '12.5px', color: '#475569' }}>
-                      {req.serviceType} · {req.serviceName} • {req.date} •{' '}
-                      {(req.paymentMethod === 'cash' || req.payment_method === 'cash' || req.upi_utr === 'CASH') ? (
-                        <strong style={{ color: '#B45309' }}>💵 Cash at School (Collect in Hand)</strong>
-                      ) : (
-                        <>UTR: <strong style={{ color: '#0F766E' }}>{req.upi_utr || 'N/A'}</strong></>
-                      )}
-                    </div>
-                    <div style={{ fontSize: '12px', color: '#64748B' }}>
-                      {req.customerEmail} {req.customerPhone ? `• ${req.customerPhone}` : ''}
-                    </div>
+                    {(() => {
+                      const adv = parseFinanceAdvanceInfo(req.notes);
+                      const paidAmt = Number(req.total || req.amount || 0);
+                      const bookedAt = formatFinanceTimeIST(req.createdAt);
+                      const extraNotes = String(req.notes || '')
+                        .split('·')
+                        .map((s) => s.trim())
+                        .filter((s) => s && !/^Advance Paid:/i.test(s) && !/^Balance UPI Pending/i.test(s))
+                        .join(' · ');
+                      return (
+                        <>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '14px', fontWeight: 800, color: '#0F172A' }}>
+                            <span>{req.guestName || req.customerName} • {sym}{paidAmt.toLocaleString('en-IN')} ({req.ref})</span>
+                            {adv.isAdvance && adv.balanceDue > 0 ? (
+                              <span style={{ fontSize: '11px', fontWeight: 800, padding: '2px 8px', borderRadius: '999px', background: '#FEF3C7', color: '#92400E', border: '1px solid #FDE68A' }}>
+                                Advance Paid · Balance Due {sym}{adv.balanceDue.toLocaleString('en-IN')}
+                              </span>
+                            ) : (
+                              <span style={{ fontSize: '11px', fontWeight: 800, padding: '2px 8px', borderRadius: '999px', background: '#ECFDF5', color: '#047857', border: '1px solid #A7F3D0' }}>
+                                Full Payment
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ fontSize: '12.5px', color: '#475569' }}>
+                            {req.serviceType} · {req.serviceName} • {Number(req.people || 1) > 1 ? `${req.people} People • ` : ''}{req.date}{req.time || req.time_str ? ` (${req.time || req.time_str})` : ''} •{' '}
+                            {(req.paymentMethod === 'cash' || req.payment_method === 'cash' || req.upi_utr === 'CASH') ? (
+                              <strong style={{ color: '#B45309' }}>💵 Cash at School (Collect in Hand)</strong>
+                            ) : (
+                              <>UTR: <strong style={{ color: '#0F766E' }}>{req.upi_utr || 'N/A'}</strong></>
+                            )}
+                          </div>
+                          {extraNotes && (
+                            <div style={{ fontSize: '12px', color: '#0F766E', fontWeight: 600 }}>
+                              {extraNotes}
+                            </div>
+                          )}
+                          <div style={{ fontSize: '12px', color: '#64748B' }}>
+                            {req.customerEmail} {req.customerPhone ? `• ${req.customerPhone}` : ''} {bookedAt ? `• Booked: ${bookedAt}` : ''}
+                          </div>
+                        </>
+                      );
+                    })()}
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -1197,6 +1313,8 @@ export default function FinancePage() {
                 <tr style={{ background: '#F6F3EC', fontSize: '11px', fontWeight: 800, letterSpacing: '0.06em', color: '#64748B', textTransform: 'uppercase' }}>
                   <th style={{ padding: '12px 16px' }}>Transaction / Booking</th>
                   <th style={{ padding: '12px 16px' }}>Customer</th>
+                  <th style={{ padding: '12px 16px' }}>Date &amp; Time</th>
+                  <th style={{ padding: '12px 16px' }}>Payment Type</th>
                   <th style={{ padding: '12px 16px' }}>Gross</th>
                   <th style={{ padding: '12px 16px' }}>Refund</th>
                   <th style={{ padding: '12px 16px' }}>Fee</th>
@@ -1207,7 +1325,7 @@ export default function FinancePage() {
               <tbody>
                 {filteredTx.length === 0 ? (
                   <tr>
-                    <td colSpan={7} style={{ padding: '28px 16px', textAlign: 'center', color: '#64748B' }}>
+                    <td colSpan={9} style={{ padding: '28px 16px', textAlign: 'center', color: '#64748B' }}>
                       No transactions match the current filters.
                     </td>
                   </tr>
@@ -1220,6 +1338,28 @@ export default function FinancePage() {
                     >
                       <td style={{ padding: '14px 16px', fontWeight: 800, color: '#0F172A' }}>{row.txLabel}</td>
                       <td style={{ padding: '14px 16px', color: '#334155' }}>{row.customer}</td>
+                      <td style={{ padding: '14px 16px', color: '#475569', fontSize: '12.5px' }}>
+                        <div>{row.sessionDate || '—'}{row.sessionTime ? ` · ${row.sessionTime}` : ''}</div>
+                        {row.bookedAtIST && (
+                          <div style={{ fontSize: '11.5px', color: '#64748B' }}>Booked: {row.bookedAtIST}</div>
+                        )}
+                      </td>
+                      <td style={{ padding: '14px 16px' }}>
+                        {row.balanceDue > 0 ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                            <span style={{ display: 'inline-block', width: 'fit-content', padding: '3px 8px', borderRadius: '999px', background: '#FEF3C7', color: '#92400E', fontSize: '11px', fontWeight: 800 }}>
+                              Advance Paid
+                            </span>
+                            <span style={{ fontSize: '11.5px', color: '#B45309', fontWeight: 700 }}>
+                              Balance Due: {sym}{row.balanceDue.toFixed(2)} (Total {sym}{row.totalOrderAmount.toFixed(2)})
+                            </span>
+                          </div>
+                        ) : (
+                          <span style={{ display: 'inline-block', padding: '3px 8px', borderRadius: '999px', background: '#ECFDF5', color: '#047857', fontSize: '11px', fontWeight: 800 }}>
+                            {row.isBalanceSettled ? 'Full (Balance Paid)' : 'Full Payment'}
+                          </span>
+                        )}
+                      </td>
                       <td style={{ padding: '14px 16px', color: '#0F172A' }}>{sym}{row.gross.toFixed(2)}</td>
                       <td style={{ padding: '14px 16px', color: '#0F172A' }}>
                         {row.refund < 0 ? `−${sym}${Math.abs(row.refund).toFixed(2)}` : `${sym}0.00`}

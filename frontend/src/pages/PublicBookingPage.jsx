@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
+import { getCurrencySymbol } from '../utils/currencies';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -41,6 +42,18 @@ const parsePriceNumber = (val) => {
 const getServiceName = (svc) => svc?.name || svc?.title || svc?.service_name || 'Surf Experience';
 const getServiceSlug = (svc) => slugify(getServiceName(svc));
 
+const formatTimeRange12h = (raw) => {
+  const s = String(raw || '').trim();
+  if (!s) return s;
+  return s.replace(/\b(\d{1,2}):(\d{2})(?!\s*(?:AM|PM))\b/gi, (_, hStr, mStr) => {
+    const hNum = Number(hStr);
+    if (Number.isNaN(hNum) || hNum > 23) return `${hStr}:${mStr}`;
+    const mer = hNum >= 12 ? 'PM' : 'AM';
+    const h12 = hNum % 12 || 12;
+    return `${String(h12).padStart(2, '0')}:${mStr} ${mer}`;
+  });
+};
+
 export default function PublicBookingPage() {
   const { schoolSlug, serviceSlug } = useParams();
   const navigate = useNavigate();
@@ -52,8 +65,22 @@ export default function PublicBookingPage() {
     pageTitle: '',
     welcomeMessage: 'Surf, learn and slow down. Build your perfect day with local coaches, nourishing food and time to recharge.',
     visibility: 'Public',
+    heroEyebrow: '',
+    heroTitleLine1: 'A little ocean.',
+    heroTitleLine2: 'A lot of possibility.',
+    heroBadge1: '4.9 / 5 · Verified academy',
+    heroBadge2: 'All levels welcome',
+    heroBadge3: '',
+    heroSubline: 'Small groups. Experienced coaches.',
+    heroCtaText: 'Explore & book',
+    heroBgColor: '#F6F3EC',
+    footerTitle: 'Your day, made simple.',
+    footerHighlight: 'Book as a guest · Instant booking reference · No customer account needed',
+    footerDescription: 'Free session cancellation up to 24 hours before. Meals and rentals have service-specific terms shown before confirmation.',
   });
   const [activeFilter, setActiveFilter] = useState('All services');
+  const [currencyCode, setCurrencyCode] = useState('INR');
+  const sym = getCurrencySymbol(currencyCode);
   const [selectedService, setSelectedService] = useState(null);
   const [showManageModal, setShowManageModal] = useState(false);
   const [lookupRef, setLookupRef] = useState('');
@@ -100,6 +127,13 @@ export default function PublicBookingPage() {
 
         setSchool(matched);
 
+        fetch(`${API}/api/public/payment-config?school_id=${matched.id}&school_name=${encodeURIComponent(matched.name)}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((payData) => {
+            if (active && payData?.currency) setCurrencyCode(payData.currency);
+          })
+          .catch(() => {});
+
         try {
           const savedCfg = JSON.parse(localStorage.getItem(`athnex_booking_page_${matched.name}`) || 'null');
           if (savedCfg) {
@@ -108,6 +142,18 @@ export default function PublicBookingPage() {
               pageTitle: savedCfg.pageTitle || matched.name,
               welcomeMessage: savedCfg.welcomeMessage || prev.welcomeMessage,
               visibility: savedCfg.visibility || 'Public',
+              heroEyebrow: savedCfg.heroEyebrow !== undefined ? savedCfg.heroEyebrow : prev.heroEyebrow,
+              heroTitleLine1: savedCfg.heroTitleLine1 || prev.heroTitleLine1,
+              heroTitleLine2: savedCfg.heroTitleLine2 !== undefined ? savedCfg.heroTitleLine2 : prev.heroTitleLine2,
+              heroBadge1: savedCfg.heroBadge1 !== undefined ? savedCfg.heroBadge1 : prev.heroBadge1,
+              heroBadge2: savedCfg.heroBadge2 !== undefined ? savedCfg.heroBadge2 : prev.heroBadge2,
+              heroBadge3: savedCfg.heroBadge3 !== undefined ? savedCfg.heroBadge3 : prev.heroBadge3,
+              heroSubline: savedCfg.heroSubline !== undefined ? savedCfg.heroSubline : prev.heroSubline,
+              heroCtaText: savedCfg.heroCtaText || prev.heroCtaText,
+              heroBgColor: savedCfg.heroBgColor || prev.heroBgColor,
+              footerTitle: savedCfg.footerTitle !== undefined ? savedCfg.footerTitle : prev.footerTitle,
+              footerHighlight: savedCfg.footerHighlight !== undefined ? savedCfg.footerHighlight : prev.footerHighlight,
+              footerDescription: savedCfg.footerDescription !== undefined ? savedCfg.footerDescription : prev.footerDescription,
             }));
           } else {
             setBookingConfig((prev) => ({ ...prev, pageTitle: matched.name }));
@@ -126,20 +172,42 @@ export default function PublicBookingPage() {
           }
         }
 
-        if (parsedServices.length === 0) {
-          try {
-            const posterRes = await fetch(
-              `${API}/api/schools/poster?school=${encodeURIComponent(matched.name)}&school_id=${matched.id}&include_certificate=false`
-            );
-            if (posterRes.ok) {
-              const posterData = await posterRes.json();
-              if (Array.isArray(posterData?.services) && posterData.services.length > 0) {
-                parsedServices = posterData.services;
-              }
+        try {
+          const posterRes = await fetch(
+            `${API}/api/schools/poster?school=${encodeURIComponent(matched.name)}&school_id=${matched.id}&include_certificate=false`
+          );
+          if (posterRes.ok) {
+            const posterData = await posterRes.json();
+            if (parsedServices.length === 0 && Array.isArray(posterData?.services) && posterData.services.length > 0) {
+              parsedServices = posterData.services;
             }
-          } catch {
-            // ignore poster fallback error
+            if (posterData?.poster_url && posterData.poster_url !== '/surf-milestone-bg.jpg') {
+              setSchool((prev) => (prev ? { ...prev, poster_url: posterData.poster_url } : prev));
+            }
+            const serverBp = posterData?.booking_page;
+            if (serverBp && typeof serverBp === 'object' && Object.keys(serverBp).length > 0) {
+              setBookingConfig((prev) => ({
+                ...prev,
+                pageTitle: serverBp.pageTitle || prev.pageTitle || matched.name,
+                welcomeMessage: serverBp.welcomeMessage || prev.welcomeMessage,
+                visibility: serverBp.visibility || prev.visibility || 'Public',
+                heroEyebrow: serverBp.heroEyebrow !== undefined ? serverBp.heroEyebrow : prev.heroEyebrow,
+                heroTitleLine1: serverBp.heroTitleLine1 || prev.heroTitleLine1,
+                heroTitleLine2: serverBp.heroTitleLine2 !== undefined ? serverBp.heroTitleLine2 : prev.heroTitleLine2,
+                heroBadge1: serverBp.heroBadge1 !== undefined ? serverBp.heroBadge1 : prev.heroBadge1,
+                heroBadge2: serverBp.heroBadge2 !== undefined ? serverBp.heroBadge2 : prev.heroBadge2,
+                heroBadge3: serverBp.heroBadge3 !== undefined ? serverBp.heroBadge3 : prev.heroBadge3,
+                heroSubline: serverBp.heroSubline !== undefined ? serverBp.heroSubline : prev.heroSubline,
+                heroCtaText: serverBp.heroCtaText || prev.heroCtaText,
+                heroBgColor: serverBp.heroBgColor || prev.heroBgColor,
+                footerTitle: serverBp.footerTitle !== undefined ? serverBp.footerTitle : prev.footerTitle,
+                footerHighlight: serverBp.footerHighlight !== undefined ? serverBp.footerHighlight : prev.footerHighlight,
+                footerDescription: serverBp.footerDescription !== undefined ? serverBp.footerDescription : prev.footerDescription,
+              }));
+            }
           }
+        } catch {
+          // ignore poster fallback error
         }
 
         if (parsedServices.length === 0) {
@@ -410,7 +478,7 @@ export default function PublicBookingPage() {
         <section
           className="pbp-hero-grid"
           style={{
-            background: '#F6F3EC',
+            background: bookingConfig.heroBgColor || '#F6F3EC',
             border: '1px solid #EAE4D9',
             borderRadius: '18px',
             padding: '40px 44px',
@@ -418,7 +486,7 @@ export default function PublicBookingPage() {
         >
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '16px' }}>
             <div style={{ fontSize: '11px', fontWeight: 800, letterSpacing: '0.07em', textTransform: 'uppercase', color: '#0F766E' }}>
-              {(bookingConfig.pageTitle || school.name).toUpperCase()} · {schoolLocation.toUpperCase()}
+              {(bookingConfig.heroEyebrow || `${bookingConfig.pageTitle || school.name} · ${schoolLocation}`).toUpperCase()}
             </div>
 
             <h1
@@ -433,20 +501,31 @@ export default function PublicBookingPage() {
                 textAlign: 'left',
               }}
             >
-              A little ocean.
-              <br />
-              A lot of possibility.
+              {bookingConfig.heroTitleLine1 || 'A little ocean.'}
+              {bookingConfig.heroTitleLine2 ? (
+                <>
+                  <br />
+                  {bookingConfig.heroTitleLine2}
+                </>
+              ) : null}
             </h1>
 
             <p style={{ margin: 0, fontSize: '15px', lineHeight: 1.6, color: '#475569', maxWidth: '460px' }}>
               {bookingConfig.welcomeMessage}
             </p>
 
-            <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#0F766E', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-              <span>4.9 / 5 · Verified academy</span>
-              <span style={{ color: '#94A3B8' }}>·</span>
-              <span>All levels welcome</span>
-            </div>
+            {(bookingConfig.heroBadge1 || bookingConfig.heroBadge2 || bookingConfig.heroBadge3) && (
+              <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#0F766E', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                {[bookingConfig.heroBadge1, bookingConfig.heroBadge2, bookingConfig.heroBadge3]
+                  .filter((b) => String(b || '').trim())
+                  .map((b, idx, arr) => (
+                    <React.Fragment key={idx}>
+                      <span>{b}</span>
+                      {idx < arr.length - 1 && <span style={{ color: '#94A3B8' }}>·</span>}
+                    </React.Fragment>
+                  ))}
+              </div>
+            )}
 
             <button
               type="button"
@@ -467,7 +546,7 @@ export default function PublicBookingPage() {
                 boxShadow: '0 4px 12px rgba(15, 118, 110, 0.25)',
               }}
             >
-              Explore &amp; book <span>↓</span>
+              {bookingConfig.heroCtaText || 'Explore & book'} <span>↓</span>
             </button>
           </div>
 
@@ -483,7 +562,7 @@ export default function PublicBookingPage() {
         {/* Sub-line + Category Filter Pills */}
         <section id="experiences" style={{ display: 'flex', flexDirection: 'column', gap: '16px', scrollMarginTop: '84px' }}>
           <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F766E' }}>
-            Small groups. Experienced coaches. All prices in INR (₹).
+            {bookingConfig.heroSubline ? `${bookingConfig.heroSubline} ` : ''}All prices in {currencyCode} ({sym.trim()}).
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
@@ -518,8 +597,15 @@ export default function PublicBookingPage() {
           const renderServiceCard = (svc, idx) => {
             const svcType = normalizeServiceType(svc);
             const categoryLabel = (svc.category || svcType).toUpperCase();
-            const durationLabel = (svc.duration || svc.durationOrTime || svc.serving_window || svc.time_slot || (svcType === 'Stay' ? 'NIGHTLY' : 'FLEXIBLE')).toUpperCase();
-            const priceNum = parsePriceNumber(svc.price);
+            const rawDuration = svc.duration || svc.durationOrTime || svc.serving_window || svc.time_slot || (svcType === 'Stay' ? 'NIGHTLY' : 'FLEXIBLE');
+            const durationLabel = formatTimeRange12h(rawDuration).toUpperCase();
+            const rawPriceNum = parsePriceNumber(svc.price);
+            const tierMatch = Array.isArray(svc.dayPricing) && svc.displayPriceDays && svc.displayPriceDays !== 'CUSTOM'
+              ? svc.dayPricing.find((d) => String(d.days) === String(svc.displayPriceDays))
+              : null;
+            const priceNum = tierMatch && !Number.isNaN(Number(tierMatch.price))
+              ? Number(tierMatch.price)
+              : rawPriceNum;
             const chargePer = svc.charge_per || svc.unit || (svcType === 'Rental' ? 'item' : svcType === 'Stay' ? 'night' : 'person');
             const ctaLabel =
               svcType === 'Rental'
@@ -572,7 +658,7 @@ export default function PublicBookingPage() {
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                   <div style={{ fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>
-                    {priceNum > 0 ? `₹${priceNum}` : 'Price on request'}{' '}
+                    {priceNum > 0 ? `${sym}${priceNum}` : 'Price on request'}{' '}
                     {priceNum > 0 && (
                       <span style={{ fontSize: '14px', fontWeight: 600, color: '#64748B' }}>/ {chargePer}</span>
                     )}
@@ -650,6 +736,26 @@ export default function PublicBookingPage() {
                   </div>
                 </section>
               )}
+              {mealServices.length > 0 && (
+                <section id="meals" style={{ display: 'flex', flexDirection: 'column', gap: '18px', scrollMarginTop: '84px' }}>
+                  <h2 style={{ margin: 0, fontSize: '26px', fontWeight: 800, letterSpacing: '-0.02em', color: '#0F172A' }}>
+                    Good food, between adventures.
+                  </h2>
+                  <div className="pbp-cards-grid">
+                    {mealServices.map((svc, idx) => renderServiceCard(svc, idx))}
+                  </div>
+                </section>
+              )}
+              {stayServices.length > 0 && (
+                <section id="stay" style={{ display: 'flex', flexDirection: 'column', gap: '18px', scrollMarginTop: '84px' }}>
+                  <h2 style={{ margin: 0, fontSize: '26px', fontWeight: 800, letterSpacing: '-0.02em', color: '#0F172A' }}>
+                    Rest &amp; stay by the ocean.
+                  </h2>
+                  <div className="pbp-cards-grid">
+                    {stayServices.map((svc, idx) => renderServiceCard(svc, idx))}
+                  </div>
+                </section>
+              )}
               {services.length === 0 && (
                 <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '36px', textAlign: 'center', color: '#64748B', fontSize: '14px', fontWeight: 600 }}>
                   No services published yet.
@@ -659,186 +765,24 @@ export default function PublicBookingPage() {
           );
         })()}
 
-        {/* Meals Section */}
-        {mealServices.length > 0 && activeFilter === 'All services' && (
-          <section id="meals" style={{ display: 'flex', flexDirection: 'column', gap: '18px', scrollMarginTop: '84px' }}>
-            <h2 style={{ margin: 0, fontSize: '26px', fontWeight: 800, letterSpacing: '-0.02em', color: '#0F172A' }}>
-              Good food, between adventures.
-            </h2>
-
-            <div className="pbp-cards-grid">
-              {mealServices.map((meal, idx) => {
-                const priceNum = parsePriceNumber(meal.price);
-                const serving = meal.serving_window || meal.duration || 'Daily serving';
-                const dietary = meal.dietary_options || 'Vegetarian options available';
-
-                return (
-                  <div
-                    key={meal.id || `${getServiceName(meal)}-${idx}`}
-                    style={{
-                      background: '#FFFFFF',
-                      border: '1px solid #E2E8F0',
-                      borderRadius: '16px',
-                      padding: '24px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      justifyContent: 'space-between',
-                      gap: '18px',
-                      boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)',
-                    }}
-                  >
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', alignItems: 'flex-start' }}>
-                      <span style={{ padding: '4px 10px', borderRadius: '6px', background: '#FEF3C7', color: '#92400E', fontSize: '11px', fontWeight: 700 }}>
-                        Meals
-                      </span>
-                      <h3 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>
-                        {getServiceName(meal)}
-                      </h3>
-                      <p style={{ margin: 0, fontSize: '13px', color: '#64748B', lineHeight: 1.5 }}>
-                        {serving} · {dietary}
-                      </p>
-                    </div>
-
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                      <div style={{ fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>
-                        {priceNum > 0 ? `₹${priceNum}` : 'Included'}{' '}
-                        {priceNum > 0 && (
-                          <span style={{ fontSize: '14px', fontWeight: 600, color: '#64748B' }}>/ person</span>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => openBookingModal(meal)}
-                        style={{
-                          width: '100%',
-                          padding: '11px 16px',
-                          borderRadius: '10px',
-                          border: '1px solid #CBD5E1',
-                          background: '#FFFFFF',
-                          color: '#0F172A',
-                          fontSize: '13.5px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                        }}
-                      >
-                        Choose date &amp; quantity →
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        )}
-
-        {/* Stay Section (Separate from Experiences) */}
-        {stayServices.length > 0 && activeFilter === 'All services' && (
-          <section id="stay" style={{ display: 'flex', flexDirection: 'column', gap: '18px', scrollMarginTop: '84px' }}>
-            <h2 style={{ margin: 0, fontSize: '26px', fontWeight: 800, letterSpacing: '-0.02em', color: '#0F172A' }}>
-              Rest &amp; stay by the ocean.
-            </h2>
-
-            <div className="pbp-cards-grid">
-              {stayServices.map((stay, idx) => {
-                const priceNum = parsePriceNumber(stay.price);
-                const availText = stay.availability || 'Rooms available';
-                const roomsList = Array.isArray(stay.stayRooms) ? stay.stayRooms.filter(r => r.available !== false) : [];
-
-                return (
-                  <div
-                    key={stay.id || `${getServiceName(stay)}-${idx}`}
-                    style={{
-                      background: '#FFFFFF',
-                      border: '1px solid #E2E8F0',
-                      borderRadius: '16px',
-                      padding: '24px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      justifyContent: 'space-between',
-                      gap: '18px',
-                      boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)',
-                    }}
-                  >
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', alignItems: 'flex-start' }}>
-                      {stay.coverUrl && (
-                        <img
-                          src={stay.coverUrl}
-                          alt={getServiceName(stay)}
-                          style={{ width: '100%', height: '140px', objectFit: 'cover', borderRadius: '10px', border: '1px solid #E2E8F0' }}
-                        />
-                      )}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                        <span style={{ padding: '4px 10px', borderRadius: '6px', background: '#FCE7F3', color: '#BE185D', fontSize: '11px', fontWeight: 700 }}>
-                          Stay
-                        </span>
-                        <span style={{ fontSize: '11px', fontWeight: 700, color: '#059669' }}>
-                          {availText}
-                        </span>
-                      </div>
-                      <h3 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>
-                        {getServiceName(stay)}
-                      </h3>
-                      <p style={{ margin: 0, fontSize: '13px', color: '#64748B', lineHeight: 1.5 }}>
-                        {stay.description || 'Coastal stay with comfortable rooms and ocean-side amenities.'}
-                      </p>
-                      {roomsList.length > 0 && (
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                          {roomsList.map((rm, rIdx) => (
-                            <span
-                              key={rm.id || rIdx}
-                              style={{ fontSize: '11px', fontWeight: 700, padding: '3px 8px', borderRadius: '6px', background: '#FDF2F8', color: '#9D174D', border: '1px solid #FBCFE8' }}
-                            >
-                              {rm.name}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                      <div style={{ fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>
-                        {priceNum > 0 ? `₹${priceNum}` : 'Price on request'}{' '}
-                        {priceNum > 0 && (
-                          <span style={{ fontSize: '14px', fontWeight: 600, color: '#64748B' }}>/ {stay.unit || 'night'}</span>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => openBookingModal(stay)}
-                        style={{
-                          width: '100%',
-                          padding: '11px 16px',
-                          borderRadius: '10px',
-                          border: 'none',
-                          background: '#BE185D',
-                          color: '#FFFFFF',
-                          fontSize: '13.5px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                        }}
-                      >
-                        Book a room →
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        )}
-
         {/* Footer Info Banner */}
         <section style={{ background: '#EAF5F2', border: '1px solid #CFE7E0', borderRadius: '16px', padding: '28px 32px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <h3 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>
-            Your day, made simple.
-          </h3>
+          {bookingConfig.footerTitle && (
+            <h3 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>
+              {bookingConfig.footerTitle}
+            </h3>
+          )}
           <div style={{ fontSize: '13.5px', color: '#0D4A44', lineHeight: 1.65 }}>
-            <div style={{ fontWeight: 600 }}>
-              Book as a guest · Instant booking reference · No customer account needed
-            </div>
-            <div>
-              Free session cancellation up to 24 hours before. Meals and rentals have service-specific terms shown before confirmation.
-            </div>
+            {bookingConfig.footerHighlight && (
+              <div style={{ fontWeight: 600 }}>
+                {bookingConfig.footerHighlight}
+              </div>
+            )}
+            {bookingConfig.footerDescription && (
+              <div>
+                {bookingConfig.footerDescription}
+              </div>
+            )}
             {(school.email || school.phone) && (
               <div style={{ marginTop: '4px', fontWeight: 600 }}>
                 Questions? {[school.email, school.phone].filter(Boolean).join(' · ')}
@@ -902,7 +846,7 @@ export default function PublicBookingPage() {
                     {confirmedBooking.serviceName} · {confirmedBooking.date} · {confirmedBooking.quantity}x
                   </div>
                   <div style={{ fontSize: '15px', fontWeight: 800, color: '#0F766E' }}>
-                    Total: ₹{confirmedBooking.total}
+                    Total: {sym}{confirmedBooking.total}
                   </div>
                 </div>
 
@@ -910,7 +854,7 @@ export default function PublicBookingPage() {
                   {cleanPhone && (
                     <a
                       href={`https://wa.me/${cleanPhone}?text=${encodeURIComponent(
-                        `Hi ${school.name}, I just submitted a booking (${confirmedBooking.ref}) for ${confirmedBooking.serviceName} on ${confirmedBooking.date} (${confirmedBooking.quantity}x, ₹${confirmedBooking.total}). Name: ${confirmedBooking.guestName}`
+                        `Hi ${school.name}, I just submitted a booking (${confirmedBooking.ref}) for ${confirmedBooking.serviceName} on ${confirmedBooking.date} (${confirmedBooking.quantity}x, ${sym}${confirmedBooking.total}). Name: ${confirmedBooking.guestName}`
                       )}`}
                       target="_blank"
                       rel="noreferrer"
@@ -1018,7 +962,7 @@ export default function PublicBookingPage() {
                   <div>
                     <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#64748B' }}>Estimated total</div>
                     <div style={{ fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>
-                      ₹{parsePriceNumber(selectedService.price) * (Number(bookingForm.quantity) || 1)}
+                      {sym}{parsePriceNumber(selectedService.price) * (Number(bookingForm.quantity) || 1)}
                     </div>
                   </div>
                   <button
@@ -1083,7 +1027,7 @@ export default function PublicBookingPage() {
               <div style={{ background: '#EAF5F2', border: '1px solid #BEE3D8', borderRadius: '12px', padding: '14px', fontSize: '13.5px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
                 <div style={{ fontWeight: 800, color: '#0F172A' }}>{lookupResult.ref} · {lookupResult.serviceName}</div>
                 <div style={{ color: '#334155' }}>Date: {lookupResult.date} · Qty: {lookupResult.quantity}</div>
-                <div style={{ fontWeight: 700, color: '#0F766E' }}>Total: ₹{lookupResult.total}</div>
+                <div style={{ fontWeight: 700, color: '#0F766E' }}>Total: {sym}{lookupResult.total}</div>
               </div>
             )}
           </div>

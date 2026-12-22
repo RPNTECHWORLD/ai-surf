@@ -245,7 +245,7 @@ const Sidebar = () => {
     );
 
     if (isStudent) {
-      items.push({ label: 'Finance', subtitle: 'BETA VERSION', path: '/finance' });
+      items.push({ label: 'Purchases', subtitle: 'BETA VERSION', path: '/finance' });
     }
 
     if (!isStudent && !isSchoolCoach) {

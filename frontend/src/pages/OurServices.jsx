@@ -405,6 +405,31 @@ const patchColorSwatches = [
   '#111827', '#FAFBFD', '#FFFFFF', '#0F172A'
 ];
 
+const to12hTime = (raw) => {
+  const s = String(raw || '').trim();
+  if (!s) return '08:00 AM';
+  if (/\b(am|pm)\b/i.test(s)) {
+    const m = s.match(/^(\d{1,2}):(\d{2})\s*(am|pm)$/i);
+    if (m) return `${String(Number(m[1])).padStart(2, '0')}:${m[2]} ${m[3].toUpperCase()}`;
+    return s.toUpperCase();
+  }
+  const m24 = s.match(/^(\d{1,2}):(\d{2})/);
+  if (!m24) return s;
+  let h = Number(m24[1]);
+  const mins = m24[2];
+  const mer = h >= 12 ? 'PM' : 'AM';
+  h = h % 12 || 12;
+  return `${String(h).padStart(2, '0')}:${mins} ${mer}`;
+};
+
+const TIME_OPTIONS_12H = Array.from({ length: 48 }, (_, idx) => {
+  const h24 = Math.floor(idx / 2);
+  const mins = idx % 2 === 0 ? '00' : '30';
+  const mer = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 || 12;
+  return `${String(h12).padStart(2, '0')}:${mins} ${mer}`;
+});
+
 const OurServices = () => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -424,6 +449,7 @@ const OurServices = () => {
       if (tab === 'catalogue') return 'catalogue';
       if (tab === 'configure-service') return 'configure-service';
       if (tab === 'publish-page') return 'publish-page';
+      if (tab === 'stay-bookings') return 'stay-bookings';
       return 'menu';
     } catch (e) {
       return 'menu';
@@ -434,6 +460,8 @@ const OurServices = () => {
     const params = new URLSearchParams(location.search);
     const tab = params.get('tab');
     const course = params.get('course');
+    const stepParam = parseInt(params.get('step') || '1', 10);
+    const validStep = [1, 2, 3].includes(stepParam) ? stepParam : 1;
     if (course) {
       setSelectedCourseKey(course);
     }
@@ -441,10 +469,31 @@ const OurServices = () => {
     else if (tab === 'certificate') setActiveTab('certificate');
     else if (tab === 'cert-courses') setActiveTab('cert-courses');
     else if (tab === 'catalogue') setActiveTab('catalogue');
-    else if (tab === 'configure-service') setActiveTab('configure-service');
+    else if (tab === 'configure-service') {
+      setActiveTab('configure-service');
+      setConfigureStep(validStep);
+    }
     else if (tab === 'publish-page') setActiveTab('publish-page');
-    else if (tab === 'menu') setActiveTab('menu');
+    else if (tab === 'stay-bookings') setActiveTab('stay-bookings');
+    else setActiveTab('menu');
   }, [location.search]);
+
+  const navigateToServiceTab = (nextTab, nextStep = 1, { replace = false } = {}) => {
+    setActiveTab(nextTab);
+    if (nextTab === 'configure-service') {
+      setConfigureStep(nextStep);
+    }
+    let targetUrl = '/services';
+    if (nextTab === 'configure-service') {
+      targetUrl = `/services?tab=configure-service&step=${nextStep}`;
+    } else if (nextTab && nextTab !== 'menu') {
+      targetUrl = `/services?tab=${encodeURIComponent(nextTab)}`;
+    }
+    const currentUrl = `${location.pathname}${location.search}`;
+    if (currentUrl !== targetUrl) {
+      navigate(targetUrl, { replace });
+    }
+  };
 
   // Reset to Services front page / main menu on navbar click
   useEffect(() => {
@@ -516,7 +565,15 @@ const OurServices = () => {
   const [catalogueServices, setCatalogueServices] = useState([]);
   const [catalogueCategoryFilter, setCatalogueCategoryFilter] = useState('All');
   const [catalogueSearch, setCatalogueSearch] = useState('');
-  const [configureStep, setConfigureStep] = useState(1); // 1: Service details, 2: Schedule & capacity, 3: Publish
+  const [configureStep, setConfigureStep] = useState(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const stepParam = parseInt(params.get('step') || '1', 10);
+      return [1, 2, 3].includes(stepParam) ? stepParam : 1;
+    } catch (e) {
+      return 1;
+    }
+  }); // 1: Service details, 2: Schedule & capacity, 3: Publish
   const [editingServiceId, setEditingServiceId] = useState(null);
   const [savingServices, setSavingServices] = useState(false);
   const [coverUploading, setCoverUploading] = useState(false);
@@ -531,7 +588,8 @@ const OurServices = () => {
     price: '',
     unit: 'person',
     tax: 'Included · 0%',
-    dayPricing: [],
+    dayPricing: [{ days: '1', price: '' }],
+    displayPriceDays: '',
     cancellation: 'Free until 24h before',
     bookingCutoff: '2 hours before start',
     equipmentIncluded: true,
@@ -570,9 +628,21 @@ const OurServices = () => {
   const [bookingPage, setBookingPage] = useState({
     pageTitle: '',
     slug: '',
-    welcomeMessage: 'Surf, learn and ride the best waves with us. Book your session online.',
+    welcomeMessage: 'Surf, learn and slow down. Build your perfect day with local coaches, nourishing food and time to recharge.',
     visibility: 'Public',
-    isPublished: false
+    isPublished: false,
+    heroEyebrow: '',
+    heroTitleLine1: 'A little ocean.',
+    heroTitleLine2: 'A lot of possibility.',
+    heroBadge1: '4.9 / 5 · Verified academy',
+    heroBadge2: 'All levels welcome',
+    heroBadge3: '',
+    heroSubline: 'Small groups. Experienced coaches.',
+    heroCtaText: 'Explore & book',
+    heroBgColor: '#F6F3EC',
+    footerTitle: 'Your day, made simple.',
+    footerHighlight: 'Book as a guest · Instant booking reference · No customer account needed',
+    footerDescription: 'Free session cancellation up to 24 hours before. Meals and rentals have service-specific terms shown before confirmation.',
   });
   const [copiedBookingLink, setCopiedBookingLink] = useState(false);
   const [showBookingPreviewModal, setShowBookingPreviewModal] = useState(false);
@@ -631,6 +701,21 @@ const OurServices = () => {
   const [schoolAdvanceType, setSchoolAdvanceType] = useState('percent');
   const [schoolAdvanceValue, setSchoolAdvanceValue] = useState('30');
   const [savingAdvance, setSavingAdvance] = useState(false);
+  const [serviceAdvanceDraft, setServiceAdvanceDraft] = useState({});
+
+  const openAdvanceModal = () => {
+    const draft = {};
+    (catalogueServices || []).forEach((svc) => {
+      if (!svc?.id) return;
+      draft[svc.id] = {
+        enabled: Boolean(svc.allowAdvancePayment),
+        type: svc.advanceType || 'percent',
+        value: svc.advanceValue !== undefined && svc.advanceValue !== null ? String(svc.advanceValue) : '30',
+      };
+    });
+    setServiceAdvanceDraft(draft);
+    setShowAdvanceModal(true);
+  };
 
   useEffect(() => {
     if (!schoolName && !schoolId) return;
@@ -667,6 +752,20 @@ const OurServices = () => {
       setSchoolAdvanceEnabled(Boolean(data.allow_advance_payment));
       setSchoolAdvanceType(data.advance_type || 'percent');
       setSchoolAdvanceValue(String(data.advance_value ?? 30));
+
+      if ((catalogueServices || []).length > 0) {
+        const updatedCatalogue = catalogueServices.map((svc) => {
+          const d = serviceAdvanceDraft[svc.id];
+          if (!d) return svc;
+          return {
+            ...svc,
+            allowAdvancePayment: Boolean(d.enabled),
+            advanceType: d.type || 'percent',
+            advanceValue: String(d.value || '30'),
+          };
+        });
+        await saveCatalogueToServer(updatedCatalogue, '✓ Advance payment settings saved!');
+      }
       setShowAdvanceModal(false);
     } catch (err) {
       alert(err.message || 'Could not save advance payment settings.');
@@ -759,6 +858,15 @@ const OurServices = () => {
             setCatalogueServices(data.services);
             if (schoolName) {
               try { localStorage.setItem(`athnex_services_${schoolName}`, JSON.stringify(data.services)); } catch (e) {}
+            }
+          }
+          if (data.booking_page && typeof data.booking_page === 'object' && Object.keys(data.booking_page).length > 0) {
+            setBookingPage(prev => ({
+              ...prev,
+              ...data.booking_page,
+            }));
+            if (schoolName) {
+              try { localStorage.setItem(`athnex_booking_page_${schoolName}`, JSON.stringify(data.booking_page)); } catch (e) {}
             }
           }
           if (data.certificate && typeof data.certificate === 'object' && Object.keys(data.certificate).length > 0) {
@@ -1368,7 +1476,8 @@ const OurServices = () => {
       price: '',
       unit: 'person',
       tax: 'Included · 0%',
-      dayPricing: [],
+      dayPricing: [{ days: '1', price: '' }],
+      displayPriceDays: '',
       cancellation: 'Free until 24h before',
       bookingCutoff: '2 hours before start',
       equipmentIncluded: true,
@@ -1404,7 +1513,7 @@ const OurServices = () => {
         { id: `room_${Date.now()}`, name: 'Room 101', roomType: 'Private Room', guests: '2', price: '', available: true }
       ]
     });
-    setActiveTab('configure-service');
+    navigateToServiceTab('configure-service', 1);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -1421,7 +1530,10 @@ const OurServices = () => {
       price: svc.price !== undefined && svc.price !== null ? String(svc.price) : '',
       unit: svc.unit || 'person',
       tax: svc.tax || 'Included · 0%',
-      dayPricing: Array.isArray(svc.dayPricing) ? svc.dayPricing.map(d => ({ days: String(d.days || ''), price: String(d.price || '') })) : [],
+      dayPricing: (Array.isArray(svc.dayPricing) && svc.dayPricing.length > 0)
+        ? svc.dayPricing.map(d => ({ days: String(d.days || ''), price: String(d.price || '') }))
+        : [{ days: '1', price: svc.price !== undefined && svc.price !== null ? String(svc.price) : '' }],
+      displayPriceDays: svc.displayPriceDays ? String(svc.displayPriceDays) : '',
       cancellation: svc.cancellation || 'Free until 24h before',
       bookingCutoff: svc.bookingCutoff || '2 hours before start',
       equipmentIncluded: svc.equipmentIncluded !== undefined ? Boolean(svc.equipmentIncluded) : true,
@@ -1457,7 +1569,7 @@ const OurServices = () => {
         ? svc.stayRooms
         : [{ id: `room_${Date.now()}`, name: svc.roomType || 'Room 101', roomType: svc.roomType || 'Private Room', guests: svc.guestsPerRoom || '2', price: '', available: true }]
     });
-    setActiveTab('configure-service');
+    navigateToServiceTab('configure-service', 1);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -1468,7 +1580,7 @@ const OurServices = () => {
         setFeedback({ text: '⚠ Please enter a service name first.', type: 'error' });
         return;
       }
-      setConfigureStep(s => Math.min(3, s + 1));
+      navigateToServiceTab('configure-service', Math.min(3, configureStep + 1));
       return;
     }
     const cleanName = (serviceForm.name || '').trim();
@@ -1484,16 +1596,19 @@ const OurServices = () => {
           .filter(d => d.days > 0 && d.price >= 0 && !Number.isNaN(d.days) && !Number.isNaN(d.price))
           .sort((a, b) => a.days - b.days)
       : [];
+    const selectedDisplayTier = cleanDayPricing.find(d => String(d.days) === String(serviceForm.displayPriceDays));
     const cleanPrice = serviceForm.category === 'Session' && cleanDayPricing.length > 0
-      ? cleanDayPricing[0].price
+      ? (serviceForm.displayPriceDays === 'CUSTOM' && serviceForm.price !== ''
+          ? Number(serviceForm.price)
+          : (selectedDisplayTier ? selectedDisplayTier.price : cleanDayPricing[0].price))
       : (serviceForm.price === '' ? 0 : Number(serviceForm.price));
     const isMealCat = serviceForm.category === 'Meals';
     const isRentalCat = serviceForm.category === 'Rental';
     const isStayCat = serviceForm.category === 'Stay';
     const computedDuration = isMealCat && serviceForm.servingStarts && serviceForm.servingEnds
-      ? `${serviceForm.servingStarts}–${serviceForm.servingEnds}`
+      ? `${to12hTime(serviceForm.servingStarts)} – ${to12hTime(serviceForm.servingEnds)}`
       : isStayCat && serviceForm.checkInTime && serviceForm.checkOutTime
-        ? `Check-in ${serviceForm.checkInTime} · Out ${serviceForm.checkOutTime}`
+        ? `Check-in ${to12hTime(serviceForm.checkInTime)} · Out ${to12hTime(serviceForm.checkOutTime)}`
         : (serviceForm.durationOrTime || '').trim();
     const stayRoomsClean = Array.isArray(serviceForm.stayRooms) ? serviceForm.stayRooms : [];
     const stayAvailCount = stayRoomsClean.filter(r => r.available !== false).length;
@@ -1527,11 +1642,11 @@ const OurServices = () => {
       tax: (serviceForm.tax || '').trim() || 'Included · 0%',
       cancellation: (serviceForm.cancellation || '').trim(),
       dayPricing: serviceForm.category === 'Session'
-        ? (Array.isArray(serviceForm.dayPricing) ? serviceForm.dayPricing : [])
-            .map(d => ({ days: Number(d.days), price: Number(d.price) }))
-            .filter(d => d.days > 0 && d.price >= 0 && !Number.isNaN(d.days) && !Number.isNaN(d.price))
-            .sort((a, b) => a.days - b.days)
+        ? cleanDayPricing
         : [],
+      displayPriceDays: serviceForm.category === 'Session'
+        ? (serviceForm.displayPriceDays || (cleanDayPricing[0] ? String(cleanDayPricing[0].days) : ''))
+        : '',
       bookingCutoff: (serviceForm.bookingCutoff || '').trim(),
       equipmentIncluded: Boolean(serviceForm.equipmentIncluded),
       minAge: (serviceForm.minAge || '').trim(),
@@ -1580,7 +1695,7 @@ const OurServices = () => {
           : '✓ New service published to catalogue!'
     );
     if (ok) {
-      setActiveTab('catalogue');
+      navigateToServiceTab('catalogue');
     }
   };
 
@@ -1607,22 +1722,53 @@ const OurServices = () => {
       } catch (e) {}
     }
     setBookingPage(prev => ({
+      ...prev,
       pageTitle: saved?.pageTitle || prev.pageTitle || schoolName || 'Surf Academy',
       slug: saved?.slug || prev.slug || defaultSlug,
-      welcomeMessage: saved?.welcomeMessage || prev.welcomeMessage || 'Surf, learn and ride the best waves with us. Book your session online.',
+      welcomeMessage: saved?.welcomeMessage || prev.welcomeMessage || 'Surf, learn and slow down. Build your perfect day with local coaches, nourishing food and time to recharge.',
       visibility: saved?.visibility || prev.visibility || 'Public',
-      isPublished: saved?.isPublished !== undefined ? Boolean(saved.isPublished) : prev.isPublished
+      isPublished: saved?.isPublished !== undefined ? Boolean(saved.isPublished) : prev.isPublished,
+      heroEyebrow: saved?.heroEyebrow !== undefined ? saved.heroEyebrow : prev.heroEyebrow,
+      heroTitleLine1: saved?.heroTitleLine1 || prev.heroTitleLine1 || 'A little ocean.',
+      heroTitleLine2: saved?.heroTitleLine2 !== undefined ? saved.heroTitleLine2 : (prev.heroTitleLine2 || 'A lot of possibility.'),
+      heroBadge1: saved?.heroBadge1 !== undefined ? saved.heroBadge1 : (prev.heroBadge1 || '4.9 / 5 · Verified academy'),
+      heroBadge2: saved?.heroBadge2 !== undefined ? saved.heroBadge2 : (prev.heroBadge2 || 'All levels welcome'),
+      heroBadge3: saved?.heroBadge3 !== undefined ? saved.heroBadge3 : (prev.heroBadge3 || ''),
+      heroSubline: saved?.heroSubline !== undefined ? saved.heroSubline : (prev.heroSubline || 'Small groups. Experienced coaches.'),
+      heroCtaText: saved?.heroCtaText || prev.heroCtaText || 'Explore & book',
+      heroBgColor: saved?.heroBgColor || prev.heroBgColor || '#F6F3EC',
+      footerTitle: saved?.footerTitle !== undefined ? saved.footerTitle : (prev.footerTitle || 'Your day, made simple.'),
+      footerHighlight: saved?.footerHighlight !== undefined ? saved.footerHighlight : (prev.footerHighlight || 'Book as a guest · Instant booking reference · No customer account needed'),
+      footerDescription: saved?.footerDescription !== undefined ? saved.footerDescription : (prev.footerDescription || 'Free session cancellation up to 24 hours before. Meals and rentals have service-specific terms shown before confirmation.'),
     }));
-    setActiveTab('publish-page');
+    navigateToServiceTab('publish-page');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSaveBookingPage = (publishNow = true) => {
+  const [heroUploading, setHeroUploading] = useState(false);
+  const [savingBookingPage, setSavingBookingPage] = useState(false);
+  const [bookingSaveFeedback, setBookingSaveFeedback] = useState({ text: '', type: '' });
+
+  const handleSaveBookingPage = async (publishNow = true) => {
+    setSavingBookingPage(true);
+    setBookingSaveFeedback({ text: '', type: '' });
     const nextCfg = {
       ...bookingPage,
       pageTitle: (bookingPage.pageTitle || schoolName || 'Surf Academy').trim(),
       slug: getDefaultSlug(bookingPage.slug || bookingPage.pageTitle || schoolName),
       welcomeMessage: (bookingPage.welcomeMessage || '').trim(),
+      heroEyebrow: (bookingPage.heroEyebrow || '').trim(),
+      heroTitleLine1: (bookingPage.heroTitleLine1 || 'A little ocean.').trim(),
+      heroTitleLine2: (bookingPage.heroTitleLine2 || '').trim(),
+      heroBadge1: (bookingPage.heroBadge1 || '').trim(),
+      heroBadge2: (bookingPage.heroBadge2 || '').trim(),
+      heroBadge3: (bookingPage.heroBadge3 || '').trim(),
+      heroSubline: (bookingPage.heroSubline || '').trim(),
+      heroCtaText: (bookingPage.heroCtaText || 'Explore & book').trim(),
+      heroBgColor: bookingPage.heroBgColor || '#F6F3EC',
+      footerTitle: (bookingPage.footerTitle || '').trim(),
+      footerHighlight: (bookingPage.footerHighlight || '').trim(),
+      footerDescription: (bookingPage.footerDescription || '').trim(),
       isPublished: publishNow
     };
     setBookingPage(nextCfg);
@@ -1631,11 +1777,36 @@ const OurServices = () => {
         localStorage.setItem(`athnex_booking_page_${schoolName}`, JSON.stringify(nextCfg));
       } catch (e) {}
     }
-    setFeedback({
-      text: publishNow ? '✓ Booking page published & share link ready!' : '✓ Booking page saved as Draft.',
-      type: 'success'
-    });
-    setTimeout(() => setFeedback({ text: '', type: '' }), 3500);
+    const finalHeroUrl = (posterUrl || '').trim() || '/surf-milestone-bg.jpg';
+    let saveOk = false;
+    try {
+      const res = await fetch(`${API}/api/schools/poster`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          school: schoolName,
+          school_id: schoolId,
+          poster_url: finalHeroUrl,
+          booking_page: nextCfg,
+        }),
+      });
+      if (res.ok) {
+        saveOk = true;
+      }
+      if (schoolName) localStorage.setItem(`athnex_poster_${schoolName}`, finalHeroUrl);
+      window.dispatchEvent(new CustomEvent('athnex_poster_updated', { detail: finalHeroUrl }));
+    } catch (e) {}
+    setSavingBookingPage(false);
+    const msg = saveOk
+      ? (publishNow ? '✓ Booking page published & saved! Live link is updated.' : '✓ Booking page saved as Draft.')
+      : '⚠ Saved locally, but server sync failed. Please check connection and retry.';
+    const msgType = saveOk ? 'success' : 'error';
+    setBookingSaveFeedback({ text: msg, type: msgType });
+    setFeedback({ text: msg, type: msgType });
+    setTimeout(() => {
+      setFeedback({ text: '', type: '' });
+      setBookingSaveFeedback({ text: '', type: '' });
+    }, 4500);
   };
 
   // Save Certificate Template specifically
@@ -2513,7 +2684,7 @@ const OurServices = () => {
             <div className="os-title-row" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
               <span style={{ fontSize: '28px', flexShrink: 0 }}>🏄</span>
               <h1 
-                onClick={() => setActiveTab('menu')}
+                onClick={() => navigateToServiceTab('menu')}
                 title="Return to Services Menu"
                 style={{ margin: 0, fontSize: '26px', fontWeight: 900, color: '#0F172A', letterSpacing: '-0.02em', cursor: 'pointer' }}
               >
@@ -2589,7 +2760,7 @@ const OurServices = () => {
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                 <button
                   type="button"
-                  onClick={() => setShowAdvanceModal(true)}
+                  onClick={openAdvanceModal}
                   style={{
                     background: schoolAdvanceEnabled ? '#F0FDFA' : '#FFFFFF',
                     color: schoolAdvanceEnabled ? '#0F766E' : '#0F172A',
@@ -2692,7 +2863,7 @@ const OurServices = () => {
               {/* Option 1: Course Completion Certificates Menu Card */}
               <div
                 className="os-menu-card"
-                onClick={() => setActiveTab('cert-courses')}
+                onClick={() => navigateToServiceTab('cert-courses')}
                 style={{
                   background: '#FFFFFF',
                   borderRadius: '18px',
@@ -2790,7 +2961,7 @@ const OurServices = () => {
 
                 <button
                   type="button"
-                  onClick={(e) => { e.stopPropagation(); setActiveTab('cert-courses'); }}
+                  onClick={(e) => { e.stopPropagation(); navigateToServiceTab('cert-courses'); }}
                   style={{
                     width: '100%',
                     background: '#0D9488',
@@ -2816,7 +2987,7 @@ const OurServices = () => {
               {/* Option 2: Milestone Story Poster Photo Menu Card */}
               <div
                 className="os-menu-card"
-                onClick={() => setActiveTab('poster')}
+                onClick={() => navigateToServiceTab('poster')}
                 style={{
                   background: '#FFFFFF',
                   borderRadius: '18px',
@@ -2893,7 +3064,7 @@ const OurServices = () => {
 
                 <button
                   type="button"
-                  onClick={(e) => { e.stopPropagation(); setActiveTab('poster'); }}
+                  onClick={(e) => { e.stopPropagation(); navigateToServiceTab('poster'); }}
                   style={{
                     width: '100%',
                     background: '#0F172A',
@@ -2917,7 +3088,7 @@ const OurServices = () => {
               {/* Option 3: Services Catalogue Menu Card */}
               <div
                 className="os-menu-card"
-                onClick={() => setActiveTab('catalogue')}
+                onClick={() => navigateToServiceTab('catalogue')}
                 style={{
                   background: '#FFFFFF',
                   borderRadius: '18px',
@@ -3011,7 +3182,7 @@ const OurServices = () => {
 
                 <button
                   type="button"
-                  onClick={(e) => { e.stopPropagation(); setActiveTab('catalogue'); }}
+                  onClick={(e) => { e.stopPropagation(); navigateToServiceTab('catalogue'); }}
                   style={{
                     width: '100%',
                     background: '#0D9488',
@@ -3168,7 +3339,7 @@ const OurServices = () => {
                   <div
                     className="os-menu-card"
                     onClick={() => {
-                      setActiveTab('stay-bookings');
+                      navigateToServiceTab('stay-bookings');
                       if (schoolName) {
                         fetch(`${API}/api/school/bookings?school_name=${encodeURIComponent(schoolName)}`)
                           .then(r => r.ok ? r.json() : null)
@@ -3256,7 +3427,7 @@ const OurServices = () => {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setActiveTab('stay-bookings');
+                        navigateToServiceTab('stay-bookings');
                         if (schoolName) {
                           fetch(`${API}/api/school/bookings?school_name=${encodeURIComponent(schoolName)}`)
                             .then(r => r.ok ? r.json() : null)
@@ -3355,13 +3526,13 @@ const OurServices = () => {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('menu')}
+                    onClick={() => navigateToServiceTab('menu')}
                     style={{ background: '#FFFFFF', border: '1.5px solid #E2E8F0', borderRadius: '10px', padding: '8px 14px', fontSize: '13px', fontWeight: 700, color: '#0F172A', cursor: 'pointer' }}
                   >
                     ← Back to Services Menu
                   </button>
                   <span style={{ fontSize: '13px', fontWeight: 700, color: '#64748B' }}>
-                    <span style={{ cursor: 'pointer', color: '#BE185D' }} onClick={() => setActiveTab('menu')}>Our Services</span>
+                    <span style={{ cursor: 'pointer', color: '#BE185D' }} onClick={() => navigateToServiceTab('menu')}>Our Services</span>
                     {' / '}
                     <span style={{ color: '#0F172A' }}>Stay Booking</span>
                   </span>
@@ -3579,7 +3750,7 @@ const OurServices = () => {
               <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('menu')}
+                  onClick={() => navigateToServiceTab('menu')}
                   style={{
                     background: '#FFFFFF',
                     border: '1.5px solid #CBD5E1',
@@ -3660,7 +3831,7 @@ const OurServices = () => {
                     key={cKey}
                     onClick={() => {
                       handleSwitchCourse(cKey);
-                      setActiveTab('certificate');
+                      navigateToServiceTab('certificate');
                     }}
                     style={{
                       background: '#FFFFFF',
@@ -3772,7 +3943,7 @@ const OurServices = () => {
                       type="button"
                       onClick={() => {
                         handleSwitchCourse(cKey);
-                        setActiveTab('certificate');
+                        navigateToServiceTab('certificate');
                       }}
                       style={{
                         width: '100%',
@@ -3839,7 +4010,7 @@ const OurServices = () => {
 
               {/* Smart Scanner Card */}
               <div
-                onClick={() => { setActiveTab('certificate'); setShowScanModal(true); }}
+                onClick={() => { navigateToServiceTab('certificate'); setShowScanModal(true); }}
                 style={{
                   background: '#FFFFFF',
                   borderRadius: '16px',
@@ -3898,7 +4069,7 @@ const OurServices = () => {
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('cert-courses')}
+                  onClick={() => navigateToServiceTab('cert-courses')}
                   style={{
                     background: '#F0FDFA',
                     border: '1px solid #99F6E4',
@@ -3917,7 +4088,7 @@ const OurServices = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('menu')}
+                  onClick={() => navigateToServiceTab('menu')}
                   style={{
                     background: '#F8FAFC',
                     border: '1px solid #E2E8F0',
@@ -3936,9 +4107,9 @@ const OurServices = () => {
                 </button>
               </div>
               <div style={{ fontSize: '12px', color: '#64748B' }}>
-                <span style={{ cursor: 'pointer', color: '#0D9488' }} onClick={() => setActiveTab('menu')}>Our Services</span>
+                <span style={{ cursor: 'pointer', color: '#0D9488' }} onClick={() => navigateToServiceTab('menu')}>Our Services</span>
                 {' > '}
-                <span style={{ cursor: 'pointer', color: '#0D9488' }} onClick={() => setActiveTab('cert-courses')}>Course Certificates</span>
+                <span style={{ cursor: 'pointer', color: '#0D9488' }} onClick={() => navigateToServiceTab('cert-courses')}>Course Certificates</span>
                 {' > '}
                 <strong style={{ color: '#0F172A' }}>{activeCourse.courseName || `${activeCourse.days || 3}-Day Course`}</strong>
               </div>
@@ -5817,7 +5988,7 @@ const OurServices = () => {
             >
               <button
                 type="button"
-                onClick={() => setActiveTab('menu')}
+                onClick={() => navigateToServiceTab('menu')}
                 style={{
                   background: '#F0FDFA',
                   border: '1px solid #99F6E4',
@@ -5838,7 +6009,7 @@ const OurServices = () => {
                 <span>←</span> <span>Back to All Services</span>
               </button>
               <div style={{ fontSize: '12px', color: '#64748B' }}>
-                <span style={{ cursor: 'pointer', color: '#0D9488' }} onClick={() => setActiveTab('menu')}>Our Services</span>
+                <span style={{ cursor: 'pointer', color: '#0D9488' }} onClick={() => navigateToServiceTab('menu')}>Our Services</span>
                 {' > '}
                 <strong style={{ color: '#0F172A' }}>Milestone Story Poster Photo</strong>
               </div>
@@ -6491,7 +6662,7 @@ const OurServices = () => {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('menu')}
+                    onClick={() => navigateToServiceTab('menu')}
                     style={{
                       background: '#FFFFFF',
                       border: '1.5px solid #E2E8F0',
@@ -6506,7 +6677,7 @@ const OurServices = () => {
                     ← Back to Services Menu
                   </button>
                   <span style={{ fontSize: '13px', fontWeight: 700, color: '#64748B' }}>
-                    <span style={{ cursor: 'pointer', color: '#0D9488' }} onClick={() => setActiveTab('menu')}>Our Services</span>
+                    <span style={{ cursor: 'pointer', color: '#0D9488' }} onClick={() => navigateToServiceTab('menu')}>Our Services</span>
                     {' / '}
                     <span style={{ color: '#0F172A' }}>Services Catalogue</span>
                   </span>
@@ -6733,7 +6904,7 @@ const OurServices = () => {
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('catalogue')}
+                  onClick={() => navigateToServiceTab('catalogue')}
                   style={{
                     background: '#FFFFFF',
                     border: '1.5px solid #E2E8F0',
@@ -6748,9 +6919,9 @@ const OurServices = () => {
                   ← Back to Catalogue
                 </button>
                 <span style={{ fontSize: '13px', fontWeight: 700, color: '#64748B' }}>
-                  <span style={{ cursor: 'pointer', color: '#0D9488' }} onClick={() => setActiveTab('menu')}>Our Services</span>
+                  <span style={{ cursor: 'pointer', color: '#0D9488' }} onClick={() => navigateToServiceTab('menu')}>Our Services</span>
                   {' / '}
-                  <span style={{ cursor: 'pointer', color: '#0D9488' }} onClick={() => setActiveTab('catalogue')}>Services Catalogue</span>
+                  <span style={{ cursor: 'pointer', color: '#0D9488' }} onClick={() => navigateToServiceTab('catalogue')}>Services Catalogue</span>
                   {' / '}
                   <span style={{ color: '#0F172A' }}>{editingServiceId ? (serviceForm.name || 'Edit Service') : 'Configure New Service'}</span>
                 </span>
@@ -6770,7 +6941,7 @@ const OurServices = () => {
                   <React.Fragment key={st.num}>
                     <button
                       type="button"
-                      onClick={() => setConfigureStep(st.num)}
+                      onClick={() => navigateToServiceTab('configure-service', st.num)}
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
@@ -6883,29 +7054,15 @@ const OurServices = () => {
 
                     {serviceForm.category === 'Session' && (
                       <>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                          <div>
-                            <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Booking model</label>
-                            <select
-                              value={serviceForm.bookingModel}
-                              onChange={(e) => setServiceForm(prev => ({ ...prev, bookingModel: e.target.value }))}
-                              style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', background: '#FFFFFF' }}
-                            >
-                              <option value="Timed session">Timed session</option>
-                              <option value="Private coaching">Private coaching</option>
-                              <option value="Group course">Group course</option>
-                            </select>
-                          </div>
-                          <div>
-                            <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Category tag</label>
-                            <input
-                              type="text"
-                              value={serviceForm.subCategory}
-                              onChange={(e) => setServiceForm(prev => ({ ...prev, subCategory: e.target.value }))}
-                              placeholder="e.g., Surf, Yoga"
-                              style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
-                            />
-                          </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Category tag</label>
+                          <input
+                            type="text"
+                            value={serviceForm.subCategory}
+                            onChange={(e) => setServiceForm(prev => ({ ...prev, subCategory: e.target.value }))}
+                            placeholder="e.g., Surf, Yoga"
+                            style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
+                          />
                         </div>
 
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
@@ -7007,13 +7164,38 @@ const OurServices = () => {
                       <div style={{ display: 'grid', gridTemplateColumns: serviceForm.category === 'Session' ? '1fr 1fr' : '1fr', gap: '12px' }}>
                         <div>
                           <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Cancellation</label>
-                          <input
-                            type="text"
-                            value={serviceForm.cancellation}
-                            onChange={(e) => setServiceForm(prev => ({ ...prev, cancellation: e.target.value }))}
-                            placeholder="e.g., Free until 24h before"
-                            style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
-                          />
+                          {(() => {
+                            const hMatch = String(serviceForm.cancellation ?? '24').match(/\d+/);
+                            const cancelHours = hMatch ? hMatch[0] : '24';
+                            return (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '7px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', background: '#F8FAFC', fontSize: '13.5px', color: '#475569', fontWeight: 600 }}>
+                                <span>Free until</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="720"
+                                  value={cancelHours}
+                                  onChange={(e) => {
+                                    const hrs = e.target.value === '' ? '0' : String(Math.max(0, Number(e.target.value) || 0));
+                                    setServiceForm(prev => ({ ...prev, cancellation: `Free until ${hrs}h before` }));
+                                  }}
+                                  style={{
+                                    width: '58px',
+                                    padding: '4px 8px',
+                                    borderRadius: '8px',
+                                    border: '1.5px solid #0D9488',
+                                    background: '#F0FDFA',
+                                    color: '#0F766E',
+                                    fontSize: '14px',
+                                    fontWeight: 800,
+                                    textAlign: 'center',
+                                    outline: 'none',
+                                  }}
+                                />
+                                <span style={{ color: '#0F766E', fontWeight: 700 }}>hours before</span>
+                              </div>
+                            );
+                          })()}
                         </div>
                         {serviceForm.category === 'Session' && (
                           <div>
@@ -7055,7 +7237,7 @@ const OurServices = () => {
                                   }))}
                                   style={{ padding: '4px 9px', borderRadius: '999px', border: '1px solid #0D9488', background: '#FFFFFF', color: '#0F766E', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}
                                 >
-                                  + {presetDay} {presetDay === 1 ? 'Day' : 'Days'}
+                                  + {presetDay} {presetDay === 1 ? 'Day / Session' : 'Days / Session'}
                                 </button>
                               );
                             })}
@@ -7067,65 +7249,110 @@ const OurServices = () => {
                               }))}
                               style={{ padding: '4px 10px', borderRadius: '999px', border: 'none', background: '#0F766E', color: '#FFFFFF', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}
                             >
-                              + Custom Day
+                              + Custom Days / Session
                             </button>
                           </div>
                         </div>
 
                         {(serviceForm.dayPricing || []).length > 0 && (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                            {(serviceForm.dayPricing || []).map((tier, idx) => (
-                              <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr auto', gap: '8px', alignItems: 'center' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#FFFFFF', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '0 10px' }}>
-                                  <input
-                                    type="number"
-                                    min="1"
-                                    max="60"
-                                    value={tier.days}
-                                    onChange={(e) => {
-                                      const val = e.target.value;
-                                      setServiceForm(prev => ({
-                                        ...prev,
-                                        dayPricing: prev.dayPricing.map((item, i) => i === idx ? { ...item, days: val } : item)
-                                      }));
+                            {(serviceForm.dayPricing || []).map((tier, idx) => {
+                              const isCardDisplay =
+                                serviceForm.displayPriceDays !== 'CUSTOM' &&
+                                (serviceForm.displayPriceDays
+                                  ? String(serviceForm.displayPriceDays) === String(tier.days)
+                                  : idx === 0);
+                              return (
+                                <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1fr 1.1fr auto auto', gap: '8px', alignItems: 'center' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#FFFFFF', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '0 10px' }}>
+                                    <input
+                                      type="number"
+                                      min="1"
+                                      max="60"
+                                      value={tier.days}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setServiceForm(prev => ({
+                                          ...prev,
+                                          displayPriceDays: isCardDisplay ? val : prev.displayPriceDays,
+                                          dayPricing: prev.dayPricing.map((item, i) => i === idx ? { ...item, days: val } : item)
+                                        }));
+                                      }}
+                                      placeholder="3"
+                                      style={{ width: '100%', padding: '8px 0', border: 'none', outline: 'none', fontSize: '13px', fontWeight: 700, color: '#0F172A' }}
+                                    />
+                                    <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748B', whiteSpace: 'nowrap' }}>
+                                      {Number(tier.days) === 1 ? 'Day / Session' : 'Days / Session'}
+                                    </span>
+                                  </div>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#FFFFFF', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '0 10px' }}>
+                                    <span style={{ fontSize: '13px', fontWeight: 700, color: '#0F766E' }}>₹</span>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      value={tier.price}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setServiceForm(prev => {
+                                          const nextTiers = prev.dayPricing.map((item, i) => i === idx ? { ...item, price: val } : item);
+                                          const validTiers = nextTiers
+                                            .map(d => ({ days: Number(d.days), price: Number(d.price) }))
+                                            .filter(d => d.days > 0 && !Number.isNaN(d.price) && d.price >= 0)
+                                            .sort((a, b) => a.days - b.days);
+                                          const chosenTier = validTiers.find(d => String(d.days) === String(prev.displayPriceDays));
+                                          const nextCardPrice = prev.displayPriceDays === 'CUSTOM'
+                                            ? prev.price
+                                            : chosenTier
+                                              ? String(chosenTier.price)
+                                              : (validTiers.length > 0 ? String(validTiers[0].price) : prev.price);
+                                          return {
+                                            ...prev,
+                                            dayPricing: nextTiers,
+                                            price: nextCardPrice,
+                                          };
+                                        });
+                                      }}
+                                      placeholder="Amount per person"
+                                      style={{ width: '100%', padding: '8px 0', border: 'none', outline: 'none', fontSize: '13px', fontWeight: 700, color: '#0F172A' }}
+                                    />
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => setServiceForm(prev => ({
+                                      ...prev,
+                                      displayPriceDays: String(tier.days),
+                                      price: tier.price !== '' ? String(tier.price) : prev.price,
+                                    }))}
+                                    title="Show this amount on public service card"
+                                    style={{
+                                      padding: '7px 10px',
+                                      borderRadius: '8px',
+                                      border: isCardDisplay ? '1.5px solid #0F766E' : '1px solid #CBD5E1',
+                                      background: isCardDisplay ? '#0F766E' : '#FFFFFF',
+                                      color: isCardDisplay ? '#FFFFFF' : '#475569',
+                                      fontSize: '11.5px',
+                                      fontWeight: 700,
+                                      cursor: 'pointer',
+                                      whiteSpace: 'nowrap',
                                     }}
-                                    placeholder="3"
-                                    style={{ width: '100%', padding: '8px 0', border: 'none', outline: 'none', fontSize: '13px', fontWeight: 700, color: '#0F172A' }}
-                                  />
-                                  <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748B', whiteSpace: 'nowrap' }}>
-                                    {Number(tier.days) === 1 ? 'Day' : 'Days'}
-                                  </span>
+                                  >
+                                    {isCardDisplay ? '✓ Card Price' : 'Show on Card'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setServiceForm(prev => ({
+                                      ...prev,
+                                      displayPriceDays: String(prev.displayPriceDays) === String(tier.days) ? '' : prev.displayPriceDays,
+                                      dayPricing: prev.dayPricing.filter((_, i) => i !== idx)
+                                    }))}
+                                    style={{ padding: '7px 10px', borderRadius: '8px', border: '1px solid #FECACA', background: '#FEF2F2', color: '#DC2626', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                                    title="Remove"
+                                  >
+                                    ✕
+                                  </button>
                                 </div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#FFFFFF', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '0 10px' }}>
-                                  <span style={{ fontSize: '13px', fontWeight: 700, color: '#0F766E' }}>₹</span>
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    value={tier.price}
-                                    onChange={(e) => {
-                                      const val = e.target.value;
-                                      setServiceForm(prev => ({
-                                        ...prev,
-                                        dayPricing: prev.dayPricing.map((item, i) => i === idx ? { ...item, price: val } : item)
-                                      }));
-                                    }}
-                                    placeholder="Amount per person"
-                                    style={{ width: '100%', padding: '8px 0', border: 'none', outline: 'none', fontSize: '13px', fontWeight: 700, color: '#0F172A' }}
-                                  />
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => setServiceForm(prev => ({
-                                    ...prev,
-                                    dayPricing: prev.dayPricing.filter((_, i) => i !== idx)
-                                  }))}
-                                  style={{ padding: '7px 10px', borderRadius: '8px', border: '1px solid #FECACA', background: '#FEF2F2', color: '#DC2626', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
-                                  title="Remove"
-                                >
-                                  ✕
-                                </button>
-                              </div>
-                            ))}
+                              );
+                            })}
                           </div>
                         )}
                       </div>
@@ -7139,21 +7366,23 @@ const OurServices = () => {
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
                           <div>
                             <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Serving starts</label>
-                            <input
-                              type="time"
-                              value={serviceForm.servingStarts}
+                            <select
+                              value={to12hTime(serviceForm.servingStarts)}
                               onChange={(e) => setServiceForm(prev => ({ ...prev, servingStarts: e.target.value }))}
                               style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
-                            />
+                            >
+                              {TIME_OPTIONS_12H.map((t) => <option key={t} value={t}>{t}</option>)}
+                            </select>
                           </div>
                           <div>
                             <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Serving ends</label>
-                            <input
-                              type="time"
-                              value={serviceForm.servingEnds}
+                            <select
+                              value={to12hTime(serviceForm.servingEnds)}
                               onChange={(e) => setServiceForm(prev => ({ ...prev, servingEnds: e.target.value }))}
                               style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
-                            />
+                            >
+                              {TIME_OPTIONS_12H.map((t) => <option key={t} value={t}>{t}</option>)}
+                            </select>
                           </div>
                           <div>
                             <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Daily capacity (meals)</label>
@@ -7409,21 +7638,23 @@ const OurServices = () => {
                           </div>
                           <div>
                             <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Check-in time</label>
-                            <input
-                              type="time"
-                              value={serviceForm.checkInTime}
+                            <select
+                              value={to12hTime(serviceForm.checkInTime)}
                               onChange={(e) => setServiceForm(prev => ({ ...prev, checkInTime: e.target.value }))}
                               style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
-                            />
+                            >
+                              {TIME_OPTIONS_12H.map((t) => <option key={t} value={t}>{t}</option>)}
+                            </select>
                           </div>
                           <div>
                             <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Check-out time</label>
-                            <input
-                              type="time"
-                              value={serviceForm.checkOutTime}
+                            <select
+                              value={to12hTime(serviceForm.checkOutTime)}
                               onChange={(e) => setServiceForm(prev => ({ ...prev, checkOutTime: e.target.value }))}
                               style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
-                            />
+                            >
+                              {TIME_OPTIONS_12H.map((t) => <option key={t} value={t}>{t}</option>)}
+                            </select>
                           </div>
                         </div>
                       </div>
@@ -7674,7 +7905,7 @@ const OurServices = () => {
                     {configureStep > 1 && (
                       <button
                         type="button"
-                        onClick={() => setConfigureStep(s => s - 1)}
+                        onClick={() => navigateToServiceTab('configure-service', Math.max(1, configureStep - 1))}
                         style={{ padding: '10px 16px', borderRadius: '10px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#0F172A', fontWeight: 700, fontSize: '13px', cursor: 'pointer' }}
                       >
                         ← Back
@@ -7700,7 +7931,7 @@ const OurServices = () => {
                           setFeedback({ text: '⚠ Please enter a service name first.', type: 'error' });
                           return;
                         }
-                        setConfigureStep(s => Math.min(3, s + 1));
+                        navigateToServiceTab('configure-service', Math.min(3, configureStep + 1));
                       }}
                       style={{ padding: '10px 22px', borderRadius: '10px', border: 'none', background: '#0D9488', color: '#FFFFFF', fontWeight: 800, fontSize: '13.5px', cursor: 'pointer', boxShadow: '0 4px 12px rgba(13, 148, 136, 0.25)' }}
                     >
@@ -7753,7 +7984,21 @@ const OurServices = () => {
                         : `${serviceForm.durationOrTime || '120 minutes'}${serviceForm.equipmentIncluded ? ' · Equipment included' : ''}`}
                   </div>
                   <div style={{ fontSize: '14px', fontWeight: 800, color: '#FFFFFF', marginTop: '6px' }}>
-                    From ₹{Number(serviceForm.price || 0).toLocaleString('en-IN')} / {serviceForm.unit || 'person'}
+                    {(() => {
+                      const validTiers = serviceForm.category === 'Session' && Array.isArray(serviceForm.dayPricing)
+                        ? serviceForm.dayPricing
+                            .map(d => ({ days: Number(d.days), price: Number(d.price) }))
+                            .filter(d => d.days > 0 && d.price >= 0 && !Number.isNaN(d.days) && !Number.isNaN(d.price))
+                            .sort((a, b) => a.days - b.days)
+                        : [];
+                      const chosenTier = validTiers.find(d => String(d.days) === String(serviceForm.displayPriceDays));
+                      const displayAmt = serviceForm.displayPriceDays === 'CUSTOM' && serviceForm.price !== ''
+                        ? Number(serviceForm.price)
+                        : chosenTier
+                          ? chosenTier.price
+                          : (validTiers.length > 0 ? validTiers[0].price : Number(serviceForm.price || 0));
+                      return `From ₹${displayAmt.toLocaleString('en-IN')} / ${serviceForm.unit || 'person'}`;
+                    })()}
                   </div>
                   {(serviceForm.suitableFor || serviceForm.cancellation) && (
                     <div style={{ fontSize: '11.5px', color: '#94A3B8', marginTop: '10px', paddingTop: '10px', borderTop: '1px solid rgba(255,255,255,0.1)' }}>
@@ -7820,7 +8065,7 @@ const OurServices = () => {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('catalogue')}
+                    onClick={() => navigateToServiceTab('catalogue')}
                     style={{
                       background: '#FFFFFF',
                       border: '1.5px solid #E2E8F0',
@@ -7835,9 +8080,9 @@ const OurServices = () => {
                     ← Back to Catalogue
                   </button>
                   <span style={{ fontSize: '13px', fontWeight: 700, color: '#64748B' }}>
-                    <span style={{ cursor: 'pointer', color: '#0D9488' }} onClick={() => setActiveTab('menu')}>Our Services</span>
+                    <span style={{ cursor: 'pointer', color: '#0D9488' }} onClick={() => navigateToServiceTab('menu')}>Our Services</span>
                     {' / '}
-                    <span style={{ cursor: 'pointer', color: '#0D9488' }} onClick={() => setActiveTab('catalogue')}>Services Catalogue</span>
+                    <span style={{ cursor: 'pointer', color: '#0D9488' }} onClick={() => navigateToServiceTab('catalogue')}>Services Catalogue</span>
                     {' / '}
                     <span style={{ color: '#0F172A' }}>Publish & Share Page</span>
                   </span>
@@ -7845,9 +8090,9 @@ const OurServices = () => {
               </div>
 
               {/* Two-Column Layout */}
-              <div className="os-configure-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.45fr) minmax(0, 1fr)', gap: '22px', alignItems: 'start' }}>
+              <div className="os-configure-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.15fr) minmax(0, 1fr)', gap: '22px', alignItems: 'start' }}>
                 {/* Left Column */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '18px', maxHeight: 'calc(100vh - 170px)', overflowY: 'auto', paddingRight: '8px' }}>
                   {/* Card 1: Your page, your identity */}
                   <div style={{ background: '#FFFFFF', borderRadius: '18px', border: '1.5px solid #E2E8F0', boxShadow: '0 4px 18px rgba(0,0,0,0.04)', padding: '24px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
                     <div>
@@ -7887,14 +8132,275 @@ const OurServices = () => {
                     </div>
 
                     <div>
-                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '5px' }}>Welcome message</label>
-                      <input
-                        type="text"
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '5px' }}>Welcome message (Hero Subtitle)</label>
+                      <textarea
+                        rows={2}
                         value={bookingPage.welcomeMessage}
                         onChange={(e) => setBookingPage(prev => ({ ...prev, welcomeMessage: e.target.value }))}
-                        placeholder="Surf, learn and create your perfect day by the ocean."
-                        style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
+                        placeholder="Surf, learn and slow down. Build your perfect day with local coaches, nourishing food and time to recharge."
+                        style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box', fontFamily: 'inherit', resize: 'vertical' }}
                       />
+                    </div>
+
+                    {/* Full Hero Banner Customization */}
+                    <div style={{ padding: '14px', borderRadius: '12px', border: '1.5px solid #CCFBF1', background: '#F0FDFA', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                        <div>
+                          <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#0F766E' }}>Hero Banner Content &amp; Style</div>
+                          <div style={{ fontSize: '11.5px', color: '#475569' }}>Customize every text, badge, button &amp; background on your public booking hero card.</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setBookingPage(prev => ({
+                            ...prev,
+                            heroEyebrow: '',
+                            heroTitleLine1: 'A little ocean.',
+                            heroTitleLine2: 'A lot of possibility.',
+                            heroBadge1: '4.9 / 5 · Verified academy',
+                            heroBadge2: 'All levels welcome',
+                            heroBadge3: '',
+                            heroSubline: 'Small groups. Experienced coaches.',
+                            heroCtaText: 'Explore & book',
+                            heroBgColor: '#F6F3EC',
+                            footerTitle: 'Your day, made simple.',
+                            footerHighlight: 'Book as a guest · Instant booking reference · No customer account needed',
+                            footerDescription: 'Free session cancellation up to 24 hours before. Meals and rentals have service-specific terms shown before confirmation.',
+                          }))}
+                          style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid #99F6E4', background: '#FFFFFF', color: '#0F766E', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          Reset Defaults
+                        </button>
+                      </div>
+
+                      <div>
+                        <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Top Label (Eyebrow / Location)</label>
+                        <input
+                          type="text"
+                          value={bookingPage.heroEyebrow || ''}
+                          onChange={(e) => setBookingPage(prev => ({ ...prev, heroEyebrow: e.target.value }))}
+                          placeholder={`${(bookingPage.pageTitle || schoolName || 'SURF SCHOOL').toUpperCase()} · KOVALAM / CHENNAI (leave blank for auto)`}
+                          style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '13px', boxSizing: 'border-box' }}
+                        />
+                      </div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Hero Headline Line 1</label>
+                          <input
+                            type="text"
+                            value={bookingPage.heroTitleLine1 || ''}
+                            onChange={(e) => setBookingPage(prev => ({ ...prev, heroTitleLine1: e.target.value }))}
+                            placeholder="A little ocean."
+                            style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '13px', boxSizing: 'border-box' }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Hero Headline Line 2</label>
+                          <input
+                            type="text"
+                            value={bookingPage.heroTitleLine2 || ''}
+                            onChange={(e) => setBookingPage(prev => ({ ...prev, heroTitleLine2: e.target.value }))}
+                            placeholder="A lot of possibility."
+                            style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '13px', boxSizing: 'border-box' }}
+                          />
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '10px' }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Highlight Badge 1</label>
+                          <input
+                            type="text"
+                            value={bookingPage.heroBadge1 || ''}
+                            onChange={(e) => setBookingPage(prev => ({ ...prev, heroBadge1: e.target.value }))}
+                            placeholder="4.9 / 5 · Verified academy"
+                            style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '13px', boxSizing: 'border-box' }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Highlight Badge 2</label>
+                          <input
+                            type="text"
+                            value={bookingPage.heroBadge2 || ''}
+                            onChange={(e) => setBookingPage(prev => ({ ...prev, heroBadge2: e.target.value }))}
+                            placeholder="All levels welcome"
+                            style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '13px', boxSizing: 'border-box' }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Highlight Badge 3 (Optional)</label>
+                          <input
+                            type="text"
+                            value={bookingPage.heroBadge3 || ''}
+                            onChange={(e) => setBookingPage(prev => ({ ...prev, heroBadge3: e.target.value }))}
+                            placeholder="e.g., Equipment included"
+                            style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '13px', boxSizing: 'border-box' }}
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Services Section Tagline</label>
+                        <input
+                          type="text"
+                          value={bookingPage.heroSubline || ''}
+                          onChange={(e) => setBookingPage(prev => ({ ...prev, heroSubline: e.target.value }))}
+                          placeholder="Small groups. Experienced coaches."
+                          style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '13px', boxSizing: 'border-box' }}
+                        />
+                      </div>
+
+                      <div style={{ borderTop: '1px dashed #99F6E4', paddingTop: '10px', marginTop: '2px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        <div style={{ fontSize: '12px', fontWeight: 800, color: '#0F766E' }}>Bottom Info Banner</div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Bottom Card Title</label>
+                          <input
+                            type="text"
+                            value={bookingPage.footerTitle || ''}
+                            onChange={(e) => setBookingPage(prev => ({ ...prev, footerTitle: e.target.value }))}
+                            placeholder="Your day, made simple."
+                            style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '13px', boxSizing: 'border-box' }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Bottom Highlight Line</label>
+                          <input
+                            type="text"
+                            value={bookingPage.footerHighlight || ''}
+                            onChange={(e) => setBookingPage(prev => ({ ...prev, footerHighlight: e.target.value }))}
+                            placeholder="Book as a guest · Instant booking reference · No customer account needed"
+                            style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '13px', boxSizing: 'border-box' }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Bottom Description</label>
+                          <textarea
+                            rows={2}
+                            value={bookingPage.footerDescription || ''}
+                            onChange={(e) => setBookingPage(prev => ({ ...prev, footerDescription: e.target.value }))}
+                            placeholder="Free session cancellation up to 24 hours before. Meals and rentals have service-specific terms shown before confirmation."
+                            style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '13px', boxSizing: 'border-box', fontFamily: 'inherit', resize: 'vertical' }}
+                          />
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px', alignItems: 'end' }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Action Button Text</label>
+                          <input
+                            type="text"
+                            value={bookingPage.heroCtaText || ''}
+                            onChange={(e) => setBookingPage(prev => ({ ...prev, heroCtaText: e.target.value }))}
+                            placeholder="Explore & book"
+                            style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '13px', boxSizing: 'border-box' }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Hero Card Background</label>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <input
+                              type="color"
+                              value={bookingPage.heroBgColor || '#F6F3EC'}
+                              onChange={(e) => setBookingPage(prev => ({ ...prev, heroBgColor: e.target.value }))}
+                              style={{ width: '38px', height: '36px', border: '1px solid #CBD5E1', borderRadius: '8px', cursor: 'pointer', background: '#FFFFFF', padding: '2px' }}
+                            />
+                            {['#F6F3EC', '#F0FDFA', '#EFF6FF', '#FFFFFF'].map((c) => (
+                              <button
+                                key={c}
+                                type="button"
+                                onClick={() => setBookingPage(prev => ({ ...prev, heroBgColor: c }))}
+                                title={c}
+                                style={{
+                                  width: '26px',
+                                  height: '26px',
+                                  borderRadius: '6px',
+                                  border: (bookingPage.heroBgColor || '#F6F3EC').toUpperCase() === c ? '2px solid #0F766E' : '1px solid #CBD5E1',
+                                  background: c,
+                                  cursor: 'pointer'
+                                }}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Booking Page Hero Photo</label>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '12px', borderRadius: '10px', border: '1px solid #CBD5E1', background: '#F8FAFC' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                          <label
+                            style={{
+                              padding: '8px 14px',
+                              borderRadius: '8px',
+                              background: heroUploading ? '#64748B' : '#0D9488',
+                              color: '#FFFFFF',
+                              fontSize: '12.5px',
+                              fontWeight: 700,
+                              cursor: heroUploading ? 'wait' : 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                            }}
+                          >
+                            {heroUploading ? '⏳ Uploading...' : '📷 Change Hero Photo'}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              disabled={heroUploading}
+                              style={{ display: 'none' }}
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                e.target.value = '';
+                                if (!file) return;
+                                setHeroUploading(true);
+                                try {
+                                  const fd = new FormData();
+                                  fd.append('file', file);
+                                  const res = await fetch(`${API}/api/upload`, { method: 'POST', body: fd });
+                                  if (res.ok) {
+                                    const data = await res.json();
+                                    const url = data?.url || data?.file_url || '';
+                                    if (url) {
+                                      setPosterUrl(url);
+                                      setHeroUploading(false);
+                                      return;
+                                    }
+                                  }
+                                } catch {}
+                                const reader = new FileReader();
+                                reader.onload = () => {
+                                  if (typeof reader.result === 'string') setPosterUrl(reader.result);
+                                  setHeroUploading(false);
+                                };
+                                reader.onerror = () => setHeroUploading(false);
+                                reader.readAsDataURL(file);
+                              }}
+                            />
+                          </label>
+                          <input
+                            type="text"
+                            value={posterUrl || ''}
+                            onChange={(e) => setPosterUrl(e.target.value)}
+                            placeholder="Or paste image URL (blank = default ocean photo)"
+                            style={{ flex: 1, minWidth: '180px', padding: '8px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                          />
+                          {posterUrl && posterUrl !== '/surf-milestone-bg.jpg' && (
+                            <button
+                              type="button"
+                              onClick={() => setPosterUrl('/surf-milestone-bg.jpg')}
+                              style={{ padding: '7px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#334155', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              Reset
+                            </button>
+                          )}
+                        </div>
+                        <img
+                          src={((posterUrl || '/surf-milestone-bg.jpg').startsWith('/uploads/')) ? `${API}${posterUrl}` : (posterUrl || '/surf-milestone-bg.jpg')}
+                          alt="Booking Hero Preview"
+                          style={{ width: '100%', maxWidth: '280px', height: '140px', objectFit: 'cover', borderRadius: '10px', border: '1px solid #E2E8F0' }}
+                        />
+                      </div>
                     </div>
 
                     <div>
@@ -7942,22 +8448,6 @@ const OurServices = () => {
                     <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginTop: '10px', paddingTop: '14px', borderTop: '1px solid #E2E8F0' }}>
                       <button
                         type="button"
-                        onClick={() => setShowBookingPreviewModal(true)}
-                        style={{
-                          padding: '10px 18px',
-                          borderRadius: '10px',
-                          border: '1.5px solid #CBD5E1',
-                          background: '#FFFFFF',
-                          color: '#0F172A',
-                          fontWeight: 800,
-                          fontSize: '13.5px',
-                          cursor: 'pointer'
-                        }}
-                      >
-                        👁 Preview page
-                      </button>
-                      <button
-                        type="button"
                         onClick={() => window.open(`/book/${cleanSlug}`, '_blank', 'noopener,noreferrer')}
                         style={{
                           padding: '10px 18px',
@@ -7974,26 +8464,48 @@ const OurServices = () => {
                       </button>
                       <button
                         type="button"
+                        disabled={savingBookingPage}
                         onClick={() => handleSaveBookingPage(bookingPage.visibility !== 'Draft')}
                         style={{
                           padding: '10px 22px',
                           borderRadius: '10px',
                           border: 'none',
-                          background: 'linear-gradient(135deg, #0D9488 0%, #059669 100%)',
+                          background: savingBookingPage ? '#64748B' : 'linear-gradient(135deg, #0D9488 0%, #059669 100%)',
                           color: '#FFFFFF',
                           fontWeight: 800,
                           fontSize: '13.5px',
-                          cursor: 'pointer',
+                          cursor: savingBookingPage ? 'wait' : 'pointer',
                           boxShadow: '0 4px 14px rgba(13, 148, 136, 0.35)'
                         }}
                       >
-                        {bookingPage.visibility === 'Draft' ? 'Save Draft' : '✓ Publish booking page →'}
+                        {savingBookingPage
+                          ? '⏳ Saving & Publishing...'
+                          : bookingPage.visibility === 'Draft'
+                            ? 'Save Draft'
+                            : '✓ Publish booking page →'}
                       </button>
                     </div>
+                    {bookingSaveFeedback.text && (
+                      <div
+                        style={{
+                          marginTop: '4px',
+                          padding: '10px 14px',
+                          borderRadius: '10px',
+                          background: bookingSaveFeedback.type === 'error' ? '#FEF2F2' : '#ECFDF5',
+                          border: bookingSaveFeedback.type === 'error' ? '1px solid #FECACA' : '1px solid #A7F3D0',
+                          color: bookingSaveFeedback.type === 'error' ? '#B91C1C' : '#047857',
+                          fontSize: '13px',
+                          fontWeight: 700,
+                        }}
+                      >
+                        {bookingSaveFeedback.text}
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                {/* Right Column: Shareable Link Dark Card */}
+                {/* Right Column: Shareable Link + Live Booking Page Preview */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '18px', position: 'sticky', top: '20px' }}>
                 <div style={{ background: '#0F172A', borderRadius: '18px', padding: '24px', color: '#FFFFFF', boxShadow: '0 12px 28px rgba(15, 23, 42, 0.2)', display: 'flex', flexDirection: 'column', gap: '14px' }}>
                   <h3 style={{ margin: 0, fontSize: '21px', fontWeight: 800, lineHeight: 1.25 }}>
                     All roads lead to your next booking.
@@ -8033,6 +8545,114 @@ const OurServices = () => {
                   <div style={{ fontSize: '11.5px', color: '#94A3B8', lineHeight: 1.5 }}>
                     <strong style={{ color: '#E2E8F0' }}>Changed your plans?</strong> Unpublish the page at any time. Existing bookings remain in your dashboard.
                   </div>
+                </div>
+
+                {/* Live Public Booking Page Preview */}
+                <div style={{ background: '#FFFFFF', borderRadius: '18px', border: '1.5px solid #E2E8F0', boxShadow: '0 4px 18px rgba(0,0,0,0.04)', padding: '18px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                    <div style={{ fontSize: '12px', fontWeight: 800, color: '#0F766E', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                      Live Preview
+                    </div>
+                    <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', background: '#F1F5F9', padding: '3px 9px', borderRadius: '999px' }}>
+                      Updates as you type
+                    </span>
+                  </div>
+
+                  {/* Exact Hero Banner Preview */}
+                  <div
+                    style={{
+                      background: bookingPage.heroBgColor || '#F6F3EC',
+                      border: '1px solid #EAE4D9',
+                      borderRadius: '14px',
+                      padding: '22px',
+                      display: 'grid',
+                      gridTemplateColumns: 'minmax(0, 1.15fr) minmax(0, 1fr)',
+                      gap: '18px',
+                      alignItems: 'center',
+                    }}
+                  >
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '10px' }}>
+                      <div style={{ fontSize: '9.5px', fontWeight: 800, letterSpacing: '0.07em', textTransform: 'uppercase', color: '#0F766E' }}>
+                        {(bookingPage.heroEyebrow || `${bookingPage.pageTitle || schoolName || 'SURF SCHOOL'} · KOVALAM / CHENNAI`).toUpperCase()}
+                      </div>
+
+                      <div style={{ fontSize: '24px', fontWeight: 800, lineHeight: 1.08, letterSpacing: '-0.025em', color: '#0F172A' }}>
+                        {bookingPage.heroTitleLine1 || 'A little ocean.'}
+                        {bookingPage.heroTitleLine2 ? (
+                          <>
+                            <br />
+                            {bookingPage.heroTitleLine2}
+                          </>
+                        ) : null}
+                      </div>
+
+                      <div style={{ fontSize: '12px', lineHeight: 1.55, color: '#475569' }}>
+                        {bookingPage.welcomeMessage}
+                      </div>
+
+                      {(bookingPage.heroBadge1 || bookingPage.heroBadge2 || bookingPage.heroBadge3) && (
+                        <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#0F766E', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          {[bookingPage.heroBadge1, bookingPage.heroBadge2, bookingPage.heroBadge3]
+                            .filter((b) => String(b || '').trim())
+                            .map((b, idx, arr) => (
+                              <React.Fragment key={idx}>
+                                <span>{b}</span>
+                                {idx < arr.length - 1 && <span style={{ color: '#94A3B8' }}>·</span>}
+                              </React.Fragment>
+                            ))}
+                        </div>
+                      )}
+
+                      <div
+                        style={{
+                          marginTop: '2px',
+                          padding: '8px 16px',
+                          borderRadius: '8px',
+                          background: '#0F766E',
+                          color: '#FFFFFF',
+                          fontSize: '11.5px',
+                          fontWeight: 700,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          boxShadow: '0 4px 10px rgba(15, 118, 110, 0.25)',
+                        }}
+                      >
+                        {bookingPage.heroCtaText || 'Explore & book'} <span>↓</span>
+                      </div>
+                    </div>
+
+                    <div style={{ borderRadius: '12px', overflow: 'hidden', boxShadow: '0 8px 20px rgba(15, 23, 42, 0.12)', aspectRatio: '16 / 10', background: '#CBD5E1' }}>
+                      <img
+                        src={((posterUrl || '/surf-milestone-bg.jpg').startsWith('/uploads/')) ? `${API}${posterUrl}` : (posterUrl || '/surf-milestone-bg.jpg')}
+                        alt="Booking Hero Preview"
+                        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Services Section Tagline Preview */}
+                  <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#0F766E', paddingLeft: '2px' }}>
+                    {bookingPage.heroSubline ? `${bookingPage.heroSubline} ` : ''}All prices in workspace currency.
+                  </div>
+
+                  {/* Exact Bottom Info Banner Preview */}
+                  <div style={{ background: '#EAF5F2', border: '1px solid #CFE7E0', borderRadius: '12px', padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                    {bookingPage.footerTitle && (
+                      <div style={{ fontSize: '15px', fontWeight: 800, color: '#0F172A' }}>
+                        {bookingPage.footerTitle}
+                      </div>
+                    )}
+                    <div style={{ fontSize: '11.5px', color: '#0D4A44', lineHeight: 1.55 }}>
+                      {bookingPage.footerHighlight && (
+                        <div style={{ fontWeight: 600 }}>{bookingPage.footerHighlight}</div>
+                      )}
+                      {bookingPage.footerDescription && (
+                        <div>{bookingPage.footerDescription}</div>
+                      )}
+                    </div>
+                  </div>
+                </div>
                 </div>
               </div>
             </div>
@@ -8198,7 +8818,9 @@ const OurServices = () => {
               borderRadius: '16px',
               padding: '24px',
               width: '100%',
-              maxWidth: '440px',
+              maxWidth: '560px',
+              maxHeight: '85vh',
+              overflowY: 'auto',
               boxShadow: '0 20px 40px rgba(15, 23, 42, 0.2)',
               display: 'flex',
               flexDirection: 'column',
@@ -8208,7 +8830,7 @@ const OurServices = () => {
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#0F172A' }}>
-                Overall Advance Payment
+                Advance Payment Settings
               </h3>
               <button
                 type="button"
@@ -8259,6 +8881,83 @@ const OurServices = () => {
                     onChange={(e) => setSchoolAdvanceValue(e.target.value)}
                     style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
                   />
+                </div>
+              </div>
+            )}
+
+            {(catalogueServices || []).length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', borderTop: '1px solid #E2E8F0', paddingTop: '14px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 800, color: '#0F766E', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Configured Services ({catalogueServices.length})
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '240px', overflowY: 'auto', paddingRight: '2px' }}>
+                  {catalogueServices.map((svc) => {
+                    const st = serviceAdvanceDraft[svc.id] || { enabled: false, type: 'percent', value: '30' };
+                    return (
+                      <div
+                        key={svc.id}
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '8px',
+                          padding: '10px 12px',
+                          borderRadius: '10px',
+                          border: st.enabled ? '1px solid #99F6E4' : '1px solid #E2E8F0',
+                          background: st.enabled ? '#F0FDFA' : '#F8FAFC',
+                        }}
+                      >
+                        <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', cursor: 'pointer' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(st.enabled)}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setServiceAdvanceDraft((prev) => ({
+                                  ...prev,
+                                  [svc.id]: { ...st, enabled: checked },
+                                }));
+                              }}
+                              style={{ width: '15px', height: '15px', accentColor: '#0F766E' }}
+                            />
+                            <span style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A' }}>
+                              {svc.name || svc.title}
+                            </span>
+                          </div>
+                          <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>
+                            {svc.category || svc.type || 'Service'}
+                          </span>
+                        </label>
+                        {st.enabled && (
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                            <select
+                              value={st.type}
+                              onChange={(e) => setServiceAdvanceDraft((prev) => ({
+                                ...prev,
+                                [svc.id]: { ...st, type: e.target.value },
+                              }))}
+                              style={{ padding: '7px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '12.5px', background: '#FFFFFF' }}
+                            >
+                              <option value="percent">% of Total</option>
+                              <option value="fixed">Fixed ₹</option>
+                            </select>
+                            <input
+                              type="number"
+                              min="1"
+                              max={st.type === 'fixed' ? undefined : 99}
+                              value={st.value}
+                              onChange={(e) => setServiceAdvanceDraft((prev) => ({
+                                ...prev,
+                                [svc.id]: { ...st, value: e.target.value },
+                              }))}
+                              placeholder={st.type === 'fixed' ? '500' : '30'}
+                              style={{ padding: '7px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '12.5px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}

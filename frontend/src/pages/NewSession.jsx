@@ -6377,7 +6377,7 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
       )}
 
       {/* Main Form Scrollable Container */}
-      <div className={isModal ? "ns-modal-body-scroll" : ""} style={isModal ? { padding: '16px 24px', overflowY: 'auto', overflowX: 'hidden', flex: 1, maxHeight: 'calc(92vh - 72px)', display: 'flex', flexDirection: 'column', overflowAnchor: 'none' } : { display: 'flex', flexDirection: 'column', flex: 1, overflowAnchor: 'none' }}>
+      <div className={isModal ? "ns-modal-body-scroll" : ""} style={isModal ? { padding: '18px 28px', overflowY: 'auto', overflowX: 'hidden', flex: 1, maxHeight: 'calc(100vh - 72px)', display: 'flex', flexDirection: 'column', overflowAnchor: 'none' } : { display: 'flex', flexDirection: 'column', flex: 1, overflowAnchor: 'none' }}>
 
         {/* ═════════════════════════════════════════════════════════════════ */}
         {/* STEP 1: SESSION SETUP                                           */}
@@ -14149,20 +14149,21 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
 
   if (isModal) {
     return (
-      <div className="ses-modal-overlay" onClick={handleRequestClose} style={{ zIndex: 1100, padding: '20px' }}>
+      <div className="ses-modal-overlay" onClick={handleRequestClose} style={{ zIndex: 1100, padding: 0 }}>
         <div
           className="ses-modal-box ns-modal-container"
           style={{
-            maxWidth: '1240px',
-            width: '96%',
-            maxHeight: '92vh',
+            maxWidth: '100vw',
+            width: '100vw',
+            height: '100vh',
+            maxHeight: '100vh',
             padding: '0',
             display: 'flex',
             flexDirection: 'column',
             overflow: 'hidden',
-            borderRadius: '20px',
+            borderRadius: 0,
             background: '#F8FAFC',
-            boxShadow: '0 25px 60px rgba(0,0,0,0.35)'
+            boxShadow: 'none'
           }}
           onClick={(e) => e.stopPropagation()}
         >

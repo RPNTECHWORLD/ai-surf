@@ -13,7 +13,7 @@ import threading
 # pyrefly: ignore [missing-import]
 from pydantic import BaseModel
 from typing import Optional, List, Union, Any, Dict
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 import json
 import boto3
 from dotenv import load_dotenv
@@ -339,6 +339,7 @@ class School(Base):
     services_json = Column(Text, nullable=True, default="[]")
     certificate_json = Column(Text, nullable=True, default="{}")
     payment_config_json = Column(Text, nullable=True, default="{}")
+    booking_page_json = Column(Text, nullable=True, default="{}")
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
@@ -881,6 +882,16 @@ try:
             db_migrate.rollback()
         try:
             db_migrate.execute(text("ALTER TABLE schools ADD COLUMN payment_config_json TEXT DEFAULT '{}'"))
+            db_migrate.commit()
+        except Exception:
+            db_migrate.rollback()
+        try:
+            db_migrate.execute(text("ALTER TABLE schools ADD COLUMN IF NOT EXISTS booking_page_json TEXT DEFAULT '{}'"))
+            db_migrate.commit()
+        except Exception:
+            db_migrate.rollback()
+        try:
+            db_migrate.execute(text("ALTER TABLE schools ADD COLUMN booking_page_json TEXT DEFAULT '{}'"))
             db_migrate.commit()
         except Exception:
             db_migrate.rollback()
@@ -1739,7 +1750,6 @@ def clean_mock_data_endpoint(db: OrmSession = Depends(get_db)):
 def calculate_age_from_dob(dob_str):
     if not dob_str: return None
     try:
-        from datetime import datetime
         dob = datetime.strptime(dob_str, "%Y-%m-%d")
         today = datetime.today()
         return today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
@@ -3096,7 +3106,7 @@ def auth_signup(data: UserSignup, request: Request, db: OrmSession = Depends(get
                 guests_count=data.guests_count or 0,
                 course_duration=data.course_duration or "3 Days Course",
                 start_date=data.start_date or "",
-                end_date=data.end_date or "",
+                end_date=(lambda sd, dur, ed: ed if ed else ((datetime.strptime(sd[:10], "%Y-%m-%d") + timedelta(days=max(1, next((int(t) for t in str(dur or "3").split() if t.isdigit()), 1)) - 1)).strftime("%Y-%m-%d") if sd and len(sd) >= 10 else ""))(data.start_date, data.course_duration or "3 Days Course", data.end_date or ""),
                 session_time=data.session_time,
                 reminder_preference=data.reminder_preference or "WhatsApp Text",
                 reminder_sent=False,
@@ -3148,7 +3158,6 @@ def auth_signup(data: UserSignup, request: Request, db: OrmSession = Depends(get
         coach_age = getattr(data, 'age', None)
         if coach_dob:
             try:
-                from datetime import datetime
                 b_date = datetime.strptime(coach_dob[:10], '%Y-%m-%d')
                 today = datetime.today()
                 coach_age = today.year - b_date.year - ((today.month, today.day) < (b_date.month, b_date.day))
@@ -8123,6 +8132,7 @@ class SchoolPosterRequest(BaseModel):
     poster_url: Optional[str] = ""
     services: Optional[List[Any]] = None
     certificate: Optional[Dict[str, Any]] = None
+    booking_page: Optional[Dict[str, Any]] = None
 
 def _offload_data_url_to_s3(val: str) -> tuple:
     """If val is a large base64 data:image URL and S3 is configured, upload it to S3 and return (s3_url, True)."""
@@ -8216,12 +8226,20 @@ def get_school_poster(
         except Exception:
             db.rollback()
 
+    booking_page_data = {}
+    if target and getattr(target, 'booking_page_json', None):
+        try:
+            booking_page_data = json.loads(target.booking_page_json) if isinstance(target.booking_page_json, str) else target.booking_page_json
+        except Exception:
+            booking_page_data = {}
+
     return {
         "status": "success",
         "school": target.name if target else (school or ""),
         "poster_url": poster_url or "/surf-milestone-bg.jpg",
         "services": services,
-        "certificate": cert_data if include_certificate else {}
+        "certificate": cert_data if include_certificate else {},
+        "booking_page": booking_page_data if isinstance(booking_page_data, dict) else {}
     }
 
 @app.post("/api/schools/poster")
@@ -8244,6 +8262,8 @@ def update_school_poster(data: SchoolPosterRequest, db: OrmSession = Depends(get
         target.services_json = json.dumps(data.services)
     if data.certificate is not None:
         target.certificate_json = json.dumps(data.certificate)
+    if data.booking_page is not None:
+        target.booking_page_json = json.dumps(data.booking_page)
 
     db.commit()
     db.refresh(target)
@@ -8260,12 +8280,19 @@ def update_school_poster(data: SchoolPosterRequest, db: OrmSession = Depends(get
     except Exception:
         pass
 
+    booking_page_data = {}
+    try:
+        booking_page_data = json.loads(getattr(target, "booking_page_json", None) or "{}")
+    except Exception:
+        pass
+
     return {
         "status": "success",
         "school": target.name,
         "poster_url": target.poster_url or "",
         "services": services_list,
-        "certificate": cert_data
+        "certificate": cert_data,
+        "booking_page": booking_page_data if isinstance(booking_page_data, dict) else {}
     }
 
 def ensure_certificate_column(db: OrmSession):
@@ -9449,6 +9476,7 @@ def _resolve_active_gateway_mode(cfg: Dict[str, Any]) -> Dict[str, Any]:
     upi_qr_url = (cfg.get("upi_qr_url") or "").strip()
     upi_enabled = cfg.get("upi_enabled", True)
     upi_ready = bool((upi_id or upi_qr_url) and upi_enabled)
+    cash_ready = bool(cfg.get("cash_enabled", False))
 
     pref = (cfg.get("preferred_gateway") or "auto").strip().lower()
     if pref == "instamojo" and imojo_ready:
@@ -9461,6 +9489,8 @@ def _resolve_active_gateway_mode(cfg: Dict[str, Any]) -> Dict[str, Any]:
         mode = "instamojo"
     elif upi_ready:
         mode = "upi_manual"
+    elif cash_ready:
+        mode = "cash"
     else:
         mode = "none"
 

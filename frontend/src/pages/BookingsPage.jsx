@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import Sidebar from '../components/Sidebar';
+import { formatBookingDateIST, formatBookingTimeIST, parseBookingAdvanceInfo } from '../utils/bookingFormat';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -399,15 +400,10 @@ export default function BookingsPage() {
             const processingFee = Number((totalPaid * 0.03).toFixed(2));
             const netIncome = Math.max(0, totalPaid - refundedAmount - processingFee);
             const checkedCount = bookingItems.filter((i) => i.checkedIn).length;
-            const createdDate = activeBooking.createdAt
-              ? new Date(activeBooking.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
-              : 'Today';
-            const createdTime = activeBooking.createdAt
-              ? new Date(activeBooking.createdAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
-              : '10:00';
-            const createdShort = activeBooking.createdAt
-              ? new Date(activeBooking.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
-              : 'Today';
+            const advInfo = parseBookingAdvanceInfo(activeBooking.notes);
+            const createdDate = formatBookingDateIST(activeBooking.createdAt, true) || 'Today';
+            const createdTime = formatBookingTimeIST(activeBooking.createdAt) || '10:00 AM';
+            const createdShort = formatBookingDateIST(activeBooking.createdAt, false) || 'Today';
 
             const defaultActivity = [
               `${createdShort} · ${createdTime}  Payment of ₹${totalPaid.toFixed(2)} succeeded`,
@@ -571,6 +567,17 @@ export default function BookingsPage() {
                         <strong>₹{netIncome.toFixed(2)}</strong>
                       </div>
                       <div style={{ fontSize: '12px', color: '#CBD5E1', lineHeight: 1.5, paddingTop: '4px' }}>
+                        <div style={{ marginBottom: '4px' }}>
+                          {advInfo.balanceDue > 0 ? (
+                            <span style={{ display: 'inline-block', padding: '2px 8px', borderRadius: '999px', background: '#FEF3C7', color: '#92400E', fontSize: '11px', fontWeight: 800 }}>
+                              Advance Paid · Balance Due ₹{advInfo.balanceDue.toFixed(2)}
+                            </span>
+                          ) : (
+                            <span style={{ display: 'inline-block', padding: '2px 8px', borderRadius: '999px', background: '#ECFDF5', color: '#047857', fontSize: '11px', fontWeight: 800 }}>
+                              {advInfo.isBalanceSettled ? 'Full Payment (Balance Paid)' : 'Full Payment'}
+                            </span>
+                          )}
+                        </div>
                         <div>
                           {activeBooking.paymentMethod || 'Card'}
                           {activeBooking.cardLast4 ? ` ending ${activeBooking.cardLast4}` : ''} · Payment {activeBooking.ref}
@@ -881,7 +888,19 @@ export default function BookingsPage() {
                               <div style={{ fontSize: '12px', color: '#64748B' }}>{b.timeSlot || 'Scheduled'}</div>
                             </td>
                             <td style={{ padding: '15px 20px', fontWeight: 800, fontSize: '14.5px', color: '#0F172A' }}>
-                              ₹{Number(b.total || 0).toFixed(2)}
+                              <div>₹{Number(b.total || 0).toFixed(2)}</div>
+                              {(() => {
+                                const adv = parseBookingAdvanceInfo(b.notes);
+                                return adv.balanceDue > 0 ? (
+                                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#B45309', marginTop: '2px' }}>
+                                    Advance · Due ₹{adv.balanceDue.toFixed(2)}
+                                  </div>
+                                ) : (
+                                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#059669', marginTop: '2px' }}>
+                                    {adv.isBalanceSettled ? 'Full (Balance Paid)' : 'Full Payment'}
+                                  </div>
+                                );
+                              })()}
                             </td>
                             <td style={{ padding: '15px 20px' }}>
                               <span style={{
