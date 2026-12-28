@@ -2020,6 +2020,7 @@ const Sessions = () => {
 
   // Open Edit Session — launches the full Schedule Session wizard pre-filled with existing data
   const handleOpenEditSession = (hubSession) => {
+    setSelectedHubSession(null);
     setEditSessionData(hubSession);
   };
 
@@ -2733,19 +2734,20 @@ const Sessions = () => {
 
       const datePart = (session.date || '').trim();
       const timePart = (session.time || '').trim();
+      const startTimeKey = (timePart.split('-')[0] || timePart).trim().toLowerCase().replace(/^0/, '');
       const instPart = (session.instructor || '').trim();
       const isSlotConfirmed = explicitGrp === 'Slot Confirmed' || (session.notes && session.notes.includes('Slot Confirmed'));
 
       if (explicitGrp && !isSlotConfirmed) {
-        key = `EXPLICIT__${explicitGrp}__${datePart}__${timePart}`;
+        key = `EXPLICIT__${explicitGrp.toLowerCase()}__${datePart}__${startTimeKey}`;
         groupTitle = explicitGrp;
         isExplicit = true;
       } else if (isSlotConfirmed) {
-        key = `SLOT_CONFIRMED__${datePart}__${timePart}`;
+        key = `SLOT_CONFIRMED__${datePart}__${startTimeKey}`;
         groupTitle = `${timePart || 'Session'} Slot Pool`;
         isExplicit = false;
       } else {
-        key = `AUTO__${datePart}__${timePart}__${instPart}`;
+        key = `AUTO__${datePart}__${startTimeKey}__${instPart}`;
         groupTitle = `${timePart || 'Session'} Group`;
         isExplicit = false;
       }
@@ -2767,13 +2769,46 @@ const Sessions = () => {
           sessions: []
         });
       }
-      buckets.get(key).sessions.push(session);
+      const bkt = buckets.get(key);
+      if (session.time && session.time.includes('-') && (!bkt.time || !bkt.time.includes('-'))) {
+        bkt.time = session.time;
+        if (isSlotConfirmed) bkt.groupName = `${session.time} Slot Pool`;
+      }
+      bkt.sessions.push(session);
     });
 
     const groups = [];
     const ungrouped = [];
 
     buckets.forEach(bucket => {
+      // Deduplicate duplicate student/guest rows in the same group so counts match displayed students
+      bucket.rawSessions = [...bucket.sessions];
+      const seenStudentIds = new Set();
+      const seenGuestKeys = new Set();
+      bucket.sessions = bucket.sessions.filter(s => {
+        const isGuestRow = Boolean(s.is_guest || (s.guest_name && s.guest_name.trim()));
+        if (isGuestRow) {
+          const rawG = (s.guest_name || '').trim().toLowerCase();
+          if (rawG) {
+            const gKey = `guest_${s.student_id || '0'}_${rawG}`;
+            if (seenGuestKeys.has(gKey)) return false;
+            seenGuestKeys.add(gKey);
+          }
+          return true;
+        }
+        if (s.student_id != null) {
+          const idKey = String(s.student_id);
+          if (seenStudentIds.has(idKey)) return false;
+          seenStudentIds.add(idKey);
+          return true;
+        }
+        const nameKey = (s.student || '').trim().toLowerCase();
+        if (nameKey) {
+          if (seenStudentIds.has(`name_${nameKey}`)) return false;
+          seenStudentIds.add(`name_${nameKey}`);
+        }
+        return true;
+      });
       // Sort students inside each group alphabetically by student name
       bucket.sessions.sort((s1, s2) => (s1.student || '').localeCompare(s2.student || ''));
       // Combine all coaches from sessions and notes in bucket
@@ -2875,9 +2910,17 @@ const Sessions = () => {
   };
 
   // Group filtered sessions into parent Group objects and ungrouped sessions
+  // When searching by student/coach/etc., preserve the full group roster so the group doesn't shrink to only the matched student
   const groupedData = useMemo(() => {
-    return buildSessionGrouping(filteredSessions);
-  }, [filteredSessions]);
+    const filteredGrouped = buildSessionGrouping(filteredSessions);
+    if (!searchQuery.trim()) return filteredGrouped;
+    const fullGrouped = buildSessionGrouping(roleScopedSessions);
+    const fullGroupMap = new Map(fullGrouped.groups.map(g => [g.key, g]));
+    return {
+      groups: filteredGrouped.groups.map(g => fullGroupMap.get(g.key) || g),
+      ungrouped: filteredGrouped.ungrouped
+    };
+  }, [filteredSessions, roleScopedSessions, searchQuery]);
 
   // Extract unique group names (group_name field OR parsed from notes for legacy sessions)
   const availableGroups = useMemo(() => {
@@ -8220,6 +8263,15 @@ const Sessions = () => {
                                   const isPresent = currentAtt === 'Present';
                                   const isAbsent = currentAtt === 'Absent';
                                   const isLoadingThis = Boolean(sess.id && attendanceLoadingIds[sess.id]);
+                                  const prevGuestRows = grp.sessions
+                                    .slice(0, sIdx)
+                                    .filter(prevS =>
+                                      Boolean(prevS.is_guest || (prevS.guest_name && prevS.guest_name.trim())) &&
+                                      ((sess.student_id != null && prevS.student_id != null && String(prevS.student_id) === String(sess.student_id)) ||
+                                        ((prevS.student || '').trim().toLowerCase() === (sess.student || '').trim().toLowerCase()))
+                                    );
+                                  const prevUsedGuestNames = prevGuestRows.map(prevS => (prevS.guest_name || '').trim()).filter(Boolean);
+                                  const { displayName } = resolveStudentAndGuestDisplay(sess, allStudentsList, prevGuestRows.length, prevUsedGuestNames);
 
                                   return (
                                     <div
@@ -8238,11 +8290,11 @@ const Sessions = () => {
                                       }}
                                     >
                                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
-                                        <UserAvatar src={sess.image || ''} name={sess.student} size={28} />
+                                        <UserAvatar src={sess.image || ''} name={displayName} size={28} />
                                         <div style={{ minWidth: 0, flex: 1 }}>
                                           <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
                                             <span style={{ fontWeight: 700, color: '#0F172A', fontSize: '13px' }}>
-                                              {sess.guest_name ? sess.guest_name : sess.student}
+                                              {displayName}
                                             </span>
                                             {(() => {
                                               const studentDay = getStudentSessionDay(sess, targetISO);

@@ -1034,6 +1034,22 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
   const [activeDropGroupId, setActiveDropGroupId] = useState(() => initialDraft?.activeDropGroupId || null);
   const [dragOverGroupId, setDragOverGroupId] = useState(null);
   const [draggingType, setDraggingType] = useState(null);
+  // Step 3 Responsive Tabs & 5 Standalone Dialog States (Figma Handoff)
+  const [step3MobileTab, setStep3MobileTab] = useState('students');
+  const [step3SelectedCoachId, setStep3SelectedCoachId] = useState(null);
+  const [showAddToGroupModal, setShowAddToGroupModal] = useState(false);
+  const [addToGroupTargetId, setAddToGroupTargetId] = useState(null);
+  const [showChangeSlotGroupModal, setShowChangeSlotGroupModal] = useState(false);
+  const [changeSlotTargetId, setChangeSlotTargetId] = useState(null);
+  const [changeSlotTargetGroupId, setChangeSlotTargetGroupId] = useState(null);
+  const [studentPickerGroupId, setStudentPickerGroupId] = useState(null);
+  const [studentPickerCheckedIds, setStudentPickerCheckedIds] = useState([]);
+  const [instructorPickerGroupId, setInstructorPickerGroupId] = useState(null);
+  const [instructorPickerSelectedId, setInstructorPickerSelectedId] = useState(null);
+  const [instructorPickerGender, setInstructorPickerGender] = useState('All');
+  const [instructorPickerSearch, setInstructorPickerSearch] = useState('');
+  const [showAssignCoachToGroupModal, setShowAssignCoachToGroupModal] = useState(false);
+  const [assignCoachTargetGroupId, setAssignCoachTargetGroupId] = useState(null);
   const [isPublishing, setIsPublishing] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [publishedStats, setPublishedStats] = useState({ sessionsCount: 1, slotsCount: 1 });
@@ -2845,7 +2861,8 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
       });
 
       const slotId = matchedSlot ? matchedSlot.id : (sess.slot_id || slots[0]?.id || 1);
-      const key = `${slotId}__${sessTime || 'default'}__${groupName}`;
+      const normStartTime = (sessTime.split('-')[0] || sessTime).trim().toLowerCase().replace(/^0/, '');
+      const key = `${slotId}__${normStartTime || 'default'}__${groupName.toLowerCase()}`;
 
       if (!groupsMap.has(key)) {
         groupsMap.set(key, {
@@ -2865,6 +2882,9 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
       }
 
       const grpObj = groupsMap.get(key);
+      if (sess.time && sess.time.includes('-') && (!grpObj.time || !grpObj.time.includes('-'))) {
+        grpObj.time = sess.time;
+      }
       if (sess.id && !grpObj.existingSessionIds.includes(sess.id)) {
         grpObj.existingSessionIds.push(sess.id);
       }
@@ -2985,7 +3005,22 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
       }
     });
 
-    return sortGroupsInOrder(Array.from(groupsMap.values()));
+    const sorted = sortGroupsInOrder(Array.from(groupsMap.values()));
+    const usedNamesBySlot = {};
+    return sorted.map((g) => {
+      const sKey = String(g.slotId || slots[0]?.id || 'default');
+      if (!usedNamesBySlot[sKey]) usedNamesBySlot[sKey] = new Set();
+      let candidate = (g.name || 'Group A').trim();
+      if (usedNamesBySlot[sKey].has(candidate.toLowerCase())) {
+        let code = 65;
+        while (usedNamesBySlot[sKey].has(`group ${String.fromCharCode(code).toLowerCase()}`) && code < 90) {
+          code++;
+        }
+        candidate = `Group ${String.fromCharCode(code)}`;
+      }
+      usedNamesBySlot[sKey].add(candidate.toLowerCase());
+      return { ...g, name: candidate };
+    });
   }, [existingDbDateSessions, slots, allPoolStudents, dbInstructors]);
 
   // Check if session date already has published sessions in DB
@@ -4525,6 +4560,168 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
     }, 100);
   };
 
+  // ─── Figma Handoff Dialog Helpers (Add to Group, Change Slot & Group, Pickers, Assign Coach) ───
+  const createEmptyGroupInSlot = (targetSlotId, initialStudentIds = []) => {
+    const slotGroups = trainingGroups.filter(
+      g => String(g.slotId || slots[0]?.id) === String(targetSlotId)
+    );
+    const usedLetters = new Set();
+    slotGroups.forEach(g => {
+      const match = (g.name || '').match(/Group\s+([A-Za-z])/i);
+      if (match) usedLetters.add(match[1].toUpperCase());
+    });
+    let charCode = 65;
+    while (usedLetters.has(String.fromCharCode(charCode))) charCode++;
+    const newGroupLetter = String.fromCharCode(charCode);
+    const matchedSlot = slots.find(s => String(s.id) === String(targetSlotId)) || slots[0];
+    const newGroup = {
+      id: `group-${targetSlotId}-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      name: `Group ${newGroupLetter}`,
+      day: `Day ${slotGroups.length + 1}`,
+      level: 'General',
+      slotId: targetSlotId,
+      time: matchedSlot ? (matchedSlot.time || matchedSlot.startTime || '') : '',
+      startTime: matchedSlot ? (matchedSlot.startTime || (matchedSlot.time ? matchedSlot.time.split(' - ')[0] : '')) : '',
+      studentIds: deduplicateStudentIds(initialStudentIds),
+      assignedInstructorId: (isIndividualCoach && currentIndividualCoach?.id) ? currentIndividualCoach.id : null,
+      assignedInstructorIds: (isIndividualCoach && currentIndividualCoach?.id) ? [currentIndividualCoach.id] : [],
+    };
+    setTrainingGroups(prev => {
+      const idSet = new Set(initialStudentIds.map(String));
+      const cleaned = idSet.size > 0
+        ? prev.map(g => ({ ...g, studentIds: (g.studentIds || []).filter(id => !idSet.has(String(id))) }))
+        : prev;
+      return reindexGroups([...cleaned, newGroup]);
+    });
+    setActiveDropGroupId(newGroup.id);
+    userClearedGroupsRef.current = false;
+    return newGroup.id;
+  };
+
+  const openAddToGroupModal = () => {
+    if (step3CheckedStudentIds.length === 0) return;
+    const currentSlotGroups = displayedTrainingGroups;
+    const preselect = currentSlotGroups.find(g => String(g.id) === String(activeDropGroupId))?.id
+      || currentSlotGroups[0]?.id
+      || null;
+    setAddToGroupTargetId(preselect);
+    setShowAddToGroupModal(true);
+  };
+
+  const confirmAddToGroup = () => {
+    if (!addToGroupTargetId || step3CheckedStudentIds.length === 0) return;
+    const idsToAdd = deduplicateStudentIds(step3CheckedStudentIds);
+    const idSet = new Set(idsToAdd.map(String));
+    setTrainingGroups(prev => prev.map(g => {
+      const filtered = (g.studentIds || []).filter(id => !idSet.has(String(id)));
+      if (String(g.id) === String(addToGroupTargetId)) {
+        return { ...g, studentIds: deduplicateStudentIds([...filtered, ...idsToAdd]) };
+      }
+      return { ...g, studentIds: filtered };
+    }));
+    setActiveDropGroupId(addToGroupTargetId);
+    setStep3CheckedStudentIds([]);
+    setShowAddToGroupModal(false);
+  };
+
+  const openChangeSlotGroupModal = () => {
+    if (step3CheckedStudentIds.length === 0) return;
+    const currentSlotId = step3SlotFilter !== 'ALL' ? step3SlotFilter : (selectedSlotId || slots[0]?.id);
+    const otherSlot = activeSlotsForDay.find(s => String(s.id) !== String(currentSlotId)) || activeSlotsForDay[0] || slots[0];
+    setChangeSlotTargetId(otherSlot?.id || null);
+    setChangeSlotTargetGroupId(null);
+    setShowChangeSlotGroupModal(true);
+  };
+
+  const confirmChangeSlotAndGroup = () => {
+    if (!changeSlotTargetId || step3CheckedStudentIds.length === 0) return;
+    const idsToMove = deduplicateStudentIds(step3CheckedStudentIds);
+    const idSet = new Set(idsToMove.map(String));
+    const sourceSlotId = step3SlotFilter !== 'ALL' ? step3SlotFilter : (selectedSlotId || slots[0]?.id);
+
+    setSlotStudentMap(prevMap => {
+      const nextMap = { ...prevMap };
+      if (sourceSlotId !== undefined && sourceSlotId !== null) {
+        nextMap[sourceSlotId] = (nextMap[sourceSlotId] || []).filter(id => !idSet.has(String(id)));
+        nextMap[String(sourceSlotId)] = (nextMap[String(sourceSlotId)] || []).filter(id => !idSet.has(String(id)));
+      }
+      const existingDest = Array.isArray(nextMap[changeSlotTargetId]) ? nextMap[changeSlotTargetId] : [];
+      const mergedDest = [...existingDest];
+      idsToMove.forEach(id => {
+        if (!mergedDest.some(x => String(x) === String(id))) mergedDest.push(id);
+      });
+      nextMap[changeSlotTargetId] = mergedDest;
+      return nextMap;
+    });
+
+    setTrainingGroups(prev => prev.map(g => {
+      const filtered = (g.studentIds || []).filter(id => !idSet.has(String(id)));
+      if (changeSlotTargetGroupId && String(g.id) === String(changeSlotTargetGroupId)) {
+        return { ...g, studentIds: deduplicateStudentIds([...filtered, ...idsToMove]) };
+      }
+      return { ...g, studentIds: filtered };
+    }));
+
+    setStep3CheckedStudentIds([]);
+    if (changeSlotTargetGroupId) setActiveDropGroupId(changeSlotTargetGroupId);
+    setShowChangeSlotGroupModal(false);
+  };
+
+  const openStudentPickerForGroup = (grpId) => {
+    setStudentPickerGroupId(grpId);
+    setStudentPickerCheckedIds([]);
+  };
+
+  const confirmStudentPickerForGroup = () => {
+    if (!studentPickerGroupId || studentPickerCheckedIds.length === 0) return;
+    const idsToAdd = deduplicateStudentIds(studentPickerCheckedIds);
+    const idSet = new Set(idsToAdd.map(String));
+    setTrainingGroups(prev => prev.map(g => {
+      const filtered = (g.studentIds || []).filter(id => !idSet.has(String(id)));
+      if (String(g.id) === String(studentPickerGroupId)) {
+        return { ...g, studentIds: deduplicateStudentIds([...filtered, ...idsToAdd]) };
+      }
+      return { ...g, studentIds: filtered };
+    }));
+    setActiveDropGroupId(studentPickerGroupId);
+    setStudentPickerGroupId(null);
+    setStudentPickerCheckedIds([]);
+  };
+
+  const openInstructorPickerForGroup = (grpId) => {
+    const grp = trainingGroups.find(g => String(g.id) === String(grpId));
+    const currentCoachId = grp?.assignedInstructorIds?.[0] || grp?.assignedInstructorId || null;
+    setInstructorPickerGroupId(grpId);
+    setInstructorPickerSelectedId(currentCoachId);
+    setInstructorPickerGender('All');
+    setInstructorPickerSearch('');
+  };
+
+  const confirmInstructorPickerForGroup = () => {
+    if (!instructorPickerGroupId || !instructorPickerSelectedId) return;
+    assignInstructorToGroup(instructorPickerGroupId, instructorPickerSelectedId);
+    setInstructorPickerGroupId(null);
+    setInstructorPickerSelectedId(null);
+  };
+
+  const openAssignCoachToGroupModal = (coachId) => {
+    if (!coachId) return;
+    setStep3SelectedCoachId(coachId);
+    const needsCoachGrp = displayedTrainingGroups.find(g => {
+      const ids = g.assignedInstructorIds || (g.assignedInstructorId ? [g.assignedInstructorId] : []);
+      return ids.length === 0;
+    });
+    const preselect = needsCoachGrp?.id || activeDropGroupId || displayedTrainingGroups[0]?.id || null;
+    setAssignCoachTargetGroupId(preselect);
+    setShowAssignCoachToGroupModal(true);
+  };
+
+  const confirmAssignCoachToGroup = () => {
+    if (!assignCoachTargetGroupId || !step3SelectedCoachId) return;
+    assignInstructorToGroup(assignCoachTargetGroupId, step3SelectedCoachId);
+    setShowAssignCoachToGroupModal(false);
+  };
+
   // Auto-assign individual coach to any created or unassigned training groups
   useEffect(() => {
     if (isIndividualCoach && currentIndividualCoach?.id && trainingGroups.length > 0) {
@@ -4710,18 +4907,19 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
 
     // Find the slot time string for the target group
     const targetSlot = slots.find(s => String(s.id) === String(effectiveSlotId)) || slots[0];
-    const targetTime = (targetSlot?.startTime || targetSlot?.time || '').trim().toLowerCase();
-    if (!targetTime) return null;
+    const targetTime = (targetSlot?.startTime || targetSlot?.time || '').split('-')[0].trim().toLowerCase().replace(/^0/, '');
 
     // Check all other groups
     for (const otherGroup of trainingGroups) {
       if (otherGroup.id === targetGroupId) continue;
 
       const otherSlot = slots.find(s => String(s.id) === String(otherGroup.slotId)) || slots[0];
-      const otherTime = (otherSlot?.startTime || otherSlot?.time || '').trim().toLowerCase();
+      const otherTime = (otherSlot?.startTime || otherSlot?.time || otherGroup.startTime || otherGroup.time || '').split('-')[0].trim().toLowerCase().replace(/^0/, '');
 
-      // If other group runs at the same time slot
-      if (otherTime && otherTime === targetTime) {
+      // If other group runs at the same time slot (match by slotId OR normalized start time)
+      const sameSlot = (effectiveSlotId != null && otherGroup.slotId != null && String(effectiveSlotId) === String(otherGroup.slotId))
+        || (targetTime && otherTime && otherTime === targetTime);
+      if (sameSlot) {
         const otherCoachIds = otherGroup.assignedInstructorIds || (otherGroup.assignedInstructorId ? [otherGroup.assignedInstructorId] : []);
         if (otherCoachIds.map(String).includes(String(instructorId))) {
           return {
@@ -5512,10 +5710,11 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
   // Drag and Drop Handler on Group Cards
   const handleDropOnGroup = (e, targetGroupId) => {
     e.preventDefault();
+    e.stopPropagation();
     setDragOverGroupId(null);
     setDraggingType(null);
     try {
-      const raw = e.dataTransfer.getData('application/json');
+      const raw = e.dataTransfer.getData('application/json') || e.dataTransfer.getData('text/plain');
       if (!raw) return;
       const data = JSON.parse(raw);
       if (data.type === 'instructor') {
@@ -5543,9 +5742,10 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
   // Drag and Drop Handler to Unassign Students back to Column 1
   const handleDropOnColumn1 = (e) => {
     e.preventDefault();
+    e.stopPropagation();
     setDraggingType(null);
     try {
-      const raw = e.dataTransfer.getData('application/json');
+      const raw = e.dataTransfer.getData('application/json') || e.dataTransfer.getData('text/plain');
       if (!raw) return;
       const data = JSON.parse(raw);
       if (data.type === 'student' && data.fromGroupId) {
@@ -5710,8 +5910,18 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
         const assignedCoachObjs = allInstructors.filter(i => coachIds.map(String).includes(String(i.id)));
         const assignedCoachObj = allInstructors.find(i => String(i.id) === String(assignedCoachId));
         const coachName = assignedCoachObj?.name || 'Instructor';
-        const assignedInstNames = assignedCoachObjs.length > 0
-          ? assignedCoachObjs.map(i => i.name).join(', ')
+        const uniqueCoachNames = [];
+        const seenCoachNameSet = new Set();
+        assignedCoachObjs.forEach(i => {
+          const n = (i.name || '').trim();
+          const low = n.toLowerCase();
+          if (n && !seenCoachNameSet.has(low)) {
+            seenCoachNameSet.add(low);
+            uniqueCoachNames.push(n);
+          }
+        });
+        const assignedInstNames = uniqueCoachNames.length > 0
+          ? uniqueCoachNames.join(', ')
           : coachName;
 
         const grpSlot = slots.find(s => String(s.id) === String(grp.slotId)) || selectedSlot;
@@ -6528,15 +6738,15 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                     </div>
                   </div>
                 </div>
-                <div className="ns-pool-footer" style={{ marginTop: '16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', fontSize: '13px' }}>
-                    <span style={{ color: '#64748B' }}>Total Students: <strong style={{ color: '#0F172A', fontWeight: 800 }}>{allPoolStudents.length}</strong></span>
+                <div className="ns-pool-footer" style={{ marginTop: '12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '7px', flexWrap: 'wrap', fontSize: '11.5px' }}>
+                    <span style={{ color: '#64748B', whiteSpace: 'nowrap' }}>Total: <strong style={{ color: '#0F172A', fontWeight: 800 }}>{allPoolStudents.length}</strong></span>
                     <span style={{ color: '#CBD5E1' }}>•</span>
-                    <span style={{ color: '#0284C7' }}>Selected: <strong style={{ fontWeight: 800 }}>{allSelectedStudentIds.length}</strong></span>
+                    <span style={{ color: '#0284C7', whiteSpace: 'nowrap' }}>Selected: <strong style={{ fontWeight: 800 }}>{allSelectedStudentIds.length}</strong></span>
                     <span style={{ color: '#CBD5E1' }}>•</span>
-                    <span style={{ color: '#64748B' }}>Not Selected: <strong style={{ fontWeight: 800 }}>{Math.max(0, allPoolStudents.length - allSelectedStudentIds.length)}</strong></span>
+                    <span style={{ color: '#64748B', whiteSpace: 'nowrap' }}>Unselected: <strong style={{ fontWeight: 800 }}>{Math.max(0, allPoolStudents.length - allSelectedStudentIds.length)}</strong></span>
                   </div>
-                  <span className="ns-pool-space" style={{ fontSize: '12px', fontWeight: 600 }}>Capacity: {capacity || 30}</span>
+                  <span className="ns-pool-space" style={{ fontSize: '11px', fontWeight: 700, color: '#475569', background: '#F1F5F9', padding: '2px 8px', borderRadius: '6px', whiteSpace: 'nowrap' }}>Capacity: {capacity || 30}</span>
                 </div>
               </div>
 
@@ -6940,7 +7150,28 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                 <span className="ns-filter-label" style={{ fontWeight: 700, color: '#0F172A', display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <span>⏰</span> Select Time Slot:
                 </span>
-                <div className="ns-slot-pills-wrap">
+                <select
+                  className="ns-slot-mobile-select ns-show-mobile"
+                  value={String(selectedSlotId || activeSlotsForDay[0]?.id || '')}
+                  onChange={(e) => {
+                    const idx = activeSlotsForDay.findIndex(sl => String(sl.id) === e.target.value);
+                    const matched = activeSlotsForDay[idx];
+                    if (matched) {
+                      setSelectedSlotId(matched.id);
+                      setSelectedSlotStep2(idx + 1);
+                    }
+                  }}
+                >
+                  {activeSlotsForDay.map((s, idx) => {
+                    const count = getSlotTotalStudentCount(s);
+                    return (
+                      <option key={s.id} value={String(s.id)}>
+                        {idx + 1}. {s.startTime || s.time || `Slot ${idx + 1}`} ({count} {count === 1 ? 'Student' : 'Students'})
+                      </option>
+                    );
+                  })}
+                </select>
+                <div className="ns-slot-pills-wrap ns-hide-mobile">
                   {activeSlotsForDay.map((s, idx) => {
                     const isSelected = String(selectedSlotId) === String(s.id);
                     const theme = getSlotThemeForSlot(s.id);
@@ -8456,10 +8687,13 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
           <div className="ns-step-content ns-step3-wrap">
             {/* Selected Session Info Banner - Compact */}
             <div className="ns-selected-banner" style={{ padding: '6px 14px', borderRadius: '8px', fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span className="ns-banner-icon">📅</span>
-                <span className="ns-banner-text">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
+                <span className="ns-banner-icon" style={{ flexShrink: 0 }}>📅</span>
+                <span className="ns-banner-text ns-hide-mobile">
                   Selected Session: <strong>{formattedSessionDate}</strong> | Active Filter: <strong>{slots.find(s => s.id === step3SlotFilter)?.startTime || slots.find(s => s.id === step3SlotFilter)?.time || 'Selected Slot'}</strong>
+                </span>
+                <span className="ns-banner-text ns-show-mobile">
+                  <strong>{formattedSessionDate}</strong> · <strong>{slots.find(s => s.id === step3SlotFilter)?.startTime || slots.find(s => s.id === step3SlotFilter)?.time || 'Selected Slot'}</strong>
                 </span>
               </div>
               {isAllDisplayedGroupsPublished && (
@@ -8494,7 +8728,8 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
               </div>
               <div className="ns-stat-card">
                 <h2 className="ns-sc-value">{groupRatioStats.ratioDisplay}</h2>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+                <span className="ns-sc-label ns-show-mobile">Ratio</span>
+                <div className="ns-hide-mobile" style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
                   <span className="ns-sc-label" style={{ fontWeight: 700, color: '#0F172A', lineHeight: 1.2 }}>
                     {groupRatioStats.coachCount > 0
                       ? `${groupRatioStats.coachCount} Coach : ~${groupRatioStats.studentCount} ${groupRatioStats.studentCount === 1 ? 'Student' : 'Students'}`
@@ -8513,7 +8748,29 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                 <span className="ns-filter-label" style={{ fontWeight: 700, color: '#0F172A', display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <span>⏰</span> Select Time Slot:
                 </span>
-                <div className="ns-slot-pills-wrap">
+                <select
+                  className="ns-slot-mobile-select ns-show-mobile"
+                  value={String(step3SlotFilter || activeSlotsForDay[0]?.id || '')}
+                  onChange={(e) => {
+                    const matched = activeSlotsForDay.find(sl => String(sl.id) === e.target.value);
+                    if (matched) {
+                      setStep3SlotFilter(matched.id);
+                      setSelectedSlotId(matched.id);
+                      const groupsInNewSlot = trainingGroups.filter(g => String(g.slotId || slots[0]?.id) === String(matched.id));
+                      setActiveDropGroupId(groupsInNewSlot.length > 0 ? groupsInNewSlot[0].id : null);
+                    }
+                  }}
+                >
+                  {activeSlotsForDay.map((s, idx) => {
+                    const count = getSlotTotalStudentCount(s);
+                    return (
+                      <option key={s.id} value={String(s.id)}>
+                        {idx + 1}. {s.startTime || s.time || `Slot ${idx + 1}`} ({count} {count === 1 ? 'Student' : 'Students'})
+                      </option>
+                    );
+                  })}
+                </select>
+                <div className="ns-slot-pills-wrap ns-hide-mobile">
                   {/* Individual Active Slots */}
                   {activeSlotsForDay.map((s, idx) => {
                     const isSelected = String(step3SlotFilter) === String(s.id);
@@ -8582,8 +8839,28 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
               </div>
             </div>
 
+            {/* Mobile Tab Switcher (Students | Groups | Instructors) */}
+            <div className="ns-step3-mobile-tabs" role="tablist" aria-label="Instructor Groups Manager Tabs">
+              {[
+                { key: 'students', label: 'Students' },
+                { key: 'groups', label: 'Groups' },
+                ...(!isIndividualCoach ? [{ key: 'instructors', label: 'Instructors' }] : []),
+              ].map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={step3MobileTab === t.key}
+                  className={`ns-step3-mobile-tab-btn ${step3MobileTab === t.key ? 'active' : ''}`}
+                  onClick={() => setStep3MobileTab(t.key)}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
             {/* 3-Column Workspace */}
-            <div className="ns-step3-workspace">
+            <div className="ns-step3-workspace" data-active-tab={step3MobileTab}>
               {/* Column 1: Students List (Draggable Source + Dropzone to unassign) */}
               <div
                 className="ns-ws-col ns-ws-col-students"
@@ -8813,8 +9090,10 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                 </div>
 
                 {/* Helper Tip */}
-                <div style={{ fontSize: '11px', color: '#64748B', display: 'flex', alignItems: 'center', gap: '4px', background: '#F8FAFC', padding: '6px 10px', borderRadius: '6px' }}>
-                  <span>💡</span> Drag students directly into Group Cards on the right.
+                <div className="ns-ws-hint-box" style={{ fontSize: '11px', color: '#64748B', display: 'flex', alignItems: 'center', gap: '4px', background: '#F8FAFC', padding: '6px 10px', borderRadius: '6px' }}>
+                  <span>💡</span>
+                  <span className="ns-hide-mobile">Drag students directly into Group Cards on the right.</span>
+                  <span className="ns-show-mobile">Tap students to select, then use Change Slot or Add to Group below.</span>
                 </div>
 
                 {/* Students Checklist */}
@@ -8866,9 +9145,9 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                           key={student.id}
                           className={`ns-ws-student-item ${isChecked ? 'active' : ''} ${student.isGuest ? 'ns-ws-guest-item' : ''}`}
                           style={student.isGuest ? {
-                            marginLeft: '16px',
-                            minWidth: 'calc(100% - 16px)',
-                            width: 'max-content',
+                            marginLeft: '12px',
+                            width: 'calc(100% - 12px)',
+                            maxWidth: 'calc(100% - 12px)',
                             boxSizing: 'border-box',
                             background: isChecked ? '#E0F2FE' : '#F0F9FF',
                             borderTop: isChecked ? '1.5px solid #0284C7' : '1.5px solid #BAE6FD',
@@ -9168,28 +9447,50 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                   )}
                 </div>
 
-                <div className="ns-ws-col-footer">
-                  <span className="ns-selected-count">
-                    <strong>{step3CheckedStudentIds.length}</strong> Selected
-                  </span>
+                <div className="ns-ws-col-footer" style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                   <button
                     type="button"
-                    className="ns-create-grp-btn"
-                    onClick={handleCreateGroup}
-                    title={step3CheckedStudentIds.length > 0 ? `Create group with ${step3CheckedStudentIds.length} selected student(s)` : "Create a new group card"}
+                    disabled={step3CheckedStudentIds.length === 0}
+                    onClick={openChangeSlotGroupModal}
+                    style={{
+                      flex: '1 1 0',
+                      minWidth: 0,
+                      padding: '8px 8px',
+                      borderRadius: '8px',
+                      border: '1.5px solid #CBD5E1',
+                      background: '#FFFFFF',
+                      color: step3CheckedStudentIds.length > 0 ? '#0F172A' : '#94A3B8',
+                      fontSize: '11.5px',
+                      fontWeight: 700,
+                      cursor: step3CheckedStudentIds.length > 0 ? 'pointer' : 'not-allowed',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
                   >
-                    <span>+ Add Group</span>
-                    {step3CheckedStudentIds.length > 0 && (
-                      <span style={{
-                        background: 'rgba(255, 255, 255, 0.25)',
-                        padding: '1px 6px',
-                        borderRadius: '10px',
-                        fontSize: '11px',
-                        fontWeight: 800
-                      }}>
-                        {step3CheckedStudentIds.length}
-                      </span>
-                    )}
+                    Change Slot ({step3CheckedStudentIds.length})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={step3CheckedStudentIds.length === 0}
+                    onClick={openAddToGroupModal}
+                    style={{
+                      flex: '1 1 0',
+                      minWidth: 0,
+                      padding: '8px 8px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      background: step3CheckedStudentIds.length > 0 ? '#0D9488' : '#CBD5E1',
+                      color: '#FFFFFF',
+                      fontSize: '11.5px',
+                      fontWeight: 700,
+                      cursor: step3CheckedStudentIds.length > 0 ? 'pointer' : 'not-allowed',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
+                  >
+                    Add to Group ({step3CheckedStudentIds.length})
                   </button>
                 </div>
               </div>
@@ -9720,6 +10021,31 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                                   })}
                                 </div>
                               )}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openStudentPickerForGroup(grp.id);
+                                }}
+                                style={{
+                                  marginTop: '8px',
+                                  width: '100%',
+                                  padding: '7px 10px',
+                                  borderRadius: '8px',
+                                  border: '1px solid #86EFAC',
+                                  background: '#FFFFFF',
+                                  color: '#0F172A',
+                                  fontSize: '12px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  gap: '5px',
+                                }}
+                              >
+                                <span>+</span> Add Students
+                              </button>
                             </div>
 
                             {/* Assigned Coaches (Single auto-assigned for Individual Coach, multi-coach for schools) */}
@@ -9950,6 +10276,7 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                                       onClick={(e) => {
                                         e.stopPropagation();
                                         setActiveDropGroupId(grp.id);
+                                        openInstructorPickerForGroup(grp.id);
                                       }}
                                       onDragOver={(e) => {
                                         e.preventDefault();
@@ -9968,7 +10295,7 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                                         color: '#64748B'
                                       }}
                                     >
-                                      <span>🏄‍♂️ <strong>Assign Coach</strong> (Drag or click instructor)</span>
+                                      <span>🏄‍♂️ <strong>Assign Coach</strong> (Click here to select instructor)</span>
                                     </div>
                                   </div>
                                 );
@@ -10434,402 +10761,124 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                 </div>
               </div>
 
-              {/* Column 3: Available Instructors (Draggable for School Admins, Locked Auto-Assigned for Individual Coaches) */}
+              {/* Column 3: Available Instructors */}
               {isIndividualCoach ? (
                 <div className="ns-ws-col ns-ws-col-instructors">
-                  <div className="ns-col-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <h3 className="ns-col-title">Assigned Coach</h3>
-                      <span className="ns-col-badge" style={{ background: '#DCFCE7', color: '#16A34A', fontWeight: 700 }}>
-                        Individual Coach
-                      </span>
-                    </div>
+                  <div className="ns-col-head">
+                    <h3 className="ns-col-title">Assigned Coach</h3>
+                    <span className="ns-col-badge">Auto-Assigned</span>
                   </div>
-
-                  <div style={{
-                    background: '#F0FDF4',
-                    border: '1.5px solid #86EFAC',
-                    borderRadius: '14px',
-                    padding: '18px 16px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '14px'
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                      <UserAvatar
-                        src={currentIndividualCoach?.avatar}
-                        name={currentIndividualCoach?.name || currentUser?.name || 'Coach'}
-                        size={48}
-                        style={{ border: '2.5px solid #86EFAC' }}
-                      />
-                      <div style={{ display: 'flex', flexDirection: 'column' }}>
-                        <span style={{ fontSize: '15px', fontWeight: 800, color: '#0F172A' }}>
-                          {currentIndividualCoach?.name || currentUser?.name || 'Coach'}
-                        </span>
-                        <span style={{ fontSize: '12px', fontWeight: 600, color: '#16A34A' }}>
-                          ✓ Head Coach • Individual Account
-                        </span>
-                      </div>
-                    </div>
-
-                    <div style={{
-                      fontSize: '12.5px',
-                      color: '#166534',
-                      lineHeight: 1.5,
-                      background: '#FFFFFF',
-                      padding: '12px 14px',
-                      borderRadius: '10px',
-                      border: '1px solid #DCFCE7',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '4px'
-                    }}>
-                      <div style={{ fontWeight: 800, color: '#15803D', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                        <span>🔒</span> Auto-Assigned to All Groups
-                      </div>
-                      <p style={{ margin: 0, fontSize: '12px', color: '#475569' }}>
-                        In an Individual Coach account, you are automatically assigned as the instructor for each group once created. Manual drag &amp; drop is not needed.
-                      </p>
+                  <div style={{ padding: '16px', background: '#F0FDFA', borderRadius: '12px', border: '1px solid #99F6E4', display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <UserAvatar src={currentIndividualCoach?.avatar} name={currentIndividualCoach?.name || 'Coach'} size={42} />
+                    <div>
+                      <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A' }}>{currentIndividualCoach?.name || 'Coach'}</div>
+                      <div style={{ fontSize: '12px', color: '#0F766E', fontWeight: 600 }}>Individual Coach Account · Auto-assigned to groups</div>
                     </div>
                   </div>
                 </div>
               ) : (
                 <div className="ns-ws-col ns-ws-col-instructors">
-                  <div className="ns-col-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <h3 className="ns-col-title">Available Instructors</h3>
-                      <span className="ns-col-badge">
-                        {filteredInstructors.length} Staff {onLeaveInstructorsCount > 0 ? `(${onLeaveInstructorsCount} On Leave)` : ''}
-                      </span>
-                    </div>
-                    {(step3CoachGenderFilter !== 'all' || Boolean(instructorSearch)) && (
+                  <div className="ns-col-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                    <h3 className="ns-col-title">Available Instructors</h3>
+                    <span className="ns-col-badge">
+                      {filteredInstructors.length} Staff {onLeaveInstructorsCount > 0 ? `(${onLeaveInstructorsCount} On Leave)` : ''}
+                    </span>
+                  </div>
+
+                  {/* Gender Filter Pills */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                    <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>Gender:</span>
+                    {[
+                      { key: 'all', label: `All (${allInstructors.length})` },
+                      { key: 'male', label: `Male (${allInstructors.filter(i => (i.gender || 'male').toLowerCase() !== 'female').length})` },
+                      { key: 'female', label: `Female (${allInstructors.filter(i => (i.gender || 'male').toLowerCase() === 'female').length})` },
+                    ].map(gf => (
                       <button
+                        key={gf.key}
                         type="button"
-                        onClick={() => {
-                          setStep3CoachGenderFilter('all');
-                          setInstructorSearch('');
-                        }}
+                        onClick={() => setStep3CoachGenderFilter(gf.key)}
                         style={{
-                          background: 'none',
-                          border: 'none',
-                          color: '#0284C7',
+                          padding: '4px 9px',
+                          borderRadius: '8px',
+                          border: step3CoachGenderFilter === gf.key ? '1px solid #2563EB' : '1px solid #E2E8F0',
+                          background: step3CoachGenderFilter === gf.key ? '#EFF6FF' : '#FFFFFF',
+                          color: step3CoachGenderFilter === gf.key ? '#1D4ED8' : '#475569',
                           fontSize: '11.5px',
-                          fontWeight: 600,
+                          fontWeight: 700,
                           cursor: 'pointer',
-                          padding: '2px 4px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '4px'
                         }}
-                        title="Reset coach filter"
                       >
-                        Reset
+                        {gf.label}
                       </button>
-                    )}
+                    ))}
                   </div>
 
-                  {/* Coach Gender Filter Toolbar */}
-                  <div style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '6px',
-                    background: '#F8FAFC',
-                    padding: '6px 10px',
-                    borderRadius: '8px',
-                    border: '1px solid #E2E8F0',
-                    boxSizing: 'border-box'
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '10.5px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.3px' }}>
-                      <span>👤</span> Gender:
-                    </div>
-                    <div style={{ display: 'flex', gap: '4px' }}>
-                      {[
-                        { key: 'all', label: 'All', count: allInstructors.length },
-                        { key: 'male', label: 'Male', count: allInstructors.filter(i => (i.gender || 'male').toLowerCase() === 'male').length },
-                        { key: 'female', label: 'Female', count: allInstructors.filter(i => (i.gender || '').toLowerCase() === 'female').length },
-                      ].map(({ key, label, count }) => {
-                        const isActive = step3CoachGenderFilter === key;
-                        return (
-                          <button
-                            key={key}
-                            type="button"
-                            onClick={() => setStep3CoachGenderFilter(key)}
-                            style={{
-                              border: `1px solid ${isActive ? '#0284C7' : '#CBD5E1'}`,
-                              borderRadius: '6px',
-                              padding: '3px 8px',
-                              fontSize: '11px',
-                              fontWeight: isActive ? 700 : 500,
-                              background: isActive ? '#F0F9FF' : '#FFFFFF',
-                              color: isActive ? '#0284C7' : '#475569',
-                              cursor: 'pointer',
-                              transition: 'all 0.15s ease'
-                            }}
-                          >
-                            {label} ({count})
-                          </button>
-                        );
-                      })}
-                    </div>
+                  <input
+                    type="text"
+                    className="ns-ws-search"
+                    placeholder="🔍 Search instructors..."
+                    value={instructorSearch}
+                    onChange={(e) => setInstructorSearch(e.target.value)}
+                  />
+
+                  <div className="ns-ws-hint-box">
+                    👋 Drag instructor card into any Group Card in the center.
                   </div>
 
-                  {/* Search Instructors */}
-                  <div className="ns-ws-search">
-                    <span>🔍</span>
-                    <input
-                      type="text"
-                      placeholder="Search instructors..."
-                      value={instructorSearch}
-                      onChange={(e) => setInstructorSearch(e.target.value)}
-                    />
-                    {instructorSearch && (
-                      <button
-                        type="button"
-                        onClick={() => setInstructorSearch('')}
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          color: '#94A3B8',
-                          cursor: 'pointer',
-                          fontSize: '12px',
-                          padding: '0 4px',
-                          display: 'flex',
-                          alignItems: 'center'
-                        }}
-                        title="Clear search"
-                      >
-                        ✕
-                      </button>
-                    )}
-                  </div>
-
-                  <div style={{ fontSize: '11px', color: '#64748B', display: 'flex', alignItems: 'center', gap: '4px', background: '#F8FAFC', padding: '6px 10px', borderRadius: '6px' }}>
-                    <span>🖐️</span> Drag instructor card into any Group Card in the center.
-                  </div>
-
-                  <div className="ns-instructors-list">
+                  <div className="ns-ws-instructor-list">
                     {filteredInstructors.length === 0 ? (
-                      <div style={{ padding: '24px', textAlign: 'center', color: '#64748B', background: '#FFFFFF', borderRadius: '10px', border: '1px solid #E2E8F0' }}>
-                        {instructorSearch.trim()
-                          ? `No instructors found matching "${instructorSearch}".`
-                          : step3CoachGenderFilter !== 'all'
-                            ? `No ${step3CoachGenderFilter} instructors registered.`
-                            : 'No instructors registered for this school yet.'}
+                      <div style={{ padding: '24px', textAlign: 'center', color: '#64748B', fontSize: '13px' }}>
+                        No instructors found matching filters.
                       </div>
                     ) : (
                       filteredInstructors.map(inst => {
-                        const currentSlotId = step3SlotFilter !== 'ALL' ? step3SlotFilter : (selectedSlotId || slots[0]?.id);
-                        const currentSlotGroups = displayedTrainingGroups;
-                        const currentActiveGroup = currentSlotGroups.find(g => g.id === activeDropGroupId) || currentSlotGroups[0] || null;
-
-                        // Is instructor already assigned to a group in THIS current time slot?
-                        const isAssignedInCurrentSlot = currentSlotGroups.some(g => {
-                          const ids = g.assignedInstructorIds || (g.assignedInstructorId ? [g.assignedInstructorId] : []);
-                          return ids.map(String).includes(String(inst.id));
-                        });
-
-                        const totalAssignedCount = trainingGroups.filter(g => {
-                          const ids = g.assignedInstructorIds || (g.assignedInstructorId ? [g.assignedInstructorId] : []);
-                          return ids.map(String).includes(String(inst.id));
-                        }).length;
-
+                        const activeSlotId = step3SlotFilter !== 'ALL' ? step3SlotFilter : (selectedSlotId || slots[0]?.id);
                         const leaveOnDate = getInstructorLeaveOnDate(inst, selectedSessionDateYYYYMMDD);
-                        const isOnLeave = Boolean(leaveOnDate) || inst.status === 'On Leave';
-
-                        const activeConflict = currentActiveGroup
-                          ? getCoachSlotConflict(currentActiveGroup.id, inst.id)
-                          : getCoachSlotConflict(null, inst.id, currentSlotId);
-
-                        // Check if this instructor is a recommended previous coach for any unassigned group in this slot
-                        const prevCoachedGroupNames = displayedTrainingGroups
-                          .filter(g => {
-                            const hasCoaches = (g.assignedInstructorIds && g.assignedInstructorIds.length > 0) || g.assignedInstructorId;
-                            if (hasCoaches) return false;
-                            const gStudents = (g.studentIds || []).map(id => resolveStudentFromPool(id)).filter(Boolean);
-                            const pCoaches = getPreviousCoachesForGroup(gStudents);
-                            return pCoaches.some(pc => String(pc.coach.id) === String(inst.id));
-                          })
-                          .map(g => g.name);
-
-                        const isPrevCoachRecommendation = prevCoachedGroupNames.length > 0;
-                        const prevCoachBadgeLabel = prevCoachedGroupNames.length === 1
-                          ? `🕒 Prev Coach (${prevCoachedGroupNames[0]})`
-                          : `🕒 Prev Coach (${prevCoachedGroupNames.length} Groups)`;
-
+                        const isOnLeave = Boolean(leaveOnDate);
+                        const activeConflict = getCoachSlotConflict(null, inst.id, activeSlotId);
+                        const isAssignedInCurrentSlot = Boolean(activeConflict);
+                        const isSelectedCoach = String(step3SelectedCoachId) === String(inst.id);
                         const badgeText = isOnLeave
-                          ? '🏖️ On Leave'
-                          : activeConflict
-                            ? `Busy (${activeConflict.conflictingGroup.name})`
-                            : isAssignedInCurrentSlot
-                              ? 'Assigned'
-                              : isPrevCoachRecommendation
-                                ? prevCoachBadgeLabel
-                                : totalAssignedCount > 0
-                                  ? `Assigned (Other slot)`
-                                  : 'Available';
-
-                        const badgeClass = isOnLeave
-                          ? 'leave'
-                          : activeConflict
-                            ? 'conflict'
-                            : isAssignedInCurrentSlot
-                              ? 'assigned'
-                              : isPrevCoachRecommendation
-                                ? 'recommendation'
-                                : 'available';
-
-                        const badgeTitle = isOnLeave
-                          ? `On Leave on ${formattedSessionDate}${leaveOnDate?.leave_type ? ` (${leaveOnDate.leave_type})` : ''}`
-                          : activeConflict
-                            ? `Already coaching ${activeConflict.conflictingGroup.name} at ${activeConflict.time}`
-                            : isAssignedInCurrentSlot
-                              ? 'Already assigned in this time slot'
-                              : isPrevCoachRecommendation
-                                ? 'Recommended previous coach'
-                                : 'Available for assignment';
+                          ? 'On Leave'
+                          : isAssignedInCurrentSlot
+                            ? `Busy (${activeConflict.conflictingGroup?.name || 'Assigned'})`
+                            : 'Available';
+                        const isFem = (inst.gender || '').toLowerCase() === 'female';
 
                         return (
                           <div
                             key={inst.id}
-                            className={`ns-inst-card ${isAssignedInCurrentSlot ? 'assigned' : ''} ${isOnLeave ? 'leave' : ''} ${activeConflict ? 'conflict-busy' : ''}`}
-                            style={isOnLeave ? {
-                              background: '#FFF5F5',
-                              borderColor: '#FECACA',
-                              cursor: 'not-allowed',
-                              opacity: 0.85
-                            } : (isPrevCoachRecommendation && !isAssignedInCurrentSlot && !activeConflict ? {
-                              background: '#F0FDFA',
-                              borderColor: '#99F6E4'
-                            } : {})}
+                            className={`ns-inst-card ${isSelectedCoach ? 'selected' : ''}`}
                             draggable={!isOnLeave}
                             onDragStart={(e) => {
-                              if (isOnLeave) return;
-                              e.dataTransfer.setData('application/json', JSON.stringify({
-                                type: 'instructor',
-                                id: inst.id
-                              }));
-                              e.dataTransfer.effectAllowed = 'copy';
+                              if (isOnLeave) { e.preventDefault(); return; }
                               setDraggingType('instructor');
+                              const payload = JSON.stringify({ type: 'instructor', id: inst.id });
+                              e.dataTransfer.setData('application/json', payload);
+                              e.dataTransfer.setData('text/plain', payload);
+                              e.dataTransfer.effectAllowed = 'copy';
                             }}
-                            onDragEnd={() => {
-                              setDraggingType(null);
-                              setDragOverGroupId(null);
-                            }}
+                            onDragEnd={() => setDraggingType(null)}
                             onClick={() => {
-                              if (isOnLeave) {
-                                setUiAlert({
-                                  title: 'Staff On Leave',
-                                  message: `${inst.name} is on approved leave on ${formattedSessionDate}${leaveOnDate?.leave_type ? ` (${leaveOnDate.leave_type})` : ''}. Cannot assign to sessions on this date.`,
-                                  type: 'warning',
-                                  icon: '🏖️'
-                                });
-                                return;
-                              }
-
-                              // Strictly target groups in the CURRENT time slot
-                              const activeSlotId = step3SlotFilter !== 'ALL' ? step3SlotFilter : (selectedSlotId || slots[0]?.id);
-                              const activeSlotGroups = displayedTrainingGroups;
-
-                              // 1. If instructor was recommended for an unassigned group in this slot, prioritize that group
-                              let targetGroup = activeSlotGroups.find(g => {
-                                const ids = g.assignedInstructorIds || (g.assignedInstructorId ? [g.assignedInstructorId] : []);
-                                if (ids.length > 0) return false;
-                                const gStudents = (g.studentIds || []).map(id => resolveStudentFromPool(id)).filter(Boolean);
-                                const pCoaches = getPreviousCoachesForGroup(gStudents);
-                                return pCoaches.some(pc => String(pc.coach.id) === String(inst.id));
-                              });
-
-                              // 2. If the user explicitly clicked/focused an empty or unassigned group in this slot:
-                              if (!targetGroup && activeDropGroupId) {
-                                const focusedGrp = activeSlotGroups.find(g => g.id === activeDropGroupId);
-                                if (focusedGrp) {
-                                  const ids = focusedGrp.assignedInstructorIds || (focusedGrp.assignedInstructorId ? [focusedGrp.assignedInstructorId] : []);
-                                  // If focused group doesn't have this coach yet:
-                                  if (!ids.map(String).includes(String(inst.id))) {
-                                    targetGroup = focusedGrp;
-                                  }
-                                }
-                              }
-
-                              // 3. Pick any group in this slot that has NO coach assigned yet:
-                              if (!targetGroup) {
-                                targetGroup = activeSlotGroups.find(g => {
-                                  const ids = g.assignedInstructorIds || (g.assignedInstructorId ? [g.assignedInstructorId] : []);
-                                  return ids.length === 0;
-                                });
-                              }
-
-                              if (targetGroup) {
-                                setActiveDropGroupId(targetGroup.id);
-                                assignInstructorToGroup(targetGroup.id, inst.id);
-                              } else {
-                                // 4. If all groups already have coaches or NO group exists yet in this slot:
-                                // Prevent assigning the same coach twice in the same time slot
-                                const slotConflict = getCoachSlotConflict(null, inst.id, activeSlotId);
-                                if (slotConflict) {
-                                  setUiAlert({
-                                    title: 'Coach Schedule Conflict',
-                                    message: `${inst.name} is already assigned to ${slotConflict.conflictingGroup.name} at ${slotConflict.time}. The same coach cannot be assigned to multiple groups at the same time.`,
-                                    type: 'warning',
-                                    icon: '⚠️'
-                                  });
-                                  return;
-                                }
-
-                                // Create a fresh group card for this coach!
-                                // ONLY assign students if user explicitly selected/checked them; otherwise create an EMPTY group card!
-                                const checkedToAdd = (step3CheckedStudentIds && step3CheckedStudentIds.length > 0)
-                                  ? deduplicateStudentIds(step3CheckedStudentIds)
-                                  : [];
-
-                                const checkedStudents = importedStudents.filter(s => checkedToAdd.some(cid => String(cid) === String(s.id)));
-                                const levelLabel = checkedStudents.length > 0 ? (checkedStudents[0]?.level || 'Beginner') : 'General';
-                                const dayLabel = (checkedStudents.length > 0 && checkedStudents[0]?.whichDay)
-                                  ? `Day ${checkedStudents[0].whichDay}`
-                                  : 'Day 1';
-
-                                const matchedSlot = slots.find(s => String(s.id) === String(activeSlotId)) || slots[0];
-                                const slotTime = matchedSlot ? (matchedSlot.time || matchedSlot.startTime || '') : '';
-                                const slotStartTime = matchedSlot ? (matchedSlot.startTime || (matchedSlot.time ? matchedSlot.time.split(' - ')[0] : '')) : '';
-
-                                const newGroup = {
-                                  id: `group-${activeSlotId}-${Date.now()}`,
-                                  name: 'Group A',
-                                  day: dayLabel,
-                                  level: levelLabel,
-                                  time: slotTime,
-                                  startTime: slotStartTime,
-                                  slotId: activeSlotId,
-                                  studentIds: checkedToAdd,
-                                  assignedInstructorId: inst.id,
-                                  assignedInstructorIds: [inst.id],
-                                };
-
-                                setTrainingGroups(prev => reindexGroups([...prev, newGroup]));
-                                setActiveDropGroupId(newGroup.id);
-                                if (checkedToAdd.length > 0) {
-                                  setStep3CheckedStudentIds([]);
-                                }
+                              if (!isOnLeave) {
+                                setStep3SelectedCoachId(prev => String(prev) === String(inst.id) ? null : inst.id);
                               }
                             }}
-                            title={isOnLeave ? `On Leave on ${formattedSessionDate}${leaveOnDate?.leave_type ? ` (${leaveOnDate.leave_type})` : ''}` : activeConflict ? `Already coaching ${activeConflict.conflictingGroup.name} at ${activeConflict.time}` : 'Drag into a group or click to assign'}
+                            style={{
+                              borderColor: isSelectedCoach ? '#2563EB' : isOnLeave ? '#FECACA' : isAssignedInCurrentSlot ? '#FDE68A' : '#A7F3D0',
+                              background: isSelectedCoach ? '#EFF6FF' : isOnLeave ? '#FEF2F2' : isAssignedInCurrentSlot ? '#FFFBEB' : '#FFFFFF',
+                              opacity: isOnLeave ? 0.7 : 1,
+                              cursor: isOnLeave ? 'not-allowed' : 'pointer',
+                            }}
                           >
                             <span className="ns-drag-grip" style={{ color: isOnLeave ? '#CBD5E1' : '#0D9488', fontSize: '13px' }}>⠿</span>
-                            <UserAvatar src={inst.avatar} name={inst.name} size={36} className="ns-inst-avatar" />
-                            <div className="ns-inst-info">
-                              <h4 className="ns-inst-name" title={inst.name}>
+                            <UserAvatar src={inst.avatar} name={inst.name} size={34} className="ns-inst-avatar" />
+                            <div className="ns-inst-info" style={{ minWidth: 0, overflow: 'hidden', flex: 1 }}>
+                              <h4 className="ns-inst-name" title={inst.name} style={{ margin: 0, fontSize: '13px', fontWeight: 700, color: '#0F172A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                                 {inst.name}
-                                {(() => {
-                                  const hasSameName = allInstructors.some(other => String(other.id) !== String(inst.id) && other.name && inst.name && other.name.toLowerCase().trim() === inst.name.toLowerCase().trim());
-                                  if (hasSameName) {
-                                    return <span style={{ fontSize: '11px', color: '#64748B', fontWeight: 500, marginLeft: '4px' }} title={`Coach ID: ${inst.id}${inst.email ? ` • ${inst.email}` : ''}`}>(#{inst.id})</span>;
-                                  }
-                                  return null;
-                                })()}
                               </h4>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden' }}>
-                                <span className="ns-inst-role" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '85px' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', minWidth: 0 }}>
+                                <span style={{ fontSize: '11px', color: '#64748B', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                                   {inst.role || 'Instructor'}
                                 </span>
                                 <span
@@ -10838,49 +10887,225 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                                     padding: '1px 5px',
                                     borderRadius: '4px',
                                     fontWeight: 700,
-                                    background: (inst.gender || '').toLowerCase() === 'female' ? '#FDF2F8' : '#EFF6FF',
-                                    color: (inst.gender || '').toLowerCase() === 'female' ? '#DB2777' : '#1D4ED8',
-                                    border: `1px solid ${(inst.gender || '').toLowerCase() === 'female' ? '#FBCFE8' : '#BFDBFE'}`,
+                                    background: isFem ? '#FDF2F8' : '#EFF6FF',
+                                    color: isFem ? '#DB2777' : '#1D4ED8',
+                                    border: `1px solid ${isFem ? '#FBCFE8' : '#BFDBFE'}`,
                                     whiteSpace: 'nowrap',
                                     flexShrink: 0
                                   }}
                                 >
-                                  {(inst.gender || '').toLowerCase() === 'female' ? '♀ Female' : '♂ Male'}
+                                  {isFem ? '♀ Female' : '♂ Male'}
                                 </span>
                               </div>
                             </div>
                             <span
-                              className={`ns-inst-badge ${badgeClass}`}
-                              title={badgeTitle}
-                              style={isOnLeave ? {
-                                background: '#FEE2E2',
-                                color: '#B91C1C',
-                                border: '1px solid #FECACA',
-                                fontWeight: 700
-                              } : (activeConflict ? {
-                                background: '#FEF2F2',
-                                color: '#DC2626',
-                                border: '1px solid #FECACA',
-                                fontWeight: 700
-                              } : (isPrevCoachRecommendation && !isAssignedInCurrentSlot ? {
-                                background: '#CCFBF1',
-                                color: '#0F766E',
-                                border: '1px solid #5EEAD4',
-                                fontWeight: 800
-                              } : {}))}
+                              style={{
+                                fontSize: '10.5px',
+                                fontWeight: 700,
+                                padding: '2px 7px',
+                                borderRadius: '6px',
+                                background: isOnLeave ? '#FEE2E2' : isAssignedInCurrentSlot ? '#FEF3C7' : '#ECFDF5',
+                                color: isOnLeave ? '#B91C1C' : isAssignedInCurrentSlot ? '#B45309' : '#047857',
+                                whiteSpace: 'nowrap',
+                                flexShrink: 0,
+                              }}
                             >
                               {badgeText}
                             </span>
+                            <button
+                              type="button"
+                              aria-label={`Select ${inst.name}`}
+                              disabled={isOnLeave}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (!isOnLeave) {
+                                  setStep3SelectedCoachId(prev => String(prev) === String(inst.id) ? null : inst.id);
+                                }
+                              }}
+                              style={{
+                                width: '18px',
+                                height: '18px',
+                                borderRadius: '50%',
+                                border: isSelectedCoach ? '5px solid #2563EB' : '1.5px solid #94A3B8',
+                                background: '#FFFFFF',
+                                cursor: isOnLeave ? 'not-allowed' : 'pointer',
+                                flexShrink: 0,
+                                padding: 0,
+                              }}
+                            />
                           </div>
                         );
                       })
                     )}
                   </div>
+
+                  <div className="ns-ws-col-footer" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                    <span className="ns-selected-count" style={{ fontSize: '12px', fontWeight: 700, color: '#334155', whiteSpace: 'nowrap' }}>
+                      {step3SelectedCoachId ? '1 Coach Selected' : 'Select a coach'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={!step3SelectedCoachId}
+                      onClick={() => openAssignCoachToGroupModal(step3SelectedCoachId)}
+                      style={{
+                        flex: '1 1 auto',
+                        minWidth: '120px',
+                        padding: '8px 12px',
+                        borderRadius: '8px',
+                        border: 'none',
+                        background: step3SelectedCoachId ? '#0D9488' : '#CBD5E1',
+                        color: '#FFFFFF',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: step3SelectedCoachId ? 'pointer' : 'not-allowed',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      Assign to a Group
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
 
-            {/* Finalize Action Bottom Bar (Sticky Bar format like Step 1 & Step 2) */}
+            {/* Mobile Contextual Action Bar */}
+            {(() => {
+              const focusedGroup = displayedTrainingGroups.find(g => String(g.id) === String(activeDropGroupId)) || displayedTrainingGroups[0] || null;
+              const focusedGroupLabel = focusedGroup?.name || 'Group A';
+              return (
+                <div className="ns-step3-mobile-action-bar">
+                  {step3MobileTab === 'students' && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={step3CheckedStudentIds.length === 0}
+                        onClick={openChangeSlotGroupModal}
+                        style={{
+                          flex: '1 1 0',
+                          minWidth: 0,
+                          padding: '7px 4px',
+                          borderRadius: '8px',
+                          border: '1.5px solid #CBD5E1',
+                          background: '#FFFFFF',
+                          color: step3CheckedStudentIds.length > 0 ? '#0F172A' : '#94A3B8',
+                          fontSize: '10px',
+                          fontWeight: 700,
+                          cursor: step3CheckedStudentIds.length > 0 ? 'pointer' : 'not-allowed',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        Change Slot ({step3CheckedStudentIds.length})
+                      </button>
+                      <button
+                        type="button"
+                        disabled={step3CheckedStudentIds.length === 0}
+                        onClick={openAddToGroupModal}
+                        style={{
+                          flex: '1 1 0',
+                          minWidth: 0,
+                          padding: '7px 4px',
+                          borderRadius: '8px',
+                          border: 'none',
+                          background: step3CheckedStudentIds.length > 0 ? '#0D9488' : '#CBD5E1',
+                          color: '#FFFFFF',
+                          fontSize: '10px',
+                          fontWeight: 700,
+                          cursor: step3CheckedStudentIds.length > 0 ? 'pointer' : 'not-allowed',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        Add to Group ({step3CheckedStudentIds.length})
+                      </button>
+                    </>
+                  )}
+                  {step3MobileTab === 'groups' && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={!focusedGroup}
+                        onClick={() => focusedGroup && openStudentPickerForGroup(focusedGroup.id)}
+                        style={{
+                          flex: '1 1 0',
+                          minWidth: 0,
+                          padding: '8px 6px',
+                          borderRadius: '8px',
+                          border: '1.5px solid #CBD5E1',
+                          background: '#FFFFFF',
+                          color: focusedGroup ? '#0F172A' : '#94A3B8',
+                          fontSize: '10.5px',
+                          fontWeight: 700,
+                          cursor: focusedGroup ? 'pointer' : 'not-allowed',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        Add Students to {focusedGroupLabel}
+                      </button>
+                      {!isIndividualCoach && (
+                        <button
+                          type="button"
+                          disabled={!focusedGroup}
+                          onClick={() => focusedGroup && openInstructorPickerForGroup(focusedGroup.id)}
+                          style={{
+                            flex: '1 1 0',
+                            minWidth: 0,
+                            padding: '8px 6px',
+                            borderRadius: '8px',
+                            border: 'none',
+                            background: focusedGroup ? '#0D9488' : '#CBD5E1',
+                            color: '#FFFFFF',
+                            fontSize: '10.5px',
+                            fontWeight: 700,
+                            cursor: focusedGroup ? 'pointer' : 'not-allowed',
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          Assign Instructor to {focusedGroupLabel}
+                        </button>
+                      )}
+                    </>
+                  )}
+                  {step3MobileTab === 'instructors' && !isIndividualCoach && (
+                    <>
+                      <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#0F172A', whiteSpace: 'nowrap' }}>
+                        {step3SelectedCoachId ? '1 Coach Selected' : 'Select a coach'}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={!step3SelectedCoachId}
+                        onClick={() => openAssignCoachToGroupModal(step3SelectedCoachId)}
+                        style={{
+                          flex: '1 1 0',
+                          minWidth: 0,
+                          padding: '8px 10px',
+                          borderRadius: '8px',
+                          border: 'none',
+                          background: step3SelectedCoachId ? '#0D9488' : '#CBD5E1',
+                          color: '#FFFFFF',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          cursor: step3SelectedCoachId ? 'pointer' : 'not-allowed',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        Assign to a Group
+                      </button>
+                    </>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* Finalize Action Bottom Bar */}
             <div className="ns-sticky-bar-wrapper">
               <div className="ns-sticky-bar">
                 <div className="ns-sb-left">
@@ -10909,33 +11134,25 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                     onClick={() => setCurrentStep(2)}
                     style={{
                       background: 'rgba(255, 255, 255, 0.12)',
-                      color: '#FFFFFF',
                       border: '1px solid rgba(255, 255, 255, 0.25)',
+                      color: '#FFFFFF',
                       borderRadius: '8px',
-                      padding: '10px 18px',
+                      padding: '10px 16px',
                       fontSize: '13px',
                       fontWeight: 600,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      transition: 'all 0.15s ease'
+                      cursor: 'pointer'
                     }}
-                    onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255, 255, 255, 0.2)'}
-                    onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(255, 255, 255, 0.12)'}
                   >
-                    <span className="ns-hide-mobile">{editSession ? '← Back to Select Students' : '← Back to Import Students'}</span>
+                    <span className="ns-hide-mobile">← Back to Import Students</span>
                     <span className="ns-show-mobile">← Back</span>
                   </button>
                   <button
                     type="button"
-                    className="ns-sb-draft-btn"
                     onClick={handleManualSaveDraft}
-                    title="Save current progress as draft"
                     style={{
-                      background: draftSavedToast ? '#059669' : 'rgba(255, 255, 255, 0.12)',
+                      background: 'rgba(255, 255, 255, 0.12)',
+                      border: '1px solid rgba(255, 255, 255, 0.25)',
                       color: '#FFFFFF',
-                      border: draftSavedToast ? '1px solid #10B981' : '1px solid rgba(255, 255, 255, 0.25)',
                       borderRadius: '8px',
                       padding: '10px 18px',
                       fontSize: '13px',
@@ -10944,11 +11161,8 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: '6px',
-                      transition: 'all 0.2s ease',
                       whiteSpace: 'nowrap'
                     }}
-                    onMouseEnter={(e) => { if (!draftSavedToast) e.currentTarget.style.background = 'rgba(255, 255, 255, 0.2)'; }}
-                    onMouseLeave={(e) => { if (!draftSavedToast) e.currentTarget.style.background = 'rgba(255, 255, 255, 0.12)'; }}
                   >
                     <span>{draftSavedToast ? '✓ Draft Saved' : 'Save Draft'}</span>
                   </button>
@@ -10970,7 +11184,6 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                         ? '0 4px 14px rgba(5, 150, 105, 0.4)'
                         : '0 4px 14px rgba(0, 212, 148, 0.4)',
                       cursor: isPublishing ? 'not-allowed' : 'pointer',
-                      transition: 'all 0.2s ease'
                     }}
                   >
                     <span className="ns-hide-mobile">
@@ -10979,3169 +11192,653 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                         : (isAllDisplayedGroupsPublished ? '✓ Update Published Session' : 'Finalize & Publish')}
                     </span>
                     <span className="ns-show-mobile">
-                      {isPublishing
-                        ? 'Saving...'
-                        : (isAllDisplayedGroupsPublished ? '✓ Update' : '🚀 Publish')}
+                      {isPublishing ? 'Saving...' : (isAllDisplayedGroupsPublished ? '✓ Update' : '🚀 Publish')}
                     </span>
                   </button>
                 </div>
               </div>
             </div>
-          </div>
-        )}
 
-        {/* Slot Edit/Add Modal */}
-        {editingSlotModal && (
-          <div className="ns-modal-overlay">
-            <div className="ns-modal-card" style={{ maxWidth: '480px', textAlign: 'left' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
-                <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: '#0F172A' }}>
-                  {editingSlotModal.mode === 'add' ? 'Add Session Time Slot' : 'Edit Session Time Slot'}
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setEditingSlotModal(null)}
-                  style={{ background: 'none', border: 'none', fontSize: '22px', cursor: 'pointer', color: '#64748B', lineHeight: 1 }}
-                >
-                  &times;
-                </button>
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                    Start Time
-                  </label>
-                  <input
-                    type="time"
-                    value={time12To24(editingSlotModal.time)}
-                    onChange={(e) => setEditingSlotModal({ ...editingSlotModal, time: time24To12(e.target.value) })}
-                    className="ns-modal-input"
-                    style={modalTimeIsDuplicate ? { border: '2px solid #EF4444', background: '#FEF2F2', color: '#B91C1C' } : {}}
-                  />
-                  {modalTimeIsDuplicate && (
-                    <span style={{ color: '#EF4444', fontSize: '11px', fontWeight: 700, display: 'block', marginTop: '5px' }}>
-                      ⚠ A slot with this start time already exists! (e.g. 08:31 AM is allowed, but duplicate identical times are not).
-                    </span>
-                  )}
-                  {editingSlotModal.time && !modalTimeIsDuplicate && (
-                    <span style={{ color: '#0D9488', fontSize: '11.5px', fontWeight: 700, display: 'block', marginTop: '5px' }}>
-                      ⏰ Calculated Slot: {formatSlotRange(editingSlotModal.time, editingSlotModal.duration || 90)} ({editingSlotModal.duration || 90} min)
-                    </span>
-                  )}
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                      Duration (Minutes)
-                    </label>
-                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                      <input
-                        type="number"
-                        min="1"
-                        step="1"
-                        placeholder="Enter duration in minutes"
-                        value={editingSlotModal.duration ?? ''}
-                        onChange={(e) => {
-                          const value = e.target.value;
-
-                          setEditingSlotModal(prev => ({
-                            ...prev,
-                            duration: value === '' ? '' : Number(value)
-                          }));
-                        }}
-                        style={{
-                          width: '100%',
-                          padding: '10px 12px',
-                          border: '1px solid #CBD5E1',
-                          borderRadius: '8px',
-                          fontSize: '14px'
-                        }}
-                      />
+            {/* ═══ FIGMA HANDOFF MODAL 1: ADD STUDENTS TO A GROUP ═══ */}
+            {showAddToGroupModal && (() => {
+              const selectedList = importedStudents.filter(s => step3CheckedStudentIds.some(cid => String(cid) === String(s.id)));
+              const currentSlotObj = slots.find(s => String(s.id) === String(step3SlotFilter)) || slots[0];
+              const sourceTimeLabel = currentSlotObj?.startTime || currentSlotObj?.time || 'Selected Slot';
+              const targetGrp = displayedTrainingGroups.find(g => String(g.id) === String(addToGroupTargetId));
+              return (
+                <div className="ns-modal-overlay" style={{ zIndex: 1250 }} onClick={() => setShowAddToGroupModal(false)}>
+                  <div className="ns-modal-card" style={{ maxWidth: '460px', width: '94%', textAlign: 'left', padding: '20px', maxHeight: '88vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px', marginBottom: '12px' }}>
+                      <div>
+                        <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#0F172A' }}>Add students to a group</h3>
+                        <div style={{ fontSize: '12.5px', color: '#64748B', marginTop: '2px' }}>
+                          {selectedList.length} {selectedList.length === 1 ? 'student' : 'students'} selected · {sourceTimeLabel}
+                        </div>
+                      </div>
+                      <button type="button" onClick={() => setShowAddToGroupModal(false)} style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#F8FAFC', fontSize: '12.5px', fontWeight: 700, color: '#334155', cursor: 'pointer' }}>
+                        Cancel
+                      </button>
                     </div>
-                  </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                      Max Students Capacity
-                    </label>
-                    <input
-                      type="number"
-                      value={editingSlotModal.maxStudents}
-                      onChange={(e) => setEditingSlotModal({ ...editingSlotModal, maxStudents: e.target.value })}
-                      className="ns-modal-input"
-                      min="1"
-                      max="30"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                    Operational Weekdays
-                  </label>
-                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                    {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => {
-                      const activeDay = (editingSlotModal.days || []).includes(day);
-                      return (
-                        <button
-                          key={day}
-                          type="button"
-                          onClick={() => {
-                            const curDays = editingSlotModal.days || [];
-                            const nextDays = activeDay ? curDays.filter(d => d !== day) : [...curDays, day];
-                            setEditingSlotModal({ ...editingSlotModal, days: nextDays });
-                          }}
-                          style={{
-                            padding: '6px 12px',
-                            borderRadius: '6px',
-                            border: activeDay ? '1.5px solid #00D1B2' : '1.5px solid #E2E8F0',
-                            background: activeDay ? '#00D1B2' : '#F8FAFC',
-                            color: activeDay ? '#FFFFFF' : '#475569',
-                            fontWeight: 600,
-                            fontSize: '12px',
-                            cursor: 'pointer'
-                          }}
-                        >
-                          {day}
-                        </button>
-                      );
-                    })}
+                    <div style={{ border: '1.5px solid #60A5FA', borderRadius: '10px', padding: '10px', display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '14px', maxHeight: '140px', overflowY: 'auto' }}>
+                      {selectedList.map(st => (
+                        <div key={st.id} style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '4px 8px', borderRadius: '999px', background: '#F8FAFC', border: '1px solid #E2E8F0', width: 'fit-content' }}>
+                          <UserAvatar src={st.avatar} name={st.name} size={20} />
+                          <span style={{ fontSize: '12px', fontWeight: 700, color: '#0F172A' }}>{st.name}</span>
+                        </div>
+                      ))}
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '12px' }}>
+                      {displayedTrainingGroups.map(grp => {
+                        const isSel = String(addToGroupTargetId) === String(grp.id);
+                        const coachIds = grp.assignedInstructorIds || (grp.assignedInstructorId ? [grp.assignedInstructorId] : []);
+                        const coachNames = coachIds.map(id => allInstructors.find(i => String(i.id) === String(id))?.name).filter(Boolean);
+                        const stuCnt = (grp.studentIds || []).length;
+                        return (
+                          <button key={grp.id} type="button" onClick={() => setAddToGroupTargetId(grp.id)} style={{ width: '100%', textAlign: 'left', padding: '12px 14px', borderRadius: '10px', border: isSel ? '1.5px solid #2563EB' : '1px solid #E2E8F0', background: isSel ? '#EFF6FF' : '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}>
+                            <div>
+                              <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A' }}>{grp.name}</div>
+                              <div style={{ fontSize: '12px', color: '#64748B', marginTop: '2px' }}>
+                                {stuCnt > 0 ? `${stuCnt} ${stuCnt === 1 ? 'student' : 'students'}` : 'No students yet'} · {coachNames.length > 0 ? `${coachNames.join(', ')} assigned` : 'No instructor'}
+                              </div>
+                            </div>
+                            <span style={{ width: '18px', height: '18px', borderRadius: '50%', border: isSel ? '5px solid #2563EB' : '1.5px solid #94A3B8', background: '#FFFFFF' }} />
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <button type="button" onClick={() => { const tSlot = step3SlotFilter !== 'ALL' ? step3SlotFilter : (selectedSlotId || slots[0]?.id); setAddToGroupTargetId(createEmptyGroupInSlot(tSlot, [])); }} style={{ width: '100%', padding: '11px', borderRadius: '10px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#0F172A', fontSize: '13px', fontWeight: 700, cursor: 'pointer', marginBottom: '12px' }}>
+                      + Create a new group
+                    </button>
+                    <button type="button" disabled={!addToGroupTargetId} onClick={confirmAddToGroup} style={{ width: '100%', padding: '12px', borderRadius: '10px', border: 'none', background: addToGroupTargetId ? '#3B8E82' : '#CBD5E1', color: '#FFFFFF', fontSize: '13.5px', fontWeight: 800, cursor: addToGroupTargetId ? 'pointer' : 'not-allowed' }}>
+                      Add {selectedList.length} {selectedList.length === 1 ? 'student' : 'students'} to {targetGrp?.name || 'Group'}
+                    </button>
                   </div>
                 </div>
-              </div>
+              );
+            })()}
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '24px' }}>
-                {editingSlotModal.mode === 'edit' ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const idToDelete = editingSlotModal.id;
-                      setEditingSlotModal(null);
-                      handleDeleteSlot(idToDelete);
-                    }}
-                    style={{
-                      background: '#FEF2F2',
-                      border: '1.5px solid #FECACA',
-                      color: '#DC2626',
-                      borderRadius: '8px',
-                      padding: '8px 14px',
-                      fontSize: '12.5px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '5px'
-                    }}
-                  >
-                    🗑️ Delete Slot
-                  </button>
-                ) : <div />}
-                <div style={{ display: 'flex', gap: '10px' }}>
-                  <button
-                    type="button"
-                    onClick={() => setEditingSlotModal(null)}
-                    className="ns-secondary-btn"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSaveSlotModal(editingSlotModal)}
-                    className="ns-primary-btn"
-                    style={{
-                      padding: '10px 20px',
-                      opacity: modalTimeIsDuplicate ? 0.6 : 1,
-                      cursor: modalTimeIsDuplicate ? 'not-allowed' : 'pointer'
-                    }}
-                    disabled={modalTimeIsDuplicate}
-                  >
-                    Save Time Slot
-                  </button>
+            {/* ═══ FIGMA HANDOFF MODAL 2: CHANGE SLOT & GROUP ═══ */}
+            {showChangeSlotGroupModal && (() => {
+              const selectedList = importedStudents.filter(s => step3CheckedStudentIds.some(cid => String(cid) === String(s.id)));
+              const currentSlotObj = slots.find(s => String(s.id) === String(step3SlotFilter)) || slots[0];
+              const sourceTimeLabel = currentSlotObj?.startTime || currentSlotObj?.time || 'Selected Slot';
+              const destSlotObj = slots.find(s => String(s.id) === String(changeSlotTargetId)) || activeSlotsForDay[0] || slots[0];
+              const destTimeLabel = destSlotObj?.startTime || destSlotObj?.time || 'Target Slot';
+              const destGroups = trainingGroups.filter(g => String(g.slotId || slots[0]?.id) === String(changeSlotTargetId));
+              const destGrpObj = destGroups.find(g => String(g.id) === String(changeSlotTargetGroupId));
+              return (
+                <div className="ns-modal-overlay" style={{ zIndex: 1250 }} onClick={() => setShowChangeSlotGroupModal(false)}>
+                  <div className="ns-modal-card" style={{ maxWidth: '480px', width: '94%', textAlign: 'left', padding: '16px', maxHeight: '88vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+                      <div style={{ minWidth: 0 }}>
+                        <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0F172A' }}>Change slot &amp; group</h3>
+                        <div style={{ fontSize: '12px', color: '#64748B', marginTop: '2px' }}>
+                          {selectedList.length} {selectedList.length === 1 ? 'student' : 'students'} selected · From {sourceTimeLabel}
+                        </div>
+                      </div>
+                      <button type="button" onClick={() => setShowChangeSlotGroupModal(false)} style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#F8FAFC', fontSize: '12px', fontWeight: 700, color: '#334155', cursor: 'pointer', flexShrink: 0 }}>
+                        Cancel
+                      </button>
+                    </div>
+                    <div style={{ fontSize: '11px', fontWeight: 800, color: '#475569', textTransform: 'uppercase', marginBottom: '6px' }}>Destination Time Slot</div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '14px' }}>
+                      {activeSlotsForDay.map((sl) => {
+                        const isSel = String(changeSlotTargetId) === String(sl.id);
+                        return (
+                          <button key={sl.id} type="button" onClick={() => { setChangeSlotTargetId(sl.id); setChangeSlotTargetGroupId(null); }} style={{ padding: '6px 9px', borderRadius: '9px', border: isSel ? '1.5px solid #0F172A' : '1px solid #CBD5E1', background: isSel ? '#0F172A' : '#FFFFFF', color: isSel ? '#FFFFFF' : '#0F172A', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                            {sl.startTime || sl.time} ({getSlotTotalStudentCount(sl)})
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#475569', textTransform: 'uppercase', marginBottom: '6px' }}>Destination Group (Optional)</div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '12px' }}>
+                      <button type="button" onClick={() => setChangeSlotTargetGroupId(null)} style={{ width: '100%', textAlign: 'left', padding: '10px 14px', borderRadius: '10px', border: !changeSlotTargetGroupId ? '1.5px solid #2563EB' : '1px solid #E2E8F0', background: !changeSlotTargetGroupId ? '#EFF6FF' : '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}>
+                        <div>
+                          <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A' }}>Move to slot (Unassigned)</div>
+                          <div style={{ fontSize: '11.5px', color: '#64748B' }}>Assign to a group later</div>
+                        </div>
+                        <span style={{ width: '18px', height: '18px', borderRadius: '50%', border: !changeSlotTargetGroupId ? '5px solid #2563EB' : '1.5px solid #94A3B8', background: '#FFFFFF' }} />
+                      </button>
+                      {destGroups.map(grp => {
+                        const isSel = String(changeSlotTargetGroupId) === String(grp.id);
+                        const coachIds = grp.assignedInstructorIds || (grp.assignedInstructorId ? [grp.assignedInstructorId] : []);
+                        const coachNames = coachIds.map(id => allInstructors.find(i => String(i.id) === String(id))?.name).filter(Boolean);
+                        return (
+                          <button key={grp.id} type="button" onClick={() => setChangeSlotTargetGroupId(grp.id)} style={{ width: '100%', textAlign: 'left', padding: '10px 14px', borderRadius: '10px', border: isSel ? '1.5px solid #2563EB' : '1px solid #E2E8F0', background: isSel ? '#EFF6FF' : '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}>
+                            <div>
+                              <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#0F172A' }}>{grp.name}</div>
+                              <div style={{ fontSize: '12px', color: coachNames.length > 0 ? '#64748B' : '#B45309', fontWeight: coachNames.length > 0 ? 500 : 700 }}>
+                                {(grp.studentIds || []).length} students · {coachNames.length > 0 ? `${coachNames.join(', ')} assigned` : 'Needs instructor'}
+                              </div>
+                            </div>
+                            <span style={{ width: '18px', height: '18px', borderRadius: '50%', border: isSel ? '5px solid #2563EB' : '1.5px solid #94A3B8', background: '#FFFFFF' }} />
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <button type="button" disabled={!changeSlotTargetId} onClick={confirmChangeSlotAndGroup} style={{ width: '100%', padding: '12px', borderRadius: '10px', border: 'none', background: changeSlotTargetId ? '#3B8E82' : '#CBD5E1', color: '#FFFFFF', fontSize: '13.5px', fontWeight: 800, cursor: changeSlotTargetId ? 'pointer' : 'not-allowed' }}>
+                      Move {selectedList.length} {selectedList.length === 1 ? 'student' : 'students'} to {destTimeLabel}{destGrpObj ? ` · ${destGrpObj.name}` : ''}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            </div>
-          </div>
-        )}
+              );
+            })()}
 
-        {/* Custom In-App UI Alert Modal (Replaces native browser alert) */}
-        {uiAlert && (
-          <div
-            className="ns-modal-overlay"
-            style={{ zIndex: 1400, backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(4px)' }}
-            onClick={() => setUiAlert(null)}
-          >
-            <div
-              className="ns-modal-card"
-              style={{
-                maxWidth: '440px',
-                width: '90%',
-                padding: '32px 28px',
-                textAlign: 'center',
-                background: '#FFFFFF',
-                borderRadius: '20px',
-                boxShadow: '0 25px 60px rgba(15, 23, 42, 0.3)',
-                border: '1px solid #E2E8F0',
-                position: 'relative'
-              }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div style={{
-                width: '60px',
-                height: '60px',
-                borderRadius: '50%',
-                background: uiAlert.type === 'error' ? '#FEE2E2' : uiAlert.type === 'info' ? '#E0F2FE' : '#FEF3C7',
-                color: uiAlert.type === 'error' ? '#DC2626' : uiAlert.type === 'info' ? '#0284C7' : '#D97706',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: '28px',
-                margin: '0 auto 16px auto',
-                border: `2px solid ${uiAlert.type === 'error' ? '#FECACA' : uiAlert.type === 'info' ? '#BAE6FD' : '#FDE68A'}`
-              }}>
-                {uiAlert.icon || (uiAlert.type === 'error' ? '⚠️' : '📋')}
-              </div>
+            {/* ═══ FIGMA HANDOFF MODAL 3: STUDENT PICKER FOR KNOWN GROUP ═══ */}
+            {studentPickerGroupId && (() => {
+              const targetGrp = trainingGroups.find(g => String(g.id) === String(studentPickerGroupId));
+              const coachIds = targetGrp?.assignedInstructorIds || (targetGrp?.assignedInstructorId ? [targetGrp.assignedInstructorId] : []);
+              const coachNames = coachIds.map(id => allInstructors.find(i => String(i.id) === String(id))?.name).filter(Boolean);
+              const grpSlotObj = slots.find(s => String(s.id) === String(targetGrp?.slotId)) || slots[0];
+              const grpTime = grpSlotObj?.startTime || grpSlotObj?.time || 'Selected Slot';
+              const existingSet = new Set((targetGrp?.studentIds || []).map(String));
+              const candidateStudents = filteredColumn1Students.filter(s => !existingSet.has(String(s.id)));
+              return (
+                <div className="ns-modal-overlay" style={{ zIndex: 1250 }} onClick={() => setStudentPickerGroupId(null)}>
+                  <div className="ns-modal-card" style={{ maxWidth: '540px', width: '95%', textAlign: 'left', padding: '16px', maxHeight: '90vh', display: 'flex', flexDirection: 'column', gap: '10px' }} onClick={(e) => e.stopPropagation()}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                      <div style={{ minWidth: 0 }}>
+                        <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0F172A' }}>Add Students to {targetGrp?.name || 'Group'}</h3>
+                        <div style={{ fontSize: '12px', color: '#64748B', marginTop: '2px' }}>
+                          {coachNames.length > 0 ? `Coach ${coachNames.join(', ')}` : 'No Coach Assigned'} · {grpTime}
+                        </div>
+                      </div>
+                      <button type="button" onClick={() => setStudentPickerGroupId(null)} style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#F8FAFC', fontSize: '12px', fontWeight: 700, color: '#334155', cursor: 'pointer', flexShrink: 0 }}>
+                        Cancel
+                      </button>
+                    </div>
+                    <input type="text" className="ns-ws-search" placeholder="Search students..." value={studentSearch} onChange={(e) => setStudentSearch(e.target.value)} style={{ margin: 0 }} />
+                    <div style={{ flex: 1, overflowY: 'auto', maxHeight: '42vh', display: 'flex', flexDirection: 'column', gap: '8px', paddingRight: '4px' }}>
+                      {candidateStudents.length === 0 ? (
+                        <div style={{ padding: '24px', textAlign: 'center', color: '#64748B', fontSize: '13px', background: '#F8FAFC', borderRadius: '10px' }}>No available students match your current filter.</div>
+                      ) : (
+                        candidateStudents.map(st => {
+                          const isChecked = studentPickerCheckedIds.some(id => String(id) === String(st.id));
+                          return (
+                            <div key={st.id} onClick={() => setStudentPickerCheckedIds(prev => isChecked ? prev.filter(id => String(id) !== String(st.id)) : [...prev, st.id])} style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', borderRadius: '10px', border: isChecked ? '1.5px solid #2563EB' : '1px solid #E2E8F0', background: isChecked ? '#EFF6FF' : '#FFFFFF', cursor: 'pointer' }}>
+                              <input type="checkbox" checked={isChecked} readOnly style={{ accentColor: '#2563EB', width: '16px', height: '16px' }} />
+                              <UserAvatar src={st.avatar} name={st.name} size={32} />
+                              <div style={{ flex: 1, minWidth: 0 }}>
+                                <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A' }}>{st.name}</div>
+                                <div style={{ fontSize: '11px', color: '#64748B' }}>{st.level || 'Beginner'}</div>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                    <button type="button" disabled={studentPickerCheckedIds.length === 0} onClick={confirmStudentPickerForGroup} style={{ width: '100%', padding: '12px', borderRadius: '10px', border: 'none', background: studentPickerCheckedIds.length > 0 ? '#3B8E82' : '#CBD5E1', color: '#FFFFFF', fontSize: '13.5px', fontWeight: 800, cursor: studentPickerCheckedIds.length > 0 ? 'pointer' : 'not-allowed' }}>
+                      Add {studentPickerCheckedIds.length} {studentPickerCheckedIds.length === 1 ? 'Student' : 'Students'} to {targetGrp?.name || 'Group'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
 
-              <h3 style={{
-                fontFamily: "'Outfit', sans-serif",
-                fontSize: '20px',
-                fontWeight: 800,
-                color: '#0F172A',
-                margin: '0 0 10px 0'
-              }}>
-                {uiAlert.title || 'Attention Needed'}
-              </h3>
+            {/* ═══ FIGMA HANDOFF MODAL 4: INSTRUCTOR PICKER FOR KNOWN GROUP ═══ */}
+            {instructorPickerGroupId && (() => {
+              const targetGrp = trainingGroups.find(g => String(g.id) === String(instructorPickerGroupId));
+              const grpSlotObj = slots.find(s => String(s.id) === String(targetGrp?.slotId)) || slots[0];
+              const grpTime = grpSlotObj?.startTime || grpSlotObj?.time || 'Selected Slot';
+              const modalInstructors = allInstructors.filter(inst => {
+                if (instructorPickerGender === 'Male' && (inst.gender || '').toLowerCase() === 'female') return false;
+                if (instructorPickerGender === 'Female' && (inst.gender || '').toLowerCase() !== 'female') return false;
+                if (instructorPickerSearch.trim() && !(inst.name || '').toLowerCase().includes(instructorPickerSearch.toLowerCase())) return false;
+                return true;
+              });
+              return (
+                <div className="ns-modal-overlay" style={{ zIndex: 1250 }} onClick={() => setInstructorPickerGroupId(null)}>
+                  <div className="ns-modal-card" style={{ maxWidth: '500px', width: '95%', textAlign: 'left', padding: '16px', maxHeight: '90vh', display: 'flex', flexDirection: 'column', gap: '10px' }} onClick={(e) => e.stopPropagation()}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                      <div style={{ minWidth: 0 }}>
+                        <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0F172A' }}>Assign Instructor to {targetGrp?.name || 'Group'}</h3>
+                        <div style={{ fontSize: '12px', color: '#64748B', marginTop: '2px' }}>{(targetGrp?.studentIds || []).length} students in {targetGrp?.name || 'Group'} · {grpTime}</div>
+                      </div>
+                      <button type="button" onClick={() => setInstructorPickerGroupId(null)} style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#F8FAFC', fontSize: '12px', fontWeight: 700, color: '#334155', cursor: 'pointer', flexShrink: 0 }}>Cancel</button>
+                    </div>
+                    <input type="text" className="ns-ws-search" placeholder="Search instructors..." value={instructorPickerSearch} onChange={(e) => setInstructorPickerSearch(e.target.value)} style={{ margin: 0 }} />
+                    <div style={{ flex: 1, overflowY: 'auto', maxHeight: '42vh', display: 'flex', flexDirection: 'column', gap: '8px', paddingRight: '4px' }}>
+                      {modalInstructors.map(inst => {
+                        const isSel = String(instructorPickerSelectedId) === String(inst.id);
+                        return (
+                          <div key={inst.id} onClick={() => setInstructorPickerSelectedId(inst.id)} style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', borderRadius: '10px', border: isSel ? '1.5px solid #2563EB' : '1px solid #A7F3D0', background: isSel ? '#EFF6FF' : '#FFFFFF', cursor: 'pointer' }}>
+                            <UserAvatar src={inst.avatar} name={inst.name} size={34} />
+                            <div style={{ flex: 1 }}>
+                              <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A' }}>{inst.name}</div>
+                              <div style={{ fontSize: '11.5px', color: '#64748B' }}>{inst.role || 'Instructor'}</div>
+                            </div>
+                            <span style={{ width: '18px', height: '18px', borderRadius: '50%', border: isSel ? '5px solid #2563EB' : '1.5px solid #94A3B8', background: '#FFFFFF' }} />
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <button type="button" disabled={!instructorPickerSelectedId} onClick={confirmInstructorPickerForGroup} style={{ width: '100%', padding: '12px', borderRadius: '10px', border: 'none', background: instructorPickerSelectedId ? '#3B8E82' : '#CBD5E1', color: '#FFFFFF', fontSize: '13.5px', fontWeight: 800, cursor: instructorPickerSelectedId ? 'pointer' : 'not-allowed' }}>
+                      Assign to {targetGrp?.name || 'Group'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
 
-              <p style={{
-                fontSize: '14px',
-                color: '#64748B',
-                lineHeight: 1.55,
-                margin: '0 0 24px 0'
-              }}>
-                {uiAlert.message}
-              </p>
-
-              <div style={{ display: 'flex', justifyContent: 'center' }}>
-                <button
-                  type="button"
-                  onClick={() => setUiAlert(null)}
-                  style={{
-                    background: '#0F172A',
-                    color: '#FFFFFF',
-                    border: 'none',
-                    borderRadius: '10px',
-                    padding: '11px 32px',
-                    fontSize: '14px',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    boxShadow: '0 4px 14px rgba(15, 23, 42, 0.25)',
-                    transition: 'all 0.15s ease'
-                  }}
-                  onMouseEnter={(e) => e.currentTarget.style.background = '#1E293B'}
-                  onMouseLeave={(e) => e.currentTarget.style.background = '#0F172A'}
-                >
-                  Got It
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Software-Native Confirmation Modal (Replaces browser default window.confirm) */}
-        {confirmModal.isOpen && (
-          <div
-            className="ns-modal-overlay"
-            style={{
-              position: 'fixed',
-              inset: 0,
-              backgroundColor: 'rgba(15, 23, 42, 0.65)',
-              backdropFilter: 'blur(6px)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              zIndex: 1500,
-              padding: '16px',
-              animation: 'nsFadeIn 0.15s ease-out'
-            }}
-            onClick={() => setConfirmModal(prev => ({ ...prev, isOpen: false }))}
-          >
-            <div
-              className="ns-modal-card"
-              style={{
-                backgroundColor: '#FFFFFF',
-                borderRadius: '20px',
-                padding: '32px 28px',
-                maxWidth: '440px',
-                width: '100%',
-                boxShadow: '0 25px 60px rgba(15, 23, 42, 0.3), 0 0 0 1px rgba(226, 232, 240, 0.8)',
-                textAlign: 'center',
-                position: 'relative'
-              }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              {/* Icon Container */}
-              <div
-                style={{
-                  width: '58px',
-                  height: '58px',
-                  borderRadius: '50%',
-                  backgroundColor: confirmModal.isDanger ? '#FEE2E2' : confirmModal.iconType === 'reset' ? '#E0F2FE' : '#FEF3C7',
-                  color: confirmModal.isDanger ? '#DC2626' : confirmModal.iconType === 'reset' ? '#0284C7' : '#D97706',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  margin: '0 auto 16px auto',
-                  border: `2px solid ${confirmModal.isDanger ? '#FECACA' : confirmModal.iconType === 'reset' ? '#BAE6FD' : '#FDE68A'}`,
-                  boxShadow: `0 4px 14px ${confirmModal.isDanger ? 'rgba(220, 38, 38, 0.15)' : 'rgba(2, 132, 199, 0.15)'}`
-                }}
-              >
-                {confirmModal.isDanger ? (
-                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                    <polyline points="3 6 5 6 21 6" />
-                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                    <line x1="10" y1="11" x2="10" y2="17" />
-                    <line x1="14" y1="11" x2="14" y2="17" />
-                  </svg>
-                ) : confirmModal.iconType === 'reset' ? (
-                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                    <polyline points="1 4 1 10 7 10" />
-                    <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
-                  </svg>
-                ) : (
-                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="12" cy="12" r="10" />
-                    <line x1="12" y1="8" x2="12" y2="12" />
-                    <line x1="12" y1="16" x2="12.01" y2="16" />
-                  </svg>
-                )}
-              </div>
-
-              {/* Title & Message */}
-              <h3
-                style={{
-                  fontFamily: "'Outfit', sans-serif",
-                  fontSize: '20px',
-                  fontWeight: 800,
-                  color: '#0F172A',
-                  margin: '0 0 10px 0',
-                  letterSpacing: '-0.3px'
-                }}
-              >
-                {confirmModal.title}
-              </h3>
-
-              <p
-                style={{
-                  fontSize: '14px',
-                  lineHeight: '1.55',
-                  color: '#64748B',
-                  margin: '0 0 26px 0',
-                  whiteSpace: 'pre-line'
-                }}
-              >
-                {confirmModal.message}
-              </p>
-
-              {/* Action Buttons */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '12px' }}>
-                <button
-                  type="button"
-                  onClick={() => setConfirmModal(prev => ({ ...prev, isOpen: false }))}
-                  style={{
-                    flex: 1,
-                    padding: '11px 18px',
-                    borderRadius: '10px',
-                    border: '1.5px solid #CBD5E1',
-                    backgroundColor: '#FFFFFF',
-                    color: '#475569',
-                    fontSize: '14px',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    transition: 'all 0.15s ease'
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.backgroundColor = '#F8FAFC';
-                    e.currentTarget.style.borderColor = '#94A3B8';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.backgroundColor = '#FFFFFF';
-                    e.currentTarget.style.borderColor = '#CBD5E1';
-                  }}
-                >
-                  {confirmModal.cancelText || 'Cancel'}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (confirmModal.onConfirm) confirmModal.onConfirm();
-                  }}
-                  style={{
-                    flex: 1,
-                    padding: '11px 20px',
-                    borderRadius: '10px',
-                    border: 'none',
-                    backgroundColor: confirmModal.isDanger ? '#DC2626' : '#0D9488',
-                    color: '#FFFFFF',
-                    fontSize: '14px',
-                    fontWeight: 800,
-                    cursor: 'pointer',
-                    boxShadow: confirmModal.isDanger
-                      ? '0 4px 14px rgba(220, 38, 38, 0.35)'
-                      : '0 4px 14px rgba(13, 148, 136, 0.35)',
-                    transition: 'all 0.15s ease'
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.backgroundColor = confirmModal.isDanger ? '#B91C1C' : '#0F766E';
-                    e.currentTarget.style.transform = 'translateY(-1px)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.backgroundColor = confirmModal.isDanger ? '#DC2626' : '#0D9488';
-                    e.currentTarget.style.transform = 'translateY(0)';
-                  }}
-                >
-                  {confirmModal.confirmText || 'Confirm'}
-                </button>
-              </div>
-            </div>
+            {/* ═══ FIGMA HANDOFF MODAL 5: ASSIGN COACH TO A GROUP ═══ */}
+            {showAssignCoachToGroupModal && (() => {
+              const selCoach = allInstructors.find(i => String(i.id) === String(step3SelectedCoachId));
+              const currentSlotObj = slots.find(s => String(s.id) === String(step3SlotFilter)) || slots[0];
+              const slotTimeLabel = currentSlotObj?.startTime || currentSlotObj?.time || 'Selected Slot';
+              const targetGrp = displayedTrainingGroups.find(g => String(g.id) === String(assignCoachTargetGroupId));
+              return (
+                <div className="ns-modal-overlay" style={{ zIndex: 1250 }} onClick={() => setShowAssignCoachToGroupModal(false)}>
+                  <div className="ns-modal-card" style={{ maxWidth: '460px', width: '94%', textAlign: 'left', padding: '16px', maxHeight: '88vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+                      <div style={{ minWidth: 0 }}>
+                        <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0F172A' }}>Assign to a group</h3>
+                        <div style={{ fontSize: '12px', color: '#64748B', marginTop: '2px' }}>1 instructor selected · {slotTimeLabel}</div>
+                      </div>
+                      <button type="button" onClick={() => setShowAssignCoachToGroupModal(false)} style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#F8FAFC', fontSize: '12px', fontWeight: 700, color: '#334155', cursor: 'pointer', flexShrink: 0 }}>Cancel</button>
+                    </div>
+                    {selCoach && (
+                      <div style={{ border: '1.5px solid #60A5FA', borderRadius: '12px', padding: '12px 14px', display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '14px' }}>
+                        <UserAvatar src={selCoach.avatar} name={selCoach.name} size={38} />
+                        <div>
+                          <div style={{ fontSize: '14.5px', fontWeight: 800, color: '#0F172A' }}>{selCoach.name}</div>
+                          <div style={{ fontSize: '12px', color: '#64748B' }}>{selCoach.role || 'Instructor'}</div>
+                        </div>
+                      </div>
+                    )}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '14px' }}>
+                      {displayedTrainingGroups.map(grp => {
+                        const isSel = String(assignCoachTargetGroupId) === String(grp.id);
+                        const coachIds = grp.assignedInstructorIds || (grp.assignedInstructorId ? [grp.assignedInstructorId] : []);
+                        const coachNames = coachIds.map(id => allInstructors.find(i => String(i.id) === String(id))?.name).filter(Boolean);
+                        return (
+                          <button key={grp.id} type="button" onClick={() => setAssignCoachTargetGroupId(grp.id)} style={{ width: '100%', textAlign: 'left', padding: '12px 14px', borderRadius: '10px', border: isSel ? '1.5px solid #2563EB' : '1px solid #E2E8F0', background: isSel ? '#EFF6FF' : '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}>
+                            <div>
+                              <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A' }}>{grp.name}</div>
+                              <div style={{ fontSize: '12px', color: coachNames.length === 0 ? '#0F172A' : '#64748B', fontWeight: coachNames.length === 0 ? 700 : 500 }}>
+                                {(grp.studentIds || []).length} students · {coachNames.length > 0 ? `${coachNames.join(', ')} assigned` : 'Needs instructor'}
+                              </div>
+                            </div>
+                            <span style={{ width: '18px', height: '18px', borderRadius: '50%', border: isSel ? '5px solid #2563EB' : '1.5px solid #94A3B8', background: '#FFFFFF' }} />
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <button type="button" disabled={!assignCoachTargetGroupId} onClick={confirmAssignCoachToGroup} style={{ width: '100%', padding: '12px', borderRadius: '10px', border: 'none', background: assignCoachTargetGroupId ? '#3B8E82' : '#CBD5E1', color: '#FFFFFF', fontSize: '13.5px', fontWeight: 800, cursor: assignCoachTargetGroupId ? 'pointer' : 'not-allowed' }}>
+                      Assign to {targetGrp?.name || 'Group'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
       </div>
 
-      {/* Scoped Styling for the 3-Step Wizard Flow (Rendered for both Modal & Standalone page) */}
-      <style>{`
-        .ns-root {
-          display: flex;
-          flex-direction: column;
-          min-height: 100vh;
-          width: 100%;
-          max-width: 100vw;
-          overflow-x: hidden;
-          background-color: #F8FAFC;
-          font-family: 'Instrument Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-          color: #0F172A;
-          box-sizing: border-box;
-        }
-
-        .ns-container, .ns-modal-container {
-          font-family: 'Instrument Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-          color: #0F172A;
-        }
-
-        .ns-container {
-          flex: 1;
-          margin-top: 72px;
-          min-height: calc(100vh - 72px);
-          height: auto;
-          padding: 24px 32px 120px 32px;
-          display: flex;
-          flex-direction: column;
-          gap: 16px;
-          overflow-y: visible;
-          overflow-x: hidden;
-          max-width: 1400px;
-          width: 100%;
-          margin-left: auto;
-          margin-right: auto;
-          box-sizing: border-box;
-          -webkit-overflow-scrolling: touch;
-        }
-
-        .ns-step-content {
-          display: flex;
-          flex-direction: column;
-          flex: 1;
-          width: 100%;
-        }
-
-        .ns-modal-body-scroll {
-          overflow-y: auto;
-          overflow-x: hidden;
-          flex: 1;
-          display: flex;
-          flex-direction: column;
-          -webkit-overflow-scrolling: touch;
-          overflow-anchor: none;
-        }
-
-        .ns-student-grid {
-          overflow-anchor: none;
-        }
-
-        /* ─── Top Header & Stepper ─── */
-        .ns-header {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          padding-bottom: 8px;
-          gap: 16px;
-        }
-
-        .ns-header-left {
-          display: flex;
-          align-items: center;
-          gap: 12px;
-          flex: 1;
-          justify-content: flex-start;
-          min-width: 0;
-        }
-
-        .ns-header-center {
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          flex-shrink: 0;
-        }
-
-        .ns-title {
-          font-family: 'Outfit', sans-serif;
-          font-size: 26px;
-          font-weight: 700;
-          color: #0F172A;
-          margin: 0;
-        }
-
-        .ns-status-tag {
-          font-size: 11px;
-          font-weight: 600;
-          padding: 3px 10px;
-          border-radius: 9999px;
-          text-transform: capitalize;
-        }
-        .ns-status-tag.upcoming {
-          background-color: #E0F2FE;
-          color: #0284C7;
-        }
-        .ns-status-tag.review {
-          background-color: #F1F5F9;
-          color: #475569;
-        }
-
-        .ns-stepper {
-          display: flex;
-          align-items: center;
-          gap: 14px;
-        }
-
-        .ns-step-item {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          cursor: pointer;
-          font-size: 13px;
-          font-weight: 500;
-          color: #64748B;
-          transition: all 0.15s;
-          padding: 4px 6px;
-          border-radius: 6px;
-        }
-        .ns-step-item:hover {
-          color: #0284C7;
-          background-color: #F8FAFC;
-        }
-        .ns-step-item.active {
-          color: #0284C7;
-          font-weight: 700;
-        }
-        .ns-step-item.completed {
-          color: #10B981;
-          font-weight: 600;
-        }
-        .ns-step-item.ns-step-disabled {
-          opacity: 0.4;
-          cursor: not-allowed !important;
-          pointer-events: none;
-        }
-
-        .ns-step-circle {
-          width: 22px;
-          height: 22px;
-          border-radius: 50%;
-          background-color: #E2E8F0;
-          color: #64748B;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 11px;
-          font-weight: 700;
-        }
-        .ns-step-item.active .ns-step-circle {
-          background-color: #0284C7;
-          color: #FFFFFF;
-        }
-        .ns-step-item.completed .ns-step-circle {
-          background-color: #10B981;
-          color: #FFFFFF;
-        }
-
-        .ns-step-chevron {
-          color: #CBD5E1;
-          font-weight: 400;
-          margin-left: 4px;
-        }
-
-        .ns-header-right {
-          display: flex;
-          align-items: center;
-          justify-content: flex-end;
-          flex: 1;
-          gap: 16px;
-        }
-        .ns-header-close-wrap {
-          display: flex;
-          align-items: center;
-          margin-left: 2px;
-        }
-        .ns-forecast-label {
-          color: #64748B;
-        }
-        .ns-forecast-val {
-          color: #0284C7;
-          font-weight: 700;
-        }
-        .ns-forecast-icon {
-          margin-left: 2px;
-        }
-
-        /* ─── Selected Banner ─── */
-        .ns-selected-banner {
-          background-color: #EFF6FF;
-          border: 1px solid #BFDBFE;
-          border-radius: 10px;
-          padding: 12px 18px;
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          font-size: 14px;
-          color: #1E3A8A;
-        }
-        .ns-banner-text strong {
-          color: #1E40AF;
-        }
-
-        /* ─── Cards & Containers ─── */
-        .ns-card {
-          background: #FFFFFF;
-          border: 1px solid #E2E8F0;
-          border-radius: 16px;
-          padding: 24px;
-          box-shadow: 0 1px 3px rgba(0,0,0,0.02);
-        }
-
-        .ns-card-heading {
-          font-family: 'Outfit', sans-serif;
-          font-size: 16px;
-          font-weight: 700;
-          color: #0F172A;
-          margin: 0 0 16px 0;
-        }
-
-        /* ─── Buttons ─── */
-        .ns-primary-btn {
-          background-color: #00D1B2;
-          color: #FFFFFF;
-          border: none;
-          border-radius: 10px;
-          padding: 14px 24px;
-          font-size: 15px;
-          font-weight: 600;
-          cursor: pointer;
-          transition: background-color 0.15s, transform 0.1s;
-        }
-        .ns-primary-btn:hover {
-          background-color: #00B89C;
-        }
-        .ns-primary-btn.full-width {
-          width: 100%;
-        }
-        .ns-primary-btn:disabled {
-          opacity: 0.65;
-          cursor: not-allowed;
-        }
-
-        .ns-secondary-btn {
-          background: #FFFFFF;
-          color: #0F172A;
-          border: 1.5px solid #CBD5E1;
-          border-radius: 10px;
-          padding: 12px 20px;
-          font-size: 14px;
-          font-weight: 600;
-          cursor: pointer;
-        }
-
-        /* ═════════════════════════════════════════════════════════════════ */
-        /* STEP 1 SPECIFIC STYLES                                          */
-        /* ═════════════════════════════════════════════════════════════════ */
-        .ns-step1-grid {
-          display: grid;
-          grid-template-columns: 1fr 380px;
-          gap: 24px;
-          align-items: stretch;
-        }
-
-        .ns-step1-date-card {
-          margin: 0;
-          height: 100%;
-          box-sizing: border-box;
-        }
-
-        .ns-step1-pool-card {
-          margin: 0;
-          height: 100%;
-          box-sizing: border-box;
-          display: flex;
-          flex-direction: column;
-          justify-content: space-between;
-        }
-
-        .ns-step1-slots-card {
-          grid-column: 1 / -1;
-          margin: 0;
-        }
-
-        @media (max-width: 960px) {
-          .ns-step1-grid {
-            grid-template-columns: 1fr;
-          }
-        }
-
-        /* Calendar */
-        .ns-calendar-widget {
-          display: flex;
-          flex-direction: column;
-          gap: 12px;
-        }
-        .ns-cal-header {
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-        }
-        .ns-cal-month-title {
-          font-weight: 700;
-          font-size: 15px;
-          color: #0F172A;
-        }
-        .ns-cal-arrows {
-          display: flex;
-          gap: 8px;
-        }
-        .ns-cal-arrow-btn {
-          background: #F1F5F9;
-          border: 1px solid #E2E8F0;
-          border-radius: 6px;
-          width: 28px;
-          height: 28px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          cursor: pointer;
-          font-size: 14px;
-        }
-        .ns-cal-weekdays {
-          display: grid;
-          grid-template-columns: repeat(7, 1fr);
-          text-align: center;
-          font-size: 12px;
-          font-weight: 600;
-          color: #94A3B8;
-        }
-        .ns-cal-days-grid {
-          display: grid;
-          grid-template-columns: repeat(7, 1fr);
-          gap: 6px;
-        }
-        .ns-cal-day-cell {
-          position: relative;
-          height: 38px;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: center;
-          border-radius: 8px;
-          font-size: 13px;
-          cursor: pointer;
-          color: #1E293B;
-          transition: all 0.15s ease;
-        }
-        .ns-cal-day-cell:hover:not(.selected) {
-          background-color: #F1F5F9;
-        }
-        .ns-cal-day-cell.other-month {
-          color: #CBD5E1;
-        }
-        .ns-cal-day-cell.selected {
-          background-color: #0284C7;
-          color: #FFFFFF;
-          font-weight: 700;
-          border-radius: 50%;
-          width: 38px;
-          margin: 0 auto;
-        }
-        .ns-cal-day-cell.has-custom-schedule:not(.selected) {
-          font-weight: 700;
-          color: #B45309;
-        }
-        .ns-cal-custom-dot {
-          position: absolute;
-          bottom: 3px;
-          left: 50%;
-          transform: translateX(-50%);
-          width: 5px;
-          height: 5px;
-          border-radius: 50%;
-          background-color: #D97706;
-          box-shadow: 0 0 3px rgba(217, 119, 6, 0.7);
-          pointer-events: none;
-        }
-        .ns-cal-day-cell.selected .ns-cal-custom-dot {
-          bottom: 4px;
-          background-color: #FEF08A;
-          box-shadow: 0 0 4px #FEF08A;
-        }
-
-        /* Slots List */
-        .ns-slots-header-row {
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          margin-bottom: 16px;
-        }
-
-        .ns-config-link-btn {
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          background: #F1F5F9;
-          border: 1px solid #CBD5E1;
-          color: #0284C7;
-          border-radius: 8px;
-          padding: 6px 12px;
-          font-size: 12px;
-          font-weight: 600;
-          cursor: pointer;
-          transition: all 0.15s ease;
-        }
-        .ns-config-link-btn:hover {
-          background: #E0F2FE;
-          border-color: #0284C7;
-          color: #0369A1;
-        }
-
-        .ns-slots-list {
-          display: flex;
-          flex-direction: column;
-          gap: 12px;
-        }
-        .ns-slot-card {
-          border: 1.5px solid #E2E8F0;
-          border-radius: 12px;
-          padding: 16px 20px;
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          cursor: pointer;
-          transition: all 0.15s;
-          background: #FFFFFF;
-        }
-        .ns-slot-card:hover {
-          border-color: #CBD5E1;
-        }
-        .ns-slot-card.selected {
-          border-color: #0284C7;
-          background-color: #F0F9FF;
-        }
-        .ns-slot-card.is-inactive {
-          opacity: 0.72;
-          background-color: #F8FAFC;
-        }
-        .ns-slot-capacity-control {
-          display: flex;
-          align-items: center;
-          gap: 12px;
-          background: #F8FAFC;
-          padding: 6px 12px;
-          border-radius: 10px;
-          border: 1.5px solid #E2E8F0;
-          transition: all 0.2s ease;
-          flex-shrink: 0;
-        }
-        .ns-slot-card.selected .ns-slot-capacity-control {
-          background: #FFFFFF;
-          border-color: #BAE6FD;
-          box-shadow: 0 1px 4px rgba(2, 132, 199, 0.08);
-        }
-        .ns-slot-cap-text {
-          display: flex;
-          flex-direction: column;
-          text-align: right;
-        }
-        .ns-slot-cap-label {
-          font-size: 10px;
-          font-weight: 700;
-          color: #64748B;
-          text-transform: uppercase;
-          letter-spacing: 0.4px;
-        }
-        .ns-slot-cap-count {
-          font-size: 13.5px;
-          font-weight: 800;
-          color: #0F172A;
-          margin-top: 1px;
-        }
-        .ns-slot-cap-stepper {
-          display: flex;
-          align-items: center;
-          gap: 3px;
-          background: #FFFFFF;
-          padding: 3px 5px;
-          border-radius: 8px;
-          border: 1.5px solid #CBD5E1;
-        }
-        .ns-slot-stepper-btn {
-          width: 26px;
-          height: 26px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          background: #F1F5F9;
-          border: none;
-          border-radius: 6px;
-          font-size: 15px;
-          font-weight: 800;
-          color: #1E293B;
-          cursor: pointer;
-          transition: all 0.15s;
-        }
-        .ns-slot-stepper-btn:hover {
-          background: #0284C7;
-          color: #FFFFFF;
-        }
-        .ns-slot-stepper-input {
-          width: 38px;
-          height: 26px;
-          border: none;
-          outline: none;
-          text-align: center;
-          font-size: 13px;
-          font-weight: 800;
-          color: #0F172A;
-          background: transparent;
-        }
-        .ns-slot-right-actions {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          flex-shrink: 0;
-        }
-        .ns-slot-time-wrap:hover .ns-slot-time {
-          color: #0284C7;
-        }
-        .ns-slot-edit-btn {
-          width: 36px;
-          height: 36px;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          background: #F0F9FF;
-          border: 1.5px solid #BAE6FD;
-          border-radius: 9px;
-          color: #0284C7;
-          cursor: pointer;
-          transition: all 0.15s ease;
-          flex-shrink: 0;
-          padding: 0;
-        }
-        .ns-slot-edit-btn:hover {
-          background: #E0F2FE;
-          border-color: #38BDF8;
-          color: #0369A1;
-          transform: translateY(-1px);
-          box-shadow: 0 2px 6px rgba(2, 132, 199, 0.15);
-        }
-        .ns-slot-edit-btn:active {
-          transform: translateY(0);
-        }
-        .ns-slot-delete-btn {
-          width: 36px;
-          height: 36px;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          background: #FEF2F2;
-          border: 1.5px solid #FECACA;
-          border-radius: 9px;
-          color: #DC2626;
-          cursor: pointer;
-          transition: all 0.15s ease;
-          flex-shrink: 0;
-          padding: 0;
-        }
-        .ns-slot-delete-btn:hover {
-          background: #FEE2E2;
-          border-color: #F87171;
-          color: #B91C1C;
-          transform: translateY(-1px);
-          box-shadow: 0 2px 6px rgba(220, 38, 38, 0.15);
-        }
-        .ns-slot-delete-btn:active {
-          transform: translateY(0);
-        }
-        @media (max-width: 640px) {
-          .ns-slot-card {
-            flex-direction: column;
-            align-items: flex-start;
-            gap: 12px;
-          }
-          .ns-slot-right-actions {
-            width: 100%;
-            justify-content: space-between;
-          }
-          .ns-slot-capacity-control {
-            flex: 1;
-            justify-content: space-between;
-          }
-        }
-        .ns-slot-time {
-          font-size: 15px;
-          font-weight: 700;
-          color: #0F172A;
-          margin: 0;
-        }
-        .ns-slot-sub {
-          font-size: 12px;
-          color: #64748B;
-          margin: 4px 0 0 0;
-          line-height: 1.4;
-        }
-        .ns-slot-pill {
-          font-size: 11px;
-          font-weight: 600;
-          padding: 2px 7px;
-          border-radius: 5px;
-          display: inline-flex;
-          align-items: center;
-          white-space: nowrap;
-        }
-        .ns-slot-pill.active-day {
-          background-color: #DCFCE7;
-          color: #15803D;
-          border: 1px solid #BBF7D0;
-        }
-        .ns-slot-pill.off-day {
-          background-color: #F1F5F9;
-          color: #64748B;
-          border: 1px solid #E2E8F0;
-        }
-        .ns-slot-pill.inactive {
-          background-color: #FEE2E2;
-          color: #B91C1C;
-          border: 1px solid #FECACA;
-        }
-        .ns-slot-pill.clickable-toggle {
-          cursor: pointer;
-          user-select: none;
-          transition: all 0.15s ease;
-        }
-        .ns-slot-pill.clickable-toggle:hover {
-          transform: translateY(-1px);
-          box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
-          filter: brightness(0.95);
-        }
-        .ns-slot-pill.clickable-toggle:active {
-          transform: translateY(0);
-        }
-
-        .ns-slot-edit-btn {
-          background: none;
-          border: none;
-          color: #0284C7;
-          font-size: 13px;
-          font-weight: 600;
-          cursor: pointer;
-        }
-        .ns-slot-edit-btn:hover {
-          text-decoration: underline;
-        }
-        .ns-add-slot-card {
-          border: 1.5px dashed #CBD5E1;
-          border-radius: 12px;
-          padding: 14px;
-          text-align: center;
-          font-size: 14px;
-          font-weight: 600;
-          color: #64748B;
-          cursor: pointer;
-          transition: all 0.15s;
-        }
-        .ns-add-slot-card:hover {
-          background-color: #F8FAFC;
-          color: #0F172A;
-          border-color: #94A3B8;
-        }
-
-        .ns-modal-input {
-          width: 100%;
-          border: 1.5px solid #CBD5E1;
-          border-radius: 8px;
-          padding: 8px 12px;
-          font-size: 14px;
-          outline: none;
-          background-color: #FFFFFF;
-          color: #0F172A;
-          box-sizing: border-box;
-          font-family: inherit;
-        }
-        .ns-modal-input:focus {
-          border-color: #00D1B2;
-        }
-
-        /* Capacity Card */
-        .ns-capacity-box {
-          border: 1.5px solid #E2E8F0;
-          border-radius: 12px;
-          padding: 18px 20px;
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-        }
-        .ns-cap-label {
-          font-size: 12px;
-          color: #64748B;
-        }
-        .ns-cap-value {
-          font-family: 'Outfit', sans-serif;
-          font-size: 20px;
-          font-weight: 700;
-          margin: 4px 0 0 0;
-          color: #0F172A;
-        }
-        .ns-cap-stepper {
-          display: flex;
-          align-items: center;
-          gap: 12px;
-          background: #F1F5F9;
-          border-radius: 8px;
-          padding: 4px 8px;
-        }
-        .ns-stepper-btn {
-          background: #FFFFFF;
-          border: 1px solid #E2E8F0;
-          border-radius: 6px;
-          width: 32px;
-          height: 32px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 16px;
-          font-weight: 700;
-          cursor: pointer;
-        }
-        .ns-stepper-num {
-          font-weight: 700;
-          font-size: 15px;
-          min-width: 24px;
-          text-align: center;
-        }
-        .ns-stepper-input {
-          font-family: 'Outfit', sans-serif;
-          font-weight: 700;
-          font-size: 15px;
-          color: #0F172A;
-          width: 52px;
-          height: 32px;
-          text-align: center;
-          background: #FFFFFF;
-          border: 1px solid #CBD5E1;
-          border-radius: 6px;
-          padding: 0 4px;
-          outline: none;
-          box-sizing: border-box;
-          transition: border-color 0.15s, box-shadow 0.15s;
-        }
-        .ns-stepper-input:focus {
-          border-color: #0284C7;
-          box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.15);
-        }
-        .ns-stepper-input::-webkit-outer-spin-button,
-        .ns-stepper-input::-webkit-inner-spin-button {
-          -webkit-appearance: none;
-          margin: 0;
-        }
-        .ns-stepper-input[type=number] {
-          -moz-appearance: textfield;
-        }
-
-        /* Right Available Pool Card */
-        .ns-pool-card {
-          background: #FFFFFF;
-          border: 1px solid #E2E8F0;
-          border-radius: 16px;
-          padding: 24px;
-        }
-        .ns-pool-heading {
-          font-family: 'Outfit', sans-serif;
-          font-size: 16px;
-          font-weight: 700;
-          margin: 0 0 16px 0;
-        }
-        .ns-pool-stat-row {
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          font-size: 14px;
-          margin-bottom: 16px;
-        }
-        .ns-pool-label {
-          color: #64748B;
-        }
-        .ns-pool-val {
-          font-weight: 700;
-          font-size: 18px;
-        }
-        .ns-pool-breakdown {
-          display: flex;
-          flex-direction: column;
-          gap: 10px;
-          padding-bottom: 16px;
-          border-bottom: 1px solid #F1F5F9;
-        }
-        .ns-pool-item {
-          display: flex;
-          align-items: center;
-          font-size: 13px;
-          color: #475569;
-        }
-        .ns-pool-bullet {
-          margin-right: 8px;
-          font-size: 18px;
-          color: #94A3B8;
-        }
-        .ns-pool-item-name {
-          flex: 1;
-        }
-        .ns-pool-item-num {
-          font-weight: 600;
-        }
-        .ns-pool-footer {
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          font-size: 14px;
-          margin-top: 16px;
-        }
-        .ns-pool-space {
-          color: #0284C7;
-          font-weight: 700;
-        }
-
-        /* Dark Today's Tides Card */
-        .ns-tides-card {
-          background-color: #0F172A;
-          color: #F8FAFC;
-          border-radius: 16px;
-          padding: 24px;
-          display: flex;
-          flex-direction: column;
-          gap: 16px;
-        }
-        .ns-tides-search {
-          background-color: #1E293B;
-          border-radius: 8px;
-          padding: 8px 12px;
-          display: flex;
-          align-items: center;
-          gap: 8px;
-        }
-        .ns-search-icon {
-          font-size: 12px;
-        }
-        .ns-tides-input {
-          background: transparent;
-          border: none;
-          outline: none;
-          color: #F8FAFC;
-          font-size: 13px;
-          width: 100%;
-        }
-        .ns-tides-title {
-          font-family: 'Outfit', sans-serif;
-          font-size: 16px;
-          font-weight: 700;
-          margin: 0;
-        }
-        .ns-tides-sub {
-          font-size: 12px;
-          color: #94A3B8;
-        }
-        .ns-tide-chart-wrap {
-          position: relative;
-          height: 80px;
-          margin: 6px 0;
-        }
-        .ns-tide-svg {
-          width: 100%;
-          height: 100%;
-        }
-        .ns-tide-axis {
-          display: flex;
-          justify-content: space-between;
-          font-size: 11px;
-          color: #64748B;
-          margin-top: 4px;
-        }
-        .ns-tide-rows {
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-          border-top: 1px solid #1E293B;
-          padding-top: 12px;
-        }
-        .ns-tide-row {
-          display: flex;
-          align-items: center;
-          font-size: 12px;
-        }
-        .ns-tide-tag {
-          font-size: 10px;
-          font-weight: 700;
-          padding: 2px 6px;
-          border-radius: 4px;
-          width: 38px;
-          text-align: center;
-          margin-right: 12px;
-        }
-        .ns-tide-tag.high {
-          background: #0284C7;
-          color: #FFF;
-        }
-        .ns-tide-tag.low {
-          background: #334155;
-          color: #E2E8F0;
-        }
-        .ns-tide-height {
-          font-weight: 600;
-          flex: 1;
-        }
-        .ns-tide-time {
-          color: #94A3B8;
-        }
-        .ns-tides-footer {
-          display: flex;
-          justify-content: space-between;
-          font-size: 12px;
-          color: #94A3B8;
-          border-top: 1px solid #1E293B;
-          padding-top: 12px;
-        }
-        .ns-tides-footer strong {
-          color: #F8FAFC;
-        }
-
-        /* ═════════════════════════════════════════════════════════════════ */
-        /* STEP 2 SPECIFIC STYLES                                          */
-        /* ═════════════════════════════════════════════════════════════════ */
-        .ns-step2-wrap {
-          display: flex;
-          flex-direction: column;
-          gap: 20px;
-          padding-bottom: 12px;
-          position: relative;
-        }
-
-        .ns-filters-card {
-          background: #FFFFFF;
-          border: 1px solid #E2E8F0;
-          border-radius: 12px;
-          padding: 16px 20px;
-        }
-        .ns-filter-row {
-          display: flex;
-          align-items: center;
-          gap: 16px;
-        }
-        .ns-filter-label {
-          font-size: 13px;
-          font-weight: 600;
-          color: #64748B;
-          min-width: 110px;
-        }
-        .ns-pill-group {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 8px;
-        }
-        .ns-pill {
-          background: #FFFFFF;
-          border: 1px solid #E2E8F0;
-          border-radius: 9999px;
-          padding: 6px 14px;
-          font-size: 12px;
-          font-weight: 500;
-          color: #475569;
-          cursor: pointer;
-          transition: all 0.15s;
-        }
-        .ns-pill.active {
-          background: #0284C7;
-          border-color: #0284C7;
-          color: #FFFFFF;
-          font-weight: 600;
-        }
-
-        .ns-pool-section {
-          background: #FFFFFF;
-          border: 1px solid #E2E8F0;
-          border-radius: 16px;
-          padding: 20px 24px;
-        }
-        .ns-pool-section-header {
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          margin-bottom: 16px;
-        }
-        .ns-pool-sec-title {
-          font-family: 'Outfit', sans-serif;
-          font-size: 16px;
-          font-weight: 700;
-          margin: 0;
-          color: #0F172A;
-        }
-        .ns-pool-sec-actions {
-          display: flex;
-          gap: 8px;
-        }
-        .ns-sec-btn {
-          background: #F8FAFC;
-          border: 1px solid #E2E8F0;
-          border-radius: 6px;
-          padding: 6px 12px;
-          font-size: 12px;
-          font-weight: 600;
-          color: #475569;
-          cursor: pointer;
-        }
-        .ns-sec-btn:hover {
-          background: #F1F5F9;
-        }
-
-        .ns-refresh-btn {
-          background: #FFFFFF;
-          color: #0284C7;
-          border: 1px solid #BAE6FD;
-          border-radius: 8px;
-          padding: 7px 14px;
-          font-size: 12.5px;
-          font-weight: 700;
-          cursor: pointer;
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-          box-shadow: 0 1px 3px rgba(2, 132, 199, 0.08);
-          letter-spacing: 0.2px;
-        }
-        .ns-refresh-btn:hover:not(:disabled) {
-          background: #F0F9FF;
-          border-color: #0284C7;
-          color: #0369A1;
-          transform: translateY(-1px);
-          box-shadow: 0 3px 8px rgba(2, 132, 199, 0.18);
-        }
-        .ns-refresh-btn:active:not(:disabled) {
-          transform: translateY(0);
-        }
-        .ns-refresh-btn:disabled {
-          opacity: 0.7;
-          cursor: not-allowed;
-        }
-        @keyframes ns-spin {
-          from { transform: rotate(0deg); }
-          to { transform: rotate(360deg); }
-        }
-        .ns-spinning {
-          animation: ns-spin 0.8s linear infinite;
-          display: inline-block;
-          transform-origin: center;
-        }
-
-        .ns-select-all-btn {
-          background: linear-gradient(135deg, #0284C7 0%, #0369A1 100%);
-          color: #FFFFFF;
-          border: 1px solid #0284C7;
-          border-radius: 8px;
-          padding: 7px 15px;
-          font-size: 12.5px;
-          font-weight: 700;
-          cursor: pointer;
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-          box-shadow: 0 2px 6px rgba(2, 132, 199, 0.25);
-          letter-spacing: 0.2px;
-        }
-        .ns-select-all-btn:hover {
-          background: linear-gradient(135deg, #0369A1 0%, #075985 100%);
-          border-color: #0369A1;
-          transform: translateY(-1px);
-          box-shadow: 0 4px 12px rgba(2, 132, 199, 0.35);
-        }
-        .ns-select-all-btn:active {
-          transform: translateY(0);
-        }
-        .ns-select-all-btn.deselect {
-          background: #F1F5F9;
-          color: #475569;
-          border: 1px solid #CBD5E1;
-          box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-        }
-        .ns-select-all-btn.deselect:hover {
-          background: #E2E8F0;
-          color: #0F172A;
-          border-color: #94A3B8;
-        }
-
-        .ns-student-list {
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-        }
-        .ns-student-row {
-          display: flex;
-          align-items: center;
-          padding: 12px 16px;
-          border-radius: 10px;
-          border: 1px solid #E2E8F0;
-          background: #FFFFFF;
-          cursor: pointer;
-          transition: all 0.15s;
-          gap: 14px;
-        }
-        .ns-student-row:hover {
-          border-color: #CBD5E1;
-          background-color: #F8FAFC;
-        }
-        .ns-student-row.selected {
-          border-color: #CBD5E1;
-          background-color: #FFFFFF;
-        }
-        .ns-custom-checkbox {
-          width: 18px;
-          height: 18px;
-          border-radius: 4px;
-          border: 1.5px solid #CBD5E1;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          background: #FFFFFF;
-          font-size: 11px;
-          font-weight: 700;
-          color: #FFFFFF;
-          flex-shrink: 0;
-        }
-        .ns-student-row.selected .ns-custom-checkbox {
-          background-color: #0284C7;
-          border-color: #0284C7;
-        }
-        .ns-avatar-initials {
-          width: 32px;
-          height: 32px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 11px;
-          font-weight: 700;
-          color: #FFFFFF;
-          border-radius: 50%;
-          flex-shrink: 0;
-        }
-        .ns-student-avatar {
-          width: 32px;
-          height: 32px;
-          border-radius: 50%;
-          object-fit: cover;
-          flex-shrink: 0;
-        }
-        .ns-student-name {
-          font-size: 14px;
-          font-weight: 600;
-          color: #0F172A;
-          flex: 1;
-        }
-        .ns-day-progress-badge {
-          font-size: 11.5px;
-          font-weight: 700;
-          color: #0284C7;
-          background: #E0F2FE;
-          border: 1px solid #BAE6FD;
-          padding: 3px 10px;
-          border-radius: 6px;
-          display: inline-flex;
-          align-items: center;
-          gap: 4px;
-          white-space: nowrap;
-          letter-spacing: 0.2px;
-          flex-shrink: 0;
-        }
-        .ns-student-group-label {
-          font-size: 12px;
-          color: #64748B;
-          margin-right: 16px;
-          flex-shrink: 0;
-        }
-
-        .ns-level-badge {
-          font-size: 11px;
-          font-weight: 600;
-          padding: 3px 10px;
-          border-radius: 9999px;
-          border: 1px solid;
-          flex-shrink: 0;
-        }
-
-        /* Sticky Bar Centered Floating Wrapper */
-        .ns-sticky-bar-wrapper {
-          position: sticky;
-          bottom: 14px;
-          left: 0;
-          width: 100%;
-          display: flex;
-          justify-content: center;
-          align-items: center;
-          z-index: 99;
-          margin-top: auto;
-          padding-top: 16px;
-          pointer-events: none;
-        }
-
-        /* Bottom Sticky Bar */
-        .ns-sticky-bar {
-          pointer-events: auto;
-          position: relative;
-          width: 100%;
-          max-width: 1260px;
-          box-sizing: border-box;
-          background-color: #0A0F1D;
-          color: #FFFFFF;
-          padding: 8px 16px;
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 10px;
-          z-index: 50;
-          box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.08);
-          border-radius: 12px;
-          margin: 0 auto;
-        }
-
-        .ns-modal-container .ns-sticky-bar {
-          pointer-events: auto;
-          position: relative;
-          width: 100%;
-          max-width: 1260px;
-          box-sizing: border-box;
-          border-radius: 12px;
-          margin: 0 auto;
-          padding: 8px 16px;
-          gap: 10px;
-          background-color: #0A0F1D;
-          z-index: 50;
-          box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.08);
-        }
-        .ns-sb-left {
-          display: flex;
-          align-items: center;
-          gap: 16px;
-        }
-        .ns-sb-target-label {
-          font-size: 10px;
-          font-weight: 700;
-          color: #00D1B2;
-          background: rgba(0,209,178,0.15);
-          padding: 3px 8px;
-          border-radius: 4px;
-        }
-        .ns-sb-capacity {
-          font-size: 15px;
-          font-weight: 700;
-        }
-        .ns-slot-pills-wrap {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 10px;
-          align-items: center;
-        }
-        .ns-slot-pill-btn {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          padding: 6px 14px 6px 8px;
-          background: #F8FAFC;
-          border: 1.5px solid #E2E8F0;
-          border-radius: 9999px;
-          cursor: pointer;
-          transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-          color: #334155;
-          font-size: 13px;
-          font-weight: 600;
-          outline: none;
-        }
-        .ns-slot-pill-btn:hover {
-          background: #F1F5F9;
-          border-color: #CBD5E1;
-          transform: translateY(-1px);
-        }
-        .ns-slot-pill-btn.active {
-          background: #ECFDF5;
-          border-color: #10B981;
-          color: #065F46;
-          box-shadow: 0 2px 8px rgba(16, 185, 129, 0.2);
-        }
-        .ns-slot-pill-num {
-          width: 22px;
-          height: 22px;
-          border-radius: 50%;
-          background: #E2E8F0;
-          color: #64748B;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 11px;
-          font-weight: 700;
-          transition: all 0.2s;
-        }
-        .ns-slot-pill-btn.active .ns-slot-pill-num {
-          background: #10B981;
-          color: #FFFFFF;
-        }
-        .ns-slot-pill-time {
-          font-size: 13px;
-          font-weight: 700;
-        }
-        .ns-slot-pill-active-badge {
-          font-size: 10px;
-          font-weight: 700;
-          background: #10B981;
-          color: #FFFFFF;
-          padding: 2px 7px;
-          border-radius: 9999px;
-          text-transform: uppercase;
-          letter-spacing: 0.3px;
-        }
-
-        .ns-slot-indicator {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          font-size: 13px;
-          color: #94A3B8;
-          cursor: pointer;
-        }
-        .ns-slot-indicator.active {
-          color: #FFFFFF;
-          font-weight: 700;
-        }
-        .ns-slot-dot {
-          width: 20px;
-          height: 20px;
-          border-radius: 50%;
-          background-color: #334155;
-          color: #94A3B8;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 11px;
-        }
-        .ns-slot-indicator.active .ns-slot-dot {
-          background-color: #10B981;
-          color: #FFFFFF;
-        }
-
-        /* ═════════════════════════════════════════════════════════════════ */
-        /* STEP 3 SPECIFIC STYLES                                          */
-        /* ═════════════════════════════════════════════════════════════════ */
-        .ns-step3-wrap {
-          display: flex;
-          flex-direction: column;
-          gap: 12px;
-          flex: 1;
-          width: 100%;
-        }
-
-        .ns-step3-stats-grid {
-          display: grid;
-          grid-template-columns: repeat(3, 1fr);
-          gap: 10px;
-        }
-        @media (max-width: 900px) {
-          .ns-step3-stats-grid {
-            grid-template-columns: 1fr;
-          }
-        }
-        .ns-stat-card {
-          background: #FFFFFF;
-          border: 1px solid #E2E8F0;
-          border-radius: 10px;
-          padding: 8px 16px;
-          display: flex;
-          align-items: center;
-          gap: 12px;
-        }
-        .ns-sc-value {
-          font-family: 'Outfit', sans-serif;
-          font-size: 20px;
-          font-weight: 700;
-          color: #0F172A;
-          margin: 0;
-          line-height: 1;
-        }
-        .ns-sc-label {
-          font-size: 12px;
-          font-weight: 600;
-          color: #64748B;
-        }
-
-        .ns-step3-filters-card {
-          background: #FFFFFF;
-          border: 1px solid #E2E8F0;
-          border-radius: 10px;
-          padding: 10px 16px !important;
-        }
-
-        /* 3-Column Workspace */
-        .ns-step3-workspace {
-          display: grid;
-          grid-template-columns: minmax(320px, 1fr) minmax(360px, 1.2fr) minmax(300px, 1fr);
-          gap: 16px;
-          align-items: start;
-          max-width: 100%;
-          overflow-x: auto;
-          -webkit-overflow-scrolling: touch;
-          padding-bottom: 12px;
-        }
-        .ns-step3-workspace::-webkit-scrollbar {
-          height: 6px;
-        }
-        .ns-step3-workspace::-webkit-scrollbar-track {
-          background: #F1F5F9;
-          border-radius: 4px;
-        }
-        .ns-step3-workspace::-webkit-scrollbar-thumb {
-          background: #CBD5E1;
-          border-radius: 4px;
-        }
-        .ns-step3-filters-grid {
-          display: grid;
-          grid-template-columns: repeat(5, 1fr);
-          gap: 6px;
-          width: 100%;
-          box-sizing: border-box;
-        }
-        .ns-ws-col {
-          background: #FFFFFF;
-          border: 1px solid #E2E8F0;
-          border-radius: 16px;
-          padding: 18px;
-          display: flex;
-          flex-direction: column;
-          gap: 14px;
-          min-height: 600px;
-        }
-        .ns-col-head {
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-        }
-        .ns-col-title {
-          font-family: 'Outfit', sans-serif;
-          font-size: 16px;
-          font-weight: 700;
-          margin: 0;
-        }
-        .ns-col-badge {
-          background: #F1F5F9;
-          font-size: 12px;
-          font-weight: 600;
-          color: #64748B;
-          padding: 3px 8px;
-          border-radius: 6px;
-        }
-
-        .ns-day-tabs {
-          display: flex;
-          gap: 6px;
-          overflow-x: auto;
-          padding-bottom: 4px;
-        }
-        .ns-day-tab {
-          background: #F8FAFC;
-          border: 1px solid #E2E8F0;
-          border-radius: 6px;
-          padding: 4px 10px;
-          font-size: 12px;
-          font-weight: 500;
-          color: #64748B;
-          cursor: pointer;
-          white-space: nowrap;
-        }
-        .ns-day-tab.active {
-          background: #0284C7;
-          border-color: #0284C7;
-          color: #FFFFFF;
-          font-weight: 600;
-        }
-
-        .ns-ws-search {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          background: #F8FAFC;
-          border: 1px solid #E2E8F0;
-          border-radius: 8px;
-          padding: 8px 12px;
-        }
-        .ns-ws-search input {
-          border: none;
-          background: transparent;
-          outline: none;
-          font-size: 13px;
-          width: 100%;
-        }
-
-        .ns-ws-student-list {
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-          min-height: 480px;
-          max-height: calc(88vh - 220px);
-          overflow-y: auto;
-          overflow-x: auto;
-          -webkit-overflow-scrolling: touch;
-          padding-right: 4px;
-          padding-bottom: 8px;
-        }
-        .ns-ws-student-list::-webkit-scrollbar {
-          height: 6px;
-          width: 6px;
-        }
-        .ns-ws-student-list::-webkit-scrollbar-track {
-          background: #F1F5F9;
-          border-radius: 4px;
-        }
-        .ns-ws-student-list::-webkit-scrollbar-thumb {
-          background: #CBD5E1;
-          border-radius: 4px;
-        }
-        .ns-ws-student-list::-webkit-scrollbar-thumb:hover {
-          background: #94A3B8;
-        }
-        .ns-ws-student-item {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          padding: 8px 12px;
-          border-radius: 10px;
-          background: #FFFFFF;
-          border: 1px solid #E2E8F0;
-          cursor: pointer;
-          transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
-          user-select: none;
-          width: max-content;
-          min-width: 100%;
-          box-sizing: border-box;
-          position: relative;
-        }
-        .ns-ws-student-item:hover {
-          background-color: #F8FAFC;
-          border-color: #CBD5E1;
-        }
-        .ns-ws-student-item.active {
-          background-color: #F0F9FF;
-          border-color: #0284C7;
-          box-shadow: 0 0 0 1px #0284C7;
-        }
-        .ns-ws-student-item.ns-ws-guest-item {
-          margin-left: 16px;
-          width: max-content;
-          min-width: calc(100% - 16px);
-          box-sizing: border-box;
-          background-color: #F0F9FF;
-          border-color: #BAE6FD;
-          border-left: 4px solid #0284C7;
-        }
-        .ns-ws-student-item.ns-ws-guest-item:hover {
-          background-color: #E0F2FE;
-          border-color: #7DD3FC;
-          border-left-color: #0284C7;
-        }
-        .ns-ws-student-item.ns-ws-guest-item.active {
-          background-color: #E0F2FE;
-          border-color: #0284C7;
-          border-left: 4px solid #0284C7;
-          box-shadow: 0 0 0 1px #0284C7;
-        }
-
-        .ns-ws-student-left {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          flex-shrink: 0;
-        }
-
-        .ns-checkbox-box {
-          width: 16px;
-          height: 16px;
-          border-radius: 4px;
-          border: 1.5px solid #CBD5E1;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          background: #FFFFFF;
-          flex-shrink: 0;
-          transition: all 0.15s ease;
-        }
-        .ns-checkbox-box.checked {
-          background-color: #0284C7;
-          border-color: #0284C7;
-        }
-        .ns-ws-avatar {
-          width: 30px;
-          height: 30px;
-          border-radius: 50%;
-          object-fit: cover;
-          flex-shrink: 0;
-        }
-        .ns-ws-student-body {
-          flex: 1;
-          min-width: max-content;
-          display: flex;
-          flex-direction: column;
-          gap: 4px;
-        }
-        .ns-ws-student-top {
-          display: flex;
-          align-items: center;
-          gap: 7px;
-          min-width: max-content;
-          white-space: nowrap;
-        }
-        .ns-ws-name {
-          font-size: 13.5px;
-          font-weight: 700;
-          color: #0F172A;
-          white-space: nowrap;
-          flex-shrink: 0;
-          min-width: max-content;
-        }
-        .ns-ws-student-meta {
-          display: flex;
-          align-items: center;
-          gap: 5px;
-          min-width: max-content;
-          white-space: nowrap;
-        }
-        .ns-ws-group-badge {
-          white-space: nowrap;
-          flex-shrink: 0;
-        }
-        .ns-ws-slot-badge {
-          white-space: nowrap;
-          flex-shrink: 0;
-        }
-        .ns-ws-day-tag {
-          font-size: 11px;
-          color: #64748B;
-          white-space: nowrap;
-        }
-
-        .ns-ws-col-footer {
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          border-top: 1px solid #F1F5F9;
-          padding-top: 14px;
-          margin-top: auto;
-        }
-        .ns-selected-count {
-          font-size: 13px;
-          font-weight: 600;
-          color: #0F172A;
-        }
-        .ns-create-grp-btn {
-          background: linear-gradient(135deg, #0D9488 0%, #0F766E 100%);
-          color: #FFFFFF;
-          border: none;
-          border-radius: 8px;
-          padding: 7px 14px;
-          font-size: 12.5px;
-          font-weight: 700;
-          cursor: pointer;
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          transition: all 0.2s ease;
-          box-shadow: 0 2px 6px rgba(13, 148, 136, 0.25);
-        }
-        .ns-create-grp-btn:hover {
-          background: linear-gradient(135deg, #0F766E 0%, #115E59 100%);
-          transform: translateY(-1px);
-          box-shadow: 0 4px 10px rgba(13, 148, 136, 0.35);
-        }
-        .ns-create-grp-btn:active {
-          transform: translateY(0);
-        }
-        .ns-create-next-group-card.highlight-pulse {
-          border-color: #0D9488 !important;
-          background: #F0FDFA !important;
-          box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.25) !important;
-        }
-
-        /* Column 2: Groups */
-        .ns-add-grp-btn {
-          background: #F1F5F9;
-          border: 1px solid #E2E8F0;
-          border-radius: 6px;
-          padding: 4px 10px;
-          font-size: 12px;
-          font-weight: 600;
-          color: #0F172A;
-          cursor: pointer;
-        }
-        .ns-training-groups-list {
-          display: flex;
-          flex-direction: column;
-          gap: 14px;
-          min-height: 520px;
-          max-height: calc(88vh - 200px);
-          overflow-y: auto;
-          scroll-behavior: smooth;
-          padding-bottom: 300px;
-        }
-
-        @keyframes pulseBorder {
-          0% { border-color: #0D9488; box-shadow: 0 0 0 0 rgba(13, 148, 136, 0.4); transform: scale(1); }
-          50% { border-color: #0D9488; box-shadow: 0 0 0 8px rgba(13, 148, 136, 0.15); transform: scale(1.015); }
-          100% { border-color: #CBD5E1; box-shadow: none; transform: scale(1); }
-        }
-        .highlight-pulse {
-          animation: pulseBorder 1.2s ease-in-out;
-        }
-        .ns-training-groups-list::-webkit-scrollbar {
-          width: 7px;
-        }
-        .ns-training-groups-list::-webkit-scrollbar-track {
-          background: #F1F5F9;
-          border-radius: 4px;
-        }
-        .ns-training-groups-list::-webkit-scrollbar-thumb {
-          background: #CBD5E1;
-          border-radius: 4px;
-        }
-        .ns-training-groups-list::-webkit-scrollbar-thumb:hover {
-          background: #94A3B8;
-        }
-        .ns-drag-grip {
-          color: #94A3B8;
-          font-size: 14px;
-          cursor: grab;
-          user-select: none;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-        }
-        .ns-drag-grip:active {
-          cursor: grabbing;
-        }
-
-        .ns-group-card {
-          position: relative;
-          border: 1.5px solid #E2E8F0;
-          border-radius: 12px;
-          padding: 16px;
-          display: flex;
-          flex-direction: column;
-          gap: 12px;
-          transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-          cursor: pointer;
-          background: #FFFFFF;
-        }
-        .ns-group-card.focused {
-          border-color: #0284C7;
-          box-shadow: 0 0 0 2px rgba(2,132,199,0.15);
-        }
-        .ns-group-card.drag-over {
-          border: 2px dashed #0284C7 !important;
-          background-color: #F0F9FF !important;
-          box-shadow: 0 4px 16px rgba(2, 132, 199, 0.2);
-          transform: scale(1.01);
-        }
-        .ns-gc-delete-btn {
-          position: absolute;
-          top: 12px;
-          right: 12px;
-          width: 28px;
-          height: 28px;
-          border-radius: 8px;
-          border: 1px solid #E2E8F0;
-          background: #FFFFFF;
-          color: #94A3B8;
-          cursor: pointer;
-          font-size: 14px;
-          font-weight: 700;
-          line-height: 1;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          transition: all 0.15s ease;
-          box-shadow: 0 1px 2px rgba(0,0,0,0.04);
-          z-index: 5;
-        }
-        .ns-gc-delete-btn:hover {
-          color: #EF4444;
-          border-color: #FECACA;
-          background: #FEF2F2;
-          transform: scale(1.08);
-        }
-        .ns-gc-day {
-          font-size: 11px;
-          font-weight: 700;
-          color: #0284C7;
-          background: #E0F2FE;
-          padding: 2px 8px;
-          border-radius: 4px;
-        }
-        .ns-gc-title-row {
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-          padding-right: 36px;
-        }
-        .ns-gc-title {
-          font-size: 14px;
-          font-weight: 700;
-          margin: 0;
-        }
-        .ns-gc-count {
-          font-size: 12px;
-          color: #64748B;
-        }
-
-        .ns-group-students-box {
-          background: #F8FAFC;
-          border: 1px solid #E2E8F0;
-          border-radius: 8px;
-          padding: 8px;
-          min-height: 48px;
-        }
-        .ns-empty-students-dropzone {
-          padding: 10px;
-          text-align: center;
-          font-size: 11.5px;
-          color: #94A3B8;
-          border: 1px dashed #CBD5E1;
-          border-radius: 6px;
-        }
-        .ns-group-students-grid {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 6px;
-        }
-        .ns-group-student-chip {
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          background: #FFFFFF;
-          border: 1px solid #CBD5E1;
-          border-radius: 20px;
-          padding: 3px 8px 3px 4px;
-          font-size: 11.5px;
-          font-weight: 600;
-          color: #1E293B;
-          cursor: grab;
-          transition: all 0.15s;
-        }
-        .ns-group-student-chip:hover {
-          border-color: #0284C7;
-          background: #F0F9FF;
-        }
-        .ns-chip-avatar {
-          width: 20px;
-          height: 20px;
-          border-radius: 50%;
-        }
-        .ns-chip-name {
-          max-width: 100px;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-        }
-        .ns-chip-remove {
-          background: none;
-          border: none;
-          font-size: 14px;
-          color: #94A3B8;
-          cursor: pointer;
-          padding: 0;
-          line-height: 1;
-        }
-        .ns-chip-remove:hover {
-          color: #EF4444;
-        }
-
-        .ns-assigned-inst-box {
-          background-color: #E0F2FE;
-          border: 1.5px solid #7DD3FC;
-          border-radius: 8px;
-          padding: 8px 12px;
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          transition: all 0.15s;
-        }
-        .ns-assigned-inst-box:hover {
-          border-color: #0284C7;
-        }
-        .ns-ai-avatar {
-          width: 26px;
-          height: 26px;
-          border-radius: 50%;
-          object-fit: cover;
-        }
-        .ns-ai-name {
-          font-size: 13px;
-          font-weight: 700;
-          color: #0369A1;
-        }
-        .ns-ai-remove {
-          background: none;
-          border: none;
-          font-size: 18px;
-          color: #0284C7;
-          cursor: pointer;
-          padding: 0 4px;
-        }
-        .ns-ai-remove:hover {
-          color: #EF4444;
-        }
-
-        .ns-dropzone-box {
-          border: 1.5px dashed #0D9488;
-          border-radius: 8px;
-          padding: 12px;
-          text-align: center;
-          font-size: 12px;
-          color: #0F766E;
-          background-color: #F0FDFA;
-          cursor: pointer;
-          transition: all 0.15s;
-        }
-        .ns-dropzone-box:hover {
-          border-color: #14B8A6;
-          background-color: #CCFBF1;
-        }
-
-        /* Column 3: Instructors */
-        .ns-instructors-list {
-          display: flex;
-          flex-direction: column;
-          gap: 10px;
-          min-height: 480px;
-          max-height: calc(88vh - 220px);
-          overflow-y: auto;
-        }
-        .ns-inst-card {
-          border: 1.5px solid #0D9488;
-          border-radius: 12px;
-          padding: 8px 12px;
-          display: flex;
-          align-items: center;
-          gap: 9px;
-          cursor: grab;
-          transition: all 0.15s;
-          background: #FFFFFF;
-          user-select: none;
-          box-sizing: border-box;
-          min-height: 54px;
-        }
-        .ns-inst-card:active {
-          cursor: grabbing;
-        }
-        .ns-inst-card:hover {
-          background-color: #F0FDFA;
-          border-color: #14B8A6;
-          transform: translateY(-1px);
-          box-shadow: 0 4px 12px rgba(13, 148, 136, 0.12);
-        }
-        .ns-inst-card.assigned {
-          border-color: #F59E0B;
-        }
-        .ns-inst-card.leave {
-          border-color: #E2E8F0;
-          opacity: 0.6;
-          cursor: not-allowed;
-        }
-        .ns-inst-avatar {
-          width: 36px;
-          height: 36px;
-          border-radius: 50%;
-          object-fit: cover;
-          flex-shrink: 0;
-        }
-        .ns-inst-info {
-          flex: 1 1 0%;
-          min-width: 0;
-          display: flex;
-          flex-direction: column;
-          justify-content: center;
-          gap: 2px;
-          overflow: hidden;
-        }
-        .ns-inst-name {
-          font-size: 13.5px;
-          font-weight: 700;
-          color: #0F172A;
-          margin: 0;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          line-height: 1.25;
-        }
-        .ns-inst-role {
-          font-size: 11px;
-          color: #64748B;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          line-height: 1.2;
-        }
-        .ns-inst-badge {
-          font-size: 10.5px;
-          font-weight: 700;
-          padding: 3px 8px;
-          border-radius: 6px;
-          white-space: nowrap;
-          flex-shrink: 0;
-          max-width: 140px;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          text-align: right;
-          line-height: 1.3;
-        }
-        .ns-inst-badge.available {
-          background: #E6F9F5;
-          color: #0D9488;
-        }
-        .ns-inst-badge.assigned {
-          background: #FEF3C7;
-          color: #B45309;
-        }
-        .ns-inst-badge.leave {
-          background: #F1F5F9;
-          color: #94A3B8;
-        }
-        .ns-inst-badge.recommendation {
-          background: #CCFBF1;
-          color: #0F766E;
-          border: 1px solid #5EEAD4;
-        }
-        .ns-inst-badge.conflict {
-          background: #FEF2F2;
-          color: #DC2626;
-          border: 1px solid #FECACA;
-        }
-
-        .ns-bottom-action-bar {
-          display: flex;
-          justify-content: flex-end;
-          padding: 10px 0;
-        }
-        .finalize-btn {
-          min-width: 200px;
-        }
-
-        /* Success Modal */
-        .ns-modal-overlay {
-          position: fixed;
-          inset: 0;
-          background-color: rgba(15, 23, 42, 0.6);
-          backdrop-filter: blur(4px);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          z-index: 1000;
-        }
-        .ns-modal-card {
-          background: #FFFFFF;
-          border-radius: 20px;
-          padding: 36px 32px 32px;
-          max-width: 480px;
-          width: 90%;
-          text-align: center;
-          box-shadow: 0 20px 35px -5px rgba(0, 0, 0, 0.15), 0 0 0 1px rgba(226, 232, 240, 0.8);
-          box-sizing: border-box;
-        }
-        .ns-modal-icon {
-          font-size: 48px;
-          margin-bottom: 12px;
-          line-height: 1;
-        }
-        .ns-modal-title {
-          font-family: 'Outfit', sans-serif;
-          font-size: 22px;
-          font-weight: 700;
-          color: #0F172A;
-          margin: 0 0 10px 0;
-        }
-        .ns-modal-desc {
-          font-size: 14px;
-          color: #64748B;
-          line-height: 1.55;
-          margin: 0 0 26px 0;
-        }
-        .ns-modal-actions {
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          gap: 12px;
-          width: 100%;
-        }
-        .ns-modal-actions .ns-secondary-btn,
-        .ns-modal-actions .ns-primary-btn {
-          flex: 1;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          padding: 12px 18px;
-          border-radius: 10px;
-          font-size: 14px;
-          font-weight: 700;
-          cursor: pointer;
-          white-space: nowrap;
-          text-align: center;
-          box-sizing: border-box;
-          transition: all 0.15s ease;
-        }
-        .ns-modal-actions .ns-secondary-btn {
-          background: #FFFFFF;
-          color: #334155;
-          border: 1.5px solid #CBD5E1;
-        }
-        .ns-modal-actions .ns-secondary-btn:hover {
-          background: #F8FAFC;
-          border-color: #94A3B8;
-          color: #0F172A;
-        }
-        .ns-modal-actions .ns-primary-btn {
-          background-color: #00D1B2;
-          color: #FFFFFF;
-          border: none;
-          box-shadow: 0 4px 12px rgba(0, 209, 178, 0.35);
-        }
-        .ns-modal-actions .ns-primary-btn:hover {
-          background-color: #00B89C;
-          box-shadow: 0 6px 16px rgba(0, 209, 178, 0.45);
-        }
-        @media (max-width: 480px) {
-          .ns-modal-card {
-            padding: 28px 20px 24px;
-          }
-          .ns-modal-actions {
-            flex-direction: column-reverse;
-            gap: 10px;
-          }
-          .ns-modal-actions .ns-secondary-btn,
-          .ns-modal-actions .ns-primary-btn {
-            width: 100%;
-            flex: none;
-          }
-        }
-
-        /* ═════════════════════════════════════════════════════════════════ */
-        /* RESPONSIVE & MOBILE STYLES (CHINNA SIMPLE MOBILE UI)             */
-        /* ═════════════════════════════════════════════════════════════════ */
-        .ns-hide-mobile {
-          /* visible on desktop */
-        }
-        .ns-show-mobile {
-          display: none !important;
-        }
-        .ns-more-filters-bar {
-          display: none;
-        }
-
-        .ns-student-row {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          padding: 12px 18px;
-          border-radius: 12px;
-          gap: 14px;
-        }
-        .ns-student-row.ns-guest-row {
-          margin-left: 28px;
-          padding: 10px 16px;
-        }
-        .ns-student-row-left {
-          display: flex;
-          align-items: center;
-          gap: 12px;
-          flex: 1;
-          min-width: 0;
-        }
-        .ns-student-name-box {
-          display: flex;
-          flex-direction: column;
-          min-width: 0;
-        }
-        .ns-guest-tag {
-          font-size: 11px;
-          font-weight: 700;
-          color: #0369A1;
-          background: #E0F2FE;
-          border: 1px solid #BAE6FD;
-          padding: 1px 6px;
-          border-radius: 4px;
-          display: inline-block;
-          white-space: nowrap;
-          margin-top: 2px;
-        }
-        .ns-student-row-right {
-          display: flex;
-          align-items: center;
-          gap: 12px;
-          flex-shrink: 0;
-        }
-
-        @media (max-width: 768px) {
-          /* Mobile Utilities */
-          .ns-hide-mobile {
-            display: none !important;
-          }
-          .ns-show-mobile {
-            display: inline !important;
-          }
-
-          /* Modal Container */
-          .ses-modal-overlay {
-            padding: 6px 4px !important;
-          }
-          .ses-modal-box.ns-modal-container {
-            width: 98% !important;
-            max-width: 98% !important;
-            max-height: 96vh !important;
-            border-radius: 14px !important;
-          }
-          .ns-modal-body-scroll {
-            padding: 10px 8px 100px 8px !important;
-          }
-
-          /* Header */
-          .ns-header {
-            display: flex !important;
-            flex-direction: row !important;
-            flex-wrap: wrap !important;
-            align-items: center !important;
-            justify-content: space-between !important;
-            padding: 10px 12px !important;
-            gap: 8px !important;
-          }
-          .ns-header-left {
-            gap: 6px !important;
-            min-width: 0 !important;
-            flex: 1 !important;
-            display: flex !important;
-            align-items: center !important;
-          }
-          .ns-header-center {
-            order: 2 !important;
-            width: 100% !important;
-            display: flex !important;
-            justify-content: center !important;
-          }
-          .ns-header-right {
-            display: flex !important;
-            align-items: center !important;
-            justify-content: flex-end !important;
-            order: 1 !important;
-            flex: 0 0 auto !important;
-          }
-          .ns-header-close-wrap {
-            display: flex !important;
-            align-items: center !important;
-          }
-          .ns-stepper {
-            width: 100% !important;
-            justify-content: flex-start !important;
-            overflow-x: auto !important;
-            -webkit-overflow-scrolling: touch !important;
-            scrollbar-width: none !important;
-            gap: 3px !important;
-            padding: 2px 0 !important;
-          }
-          .ns-title {
-            font-size: 13.5px !important;
-            white-space: nowrap !important;
-            overflow: hidden !important;
-            text-overflow: ellipsis !important;
-            max-width: 125px !important;
-          }
-          .ns-status-tag {
-            font-size: 9px !important;
-            padding: 1px 5px !important;
-          }
-          .ns-header-back-btn {
-            padding: 3px 6px !important;
-            font-size: 10.5px !important;
-          }
-
-          /* Stepper */
-          .ns-stepper::-webkit-scrollbar {
-            display: none !important;
-          }
-          .ns-step-item {
-            font-size: 10px !important;
-            white-space: nowrap !important;
-            flex-shrink: 0 !important;
-            padding: 2px 4px !important;
-            gap: 3px !important;
-          }
-          .ns-step-circle {
-            width: 15px !important;
-            height: 15px !important;
-            font-size: 8.5px !important;
-          }
-
-          /* Step 2 Banner */
-          .ns-selected-banner {
-            padding: 5px 8px !important;
-            font-size: 10.5px !important;
-            border-radius: 7px !important;
-            margin-bottom: 8px !important;
-          }
-
-          /* Filters Card: Compact & Simple */
-          .ns-filters-card {
-            padding: 8px !important;
-            border-radius: 10px !important;
-            gap: 5px !important;
-          }
-          .ns-filter-row {
-            flex-direction: column !important;
-            align-items: flex-start !important;
-            gap: 4px !important;
-            width: 100% !important;
-            margin-top: 5px !important;
-            padding-top: 5px !important;
-          }
-          .ns-filter-row:first-child {
-            margin-top: 0 !important;
-            padding-top: 0 !important;
-          }
-          .ns-filter-label {
-            min-width: 0 !important;
-            width: 100% !important;
-            font-size: 10.5px !important;
-            font-weight: 700 !important;
-            color: #0F172A !important;
-          }
-          .ns-slot-pills-wrap {
-            width: 100% !important;
-            display: grid !important;
-            grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-            gap: 5px !important;
-          }
-          .ns-slot-pill-btn {
-            padding: 5px 7px !important;
-            font-size: 10px !important;
-            border-radius: 8px !important;
-            gap: 4px !important;
-            width: 100% !important;
-            justify-content: flex-start !important;
-            min-width: 0 !important;
-            overflow: hidden !important;
-          }
-          .ns-slot-pill-num {
-            width: 16px !important;
-            height: 16px !important;
-            font-size: 9px !important;
-            flex-shrink: 0 !important;
-          }
-          .ns-slot-pill-time {
-            font-size: 10px !important;
-            white-space: nowrap !important;
-          }
-          .ns-slot-pill-count {
-            font-size: 9px !important;
-            padding: 1px 5px !important;
-            margin-left: auto !important;
-            white-space: nowrap !important;
-            flex-shrink: 0 !important;
-          }
-          .ns-pill-group {
-            width: 100% !important;
-            display: flex !important;
-            flex-wrap: nowrap !important;
-            overflow-x: auto !important;
-            -webkit-overflow-scrolling: touch !important;
-            scrollbar-width: none !important;
-            gap: 5px !important;
-            padding-bottom: 2px !important;
-          }
-          .ns-pill-group::-webkit-scrollbar {
-            display: none !important;
-          }
-          .ns-pill {
-            padding: 3px 8px !important;
-            font-size: 10px !important;
-            border-radius: 12px !important;
-            white-space: nowrap !important;
-            flex-shrink: 0 !important;
-          }
-          .ns-search-student-input {
-            width: 100% !important;
-            min-width: 0 !important;
-            box-sizing: border-box !important;
-            padding: 5px 10px !important;
-            font-size: 11.5px !important;
-            height: 32px !important;
-          }
-
-          /* Collapsible Secondary Filters */
-          .ns-more-filters-bar {
-            display: flex !important;
-            width: 100% !important;
-            margin-top: 8px !important;
-            padding-top: 6px !important;
-            border-top: 1px solid #F1F5F9 !important;
-          }
-          .ns-more-filters-toggle {
-            background: #F8FAFC !important;
-            border: 1px dashed #CBD5E1 !important;
-            border-radius: 6px !important;
-            padding: 5px 10px !important;
-            font-size: 11px !important;
-            font-weight: 600 !important;
-            color: #0284C7 !important;
-            cursor: pointer !important;
-            width: 100% !important;
-            display: flex !important;
-            align-items: center !important;
-            justify-content: center !important;
-            gap: 6px !important;
-          }
-          .ns-active-filter-badge {
-            background: #0284C7 !important;
-            color: #FFFFFF !important;
-            font-size: 9px !important;
-            padding: 1px 5px !important;
-            border-radius: 8px !important;
-            font-weight: 700 !important;
-          }
-          .ns-extra-filter {
-            display: none !important;
-          }
-          .ns-extra-filter.show {
-            display: flex !important;
-          }
-
-          /* Pool Section Header */
-          .ns-pool-section {
-            padding: 10px 10px !important;
-            border-radius: 10px !important;
-          }
-          .ns-pool-section-header {
-            flex-direction: row !important;
-            align-items: center !important;
-            justify-content: space-between !important;
-            margin-bottom: 8px !important;
-            gap: 6px !important;
-          }
-          .ns-ps-title {
-            font-size: 13.5px !important;
-            font-weight: 700 !important;
-          }
-          .ns-ps-count {
-            font-size: 11px !important;
-          }
-          .ns-select-all-btn {
-            font-size: 11px !important;
-            padding: 4px 8px !important;
-            border-radius: 6px !important;
-          }
-
-          /* Student Rows: Ultra Compact, 1 Clean Line, ZERO Overlap */
-          .ns-student-row {
-            padding: 6px 8px !important;
-            gap: 6px !important;
-            border-radius: 8px !important;
-            min-height: 40px !important;
-            margin-bottom: 4px !important;
-          }
-          .ns-student-row.ns-guest-row {
-            margin-left: 8px !important;
-            padding: 5px 8px !important;
-          }
-          .ns-ws-student-item.ns-ws-guest-item {
-            margin-left: 12px !important;
-            width: calc(100% - 12px) !important;
-          }
-          .ns-student-row-left {
-            gap: 6px !important;
-            min-width: 0 !important;
-            flex: 1 !important;
-          }
-          .ns-student-check-circle {
-            width: 18px !important;
-            height: 18px !important;
-          }
-          .ns-student-avatar {
-            width: 24px !important;
-            height: 24px !important;
-          }
-          .ns-student-name {
-            font-size: 12.5px !important;
-            max-width: 110px !important;
-          }
-          .ns-guest-tag {
-            font-size: 9px !important;
-            padding: 0 4px !important;
-            max-width: 90px !important;
-            overflow: hidden !important;
-            text-overflow: ellipsis !important;
-          }
-          .ns-student-row-right {
-            gap: 5px !important;
-          }
-          .ns-student-col-slot,
-          .ns-student-col-day,
-          .ns-student-col-level {
-            width: auto !important;
-            display: flex !important;
-            align-items: center !important;
-          }
-          .ns-day-progress-badge {
-            font-size: 10px !important;
-            padding: 2px 5px !important;
-            border-radius: 5px !important;
-          }
-          .ns-level-badge {
-            font-size: 9.5px !important;
-            padding: 2px 6px !important;
-            border-radius: 5px !important;
-            width: auto !important;
-          }
-          .ns-slot-badge-assigned,
-          .ns-slot-badge-other,
-          .ns-slot-badge-scheduled {
-            font-size: 9.5px !important;
-            padding: 2px 5px !important;
-            border-radius: 5px !important;
-          }
-
-          /* Bottom Sticky Bar: Sleek, compact 44px bar */
-          .ns-sticky-bar-wrapper {
-            position: sticky !important;
-            bottom: 8px !important;
-            left: 0 !important;
-            width: 100% !important;
-            display: flex !important;
-            justify-content: center !important;
-            align-items: center !important;
-            z-index: 99 !important;
-            margin-top: auto !important;
-            pointer-events: none !important;
-          }
-          .ns-sticky-bar,
-          .ns-modal-container .ns-sticky-bar {
-            position: relative !important;
-            bottom: auto !important;
-            left: auto !important;
-            right: auto !important;
-            width: 100% !important;
-            max-width: 100% !important;
-            box-sizing: border-box !important;
-            padding: 7px 8px !important;
-            border-radius: 10px !important;
-            margin: 0 auto !important;
-            display: flex !important;
-            flex-direction: column !important;
-            align-items: stretch !important;
-            justify-content: center !important;
-            background-color: #0A0F1D !important;
-            z-index: 50 !important;
-            gap: 6px !important;
-            pointer-events: auto !important;
-          }
-          .ns-sb-left {
-            display: flex !important;
-            align-items: center !important;
-            justify-content: center !important;
-            flex-wrap: wrap !important;
-            gap: 6px !important;
-            width: 100% !important;
-            min-width: 0 !important;
-            font-size: 11px !important;
-          }
-          .ns-sb-capacity {
-            font-size: 11px !important;
-            font-weight: 700 !important;
-            color: #FFFFFF !important;
-            white-space: nowrap !important;
-          }
-          .ns-sb-center {
-            display: none !important;
-          }
-          .ns-sb-right {
-            display: flex !important;
-            align-items: center !important;
-            justify-content: space-between !important;
-            width: 100% !important;
-            margin-left: 0 !important;
-            gap: 5px !important;
-          }
-          .ns-sb-back-btn,
-          .ns-sb-draft-btn {
-            padding: 6px 8px !important;
-            font-size: 11px !important;
-            border-radius: 6px !important;
-            white-space: nowrap !important;
-            min-width: 0 !important;
-            flex: 1 !important;
-            justify-content: center !important;
-          }
-          .ns-primary-btn,
-          .ns-confirm-slots-btn,
-          .finalize-btn {
-            padding: 6px 10px !important;
-            font-size: 11px !important;
-            border-radius: 6px !important;
-            white-space: nowrap !important;
-            min-width: 0 !important;
-            flex: 1.2 !important;
-            justify-content: center !important;
-          }
-        }
-
-        @media (max-width: 900px) {
-          .ns-root {
-            min-height: 100vh !important;
-            height: auto !important;
-            overflow-x: hidden !important;
-          }
-          .ns-container {
-            margin-top: 64px !important;
-            padding: 14px 12px 100px 12px !important;
-            min-height: calc(100vh - 64px) !important;
-            height: auto !important;
-            width: 100% !important;
-            max-width: 100% !important;
-            box-sizing: border-box !important;
-          }
-          .ns-card, .ns-pool-card {
-            padding: 16px 14px !important;
-            border-radius: 12px !important;
-          }
-          .ns-step3-workspace {
-            display: flex !important;
-            flex-direction: column !important;
-            gap: 16px !important;
-            overflow-x: hidden !important;
-          }
-          .ns-ws-col {
-            width: 100% !important;
-            box-sizing: border-box !important;
-            min-height: auto !important;
-          }
-          .ns-ws-student-list {
-            max-height: 360px !important;
-          }
-          .ns-training-groups-list {
-            max-height: 440px !important;
-            padding-bottom: 260px !important;
-          }
-          .ns-step3-filters-grid {
-            grid-template-columns: repeat(3, 1fr) !important;
-            gap: 6px !important;
-          }
-        }
-
-        @media (max-width: 540px) {
-          .ns-step3-filters-grid {
-            grid-template-columns: repeat(2, 1fr) !important;
-            gap: 6px !important;
-          }
-        }
-
-        @media (max-width: 480px) {
-          .ns-student-name {
-            max-width: 95px !important;
-          }
-          .ns-title {
-            max-width: 120px !important;
-            font-size: 14px !important;
-          }
-        }
-      `}</style>
-    </>
+        {/* Slot Edit/Add Modal */}
+        {editingSlotModal && (
+          <div className="ns-modal-overlay">
+            <div className="ns-modal-card" style={{ maxWidth: '460px', textAlign: 'left' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: '#0F172A' }}>
+                  {editingSlotModal.mode === 'add' ? 'Add Session Time Slot' : 'Edit Session Time Slot'}
+                </h3>
+                <button type="button" onClick={() => setEditingSlotModal(null)} style={{ background: 'none', border: 'none', fontSize: '20px', cursor: 'pointer', color: '#64748B' }}>&times;</button>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Start Time</label>
+                  <input type="text" value={editingSlotModal.time || ''} onChange={(e) => setEditingSlotModal(prev => ({ ...prev, time: e.target.value }))} style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', boxSizing: 'border-box' }} />
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Duration (mins)</label>
+                    <input type="number" min="15" value={editingSlotModal.duration || 90} onChange={(e) => setEditingSlotModal(prev => ({ ...prev, duration: Number(e.target.value) }))} style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', boxSizing: 'border-box' }} />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Capacity</label>
+                    <input type="number" min="1" value={editingSlotModal.maxStudents || 20} onChange={(e) => setEditingSlotModal(prev => ({ ...prev, maxStudents: Number(e.target.value) }))} style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', boxSizing: 'border-box' }} />
+                  </div>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
+                  <button type="button" className="ns-secondary-btn" onClick={() => setEditingSlotModal(null)}>Cancel</button>
+                  <button type="button" className="ns-primary-btn" disabled={modalTimeIsDuplicate} onClick={() => handleSaveSlotModal(editingSlotModal)}>Save Time Slot</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Custom UI Alert Modal */}
+        {uiAlert && (
+          <div className="ns-modal-overlay" style={{ zIndex: 1400 }} onClick={() => setUiAlert(null)}>
+            <div className="ns-modal-card" style={{ maxWidth: '420px' }} onClick={(e) => e.stopPropagation()}>
+              <div className="ns-modal-icon">{uiAlert.icon || 'ℹ️'}</div>
+              <h3 className="ns-modal-title">{uiAlert.title || 'Notice'}</h3>
+              <p className="ns-modal-desc">{uiAlert.message}</p>
+              <div className="ns-modal-actions">
+                <button type="button" className="ns-primary-btn" onClick={() => setUiAlert(null)}>OK</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Confirm Modal */}
+        {confirmModal?.isOpen && (
+          <div className="ns-modal-overlay" style={{ zIndex: 1400 }}>
+            <div className="ns-modal-card" style={{ maxWidth: '420px' }}>
+              <h3 className="ns-modal-title">{confirmModal.title}</h3>
+              <p className="ns-modal-desc">{confirmModal.message}</p>
+              <div className="ns-modal-actions">
+                <button type="button" className="ns-secondary-btn" onClick={() => setConfirmModal(prev => ({ ...prev, isOpen: false }))}>Cancel</button>
+                <button type="button" className="ns-primary-btn" onClick={() => confirmModal.onConfirm && confirmModal.onConfirm()}>{confirmModal.confirmText || 'Confirm'}</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Close Confirm Modal */}
+        {showCloseConfirmModal && (
+          <div className="ns-modal-overlay" style={{ zIndex: 1400 }}>
+            <div className="ns-modal-card" style={{ maxWidth: '460px' }}>
+              <h3 className="ns-modal-title">Save Draft Before Closing?</h3>
+              <p className="ns-modal-desc">You have unsaved session setup changes. Would you like to save your draft?</p>
+              <div className="ns-modal-actions" style={{ flexWrap: 'wrap' }}>
+                <button type="button" className="ns-secondary-btn" onClick={confirmDiscardAndClose}>Discard</button>
+                {originalSavedDraftRef.current && (
+                  <button type="button" className="ns-secondary-btn" onClick={confirmKeepOldDraftAndClose}>Keep Old Draft</button>
+                )}
+                <button type="button" className="ns-primary-btn" onClick={confirmSaveDraftAndClose}>Save Draft &amp; Close</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <style>{`
+          .ns-page-container { padding: 24px 32px 100px; max-width: 1440px; margin: 0 auto; font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
+          .ns-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 24px; background: #FFFFFF; border-bottom: 1px solid #E2E8F0; flex-wrap: wrap; }
+          .ns-header-left { display: flex; align-items: center; gap: 12px; }
+          .ns-header-back-btn, .ns-back-btn { padding: 7px 14px; border-radius: 8px; border: 1px solid #CBD5E1; background: #FFFFFF; color: #0F172A; font-weight: 700; font-size: 13px; cursor: pointer; }
+          .ns-title { margin: 0; font-size: 20px; font-weight: 800; color: #0F172A; line-height: 1.15; }
+          .ns-status-tag { padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 800; background: #E0F2FE; color: #0284C7; }
+          .ns-status-tag.review { background: #F1F5F9; color: #475569; }
+          .ns-header-center { display: flex; align-items: center; justify-content: center; flex: 1; }
+          .ns-header-right { display: flex; align-items: center; gap: 10px; }
+          .ns-clear-draft-btn { padding: 7px 12px; border-radius: 8px; border: 1px solid #E2E8F0; background: #F8FAFC; color: #64748B; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+          .ses-modal-close { width: 32px; height: 32px; border-radius: 50%; border: 1px solid #E2E8F0; background: #F8FAFC; color: #475569; font-size: 18px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+          .ns-stepper { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+          .ns-step-item { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; color: #64748B; cursor: pointer; }
+          .ns-step-item.active { color: #0284C7; }
+          .ns-step-item.completed { color: #059669; }
+          .ns-step-circle { width: 22px; height: 22px; border-radius: 50%; background: #E2E8F0; color: #475569; font-size: 11.5px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }
+          .ns-step-item.active .ns-step-circle { background: #0284C7; color: #FFFFFF; }
+          .ns-step-item.completed .ns-step-circle { background: #10B981; color: #FFFFFF; }
+          .ns-step-chevron { color: #CBD5E1; font-weight: 700; }
+          .ns-step-content { display: flex; flex-direction: column; gap: 16px; padding-bottom: 90px; }
+
+          .ns-step1-wrap { display: flex; flex-direction: column; gap: 16px; }
+          .ns-step1-grid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr); gap: 18px; align-items: stretch; }
+          .ns-card, .ns-pool-card { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 16px; padding: 20px; box-sizing: border-box; box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03); }
+          .ns-card-heading, .ns-pool-heading { margin: 0 0 14px 0; font-size: 16px; font-weight: 800; color: #0F172A; }
+          .ns-cal-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+          .ns-cal-month-title { margin: 0; font-size: 15px; font-weight: 800; color: #0F172A; }
+          .ns-cal-arrows { display: flex; gap: 6px; }
+          .ns-cal-arrow-btn { width: 30px; height: 30px; border-radius: 8px; border: 1px solid #E2E8F0; background: #FFFFFF; color: #0F172A; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+          .ns-cal-weekdays { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; text-align: center; font-size: 11.5px; font-weight: 700; color: #64748B; margin-bottom: 8px; }
+          .ns-cal-days-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+          .ns-cal-day-cell { height: 42px; border-radius: 10px; border: none; background: transparent; display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; position: relative; font-size: 13px; font-weight: 700; color: #0F172A; }
+          .ns-cal-day-cell.other-month { color: #CBD5E1; }
+          .ns-cal-day-cell.past { color: #CBD5E1; background: #F8FAFC; cursor: not-allowed; }
+          .ns-cal-day-cell.selected { background: #0284C7; color: #FFFFFF; border-radius: 999px; width: 42px; margin: 0 auto; }
+          .ns-cal-day-cell.has-custom { color: #B45309; }
+          .ns-cal-day-cell.selected.has-custom { color: #FFFFFF; }
+          .ns-cal-custom-dot { width: 5px; height: 5px; border-radius: 50%; background: #F59E0B; position: absolute; bottom: 4px; }
+          .ns-pool-card { display: flex; flex-direction: column; justify-content: space-between; gap: 12px; }
+          .ns-pool-stat-row { display: flex; align-items: center; justify-content: space-between; padding-bottom: 10px; border-bottom: 1px solid #F1F5F9; }
+          .ns-pool-label { font-size: 13px; font-weight: 600; color: #64748B; }
+          .ns-pool-val { font-size: 20px; font-weight: 800; color: #0F172A; }
+          .ns-pool-breakdown { display: flex; flex-direction: column; gap: 8px; }
+          .ns-pool-item { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #475569; }
+          .ns-pool-item-name { flex: 1; text-align: left; }
+          .ns-pool-bullet { width: 5px; height: 5px; border-radius: 50%; background: #94A3B8; flex-shrink: 0; }
+          .ns-pool-item-num { font-weight: 700; color: #0F172A; }
+          .ns-pool-footer { padding-top: 10px; border-top: 1px solid #F1F5F9; font-size: 12.5px; color: #475569; display: flex; flex-direction: column; gap: 4px; text-align: left; }
+          .ns-slots-header-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+          .ns-config-link-btn { padding: 6px 12px; border-radius: 8px; border: 1px solid #BAE6FD; background: #F0F9FF; color: #0284C7; font-size: 12px; font-weight: 700; cursor: pointer; }
+          .ns-slots-list { display: flex; flex-direction: column; gap: 10px; }
+          .ns-slot-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-radius: 12px; border: 1.5px solid #E2E8F0; background: #FFFFFF; cursor: pointer; flex-wrap: wrap; }
+          .ns-slot-card.selected { border-color: #0284C7; background: #F0F9FF; }
+          .ns-slot-left { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+          .ns-slot-time { font-size: 15px; font-weight: 800; color: #0F172A; }
+          .ns-slot-right-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+          .ns-slot-capacity-control { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 10px; border: 1px solid #E2E8F0; background: #FFFFFF; }
+          .ns-slot-cap-label { font-size: 10px; font-weight: 700; color: #64748B; text-transform: uppercase; display: block; }
+          .ns-slot-cap-count { font-size: 13.5px; font-weight: 800; color: #0F172A; }
+          .ns-slot-cap-stepper { display: flex; align-items: center; gap: 6px; }
+          .ns-slot-stepper-btn { width: 26px; height: 26px; border-radius: 6px; border: 1px solid #CBD5E1; background: #F8FAFC; font-weight: 800; cursor: pointer; }
+          .ns-slot-stepper-input { width: 40px; text-align: center; border: none; font-weight: 800; font-size: 14px; outline: none; }
+          .ns-slot-edit-btn, .ns-slot-delete-btn { width: 32px; height: 32px; border-radius: 8px; border: 1px solid #E2E8F0; background: #FFFFFF; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+          .ns-slot-delete-btn { border-color: #FECACA; background: #FEF2F2; color: #DC2626; }
+          .ns-add-slot-card { margin-top: 10px; padding: 12px; border-radius: 12px; border: 1.5px dashed #CBD5E1; background: #F8FAFC; text-align: center; font-weight: 700; color: #0284C7; cursor: pointer; }
+
+          .ns-step2-wrap { display: flex; flex-direction: column; gap: 14px; }
+          .ns-selected-banner { background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 10px 14px; font-size: 13px; color: #334155; }
+          .ns-filters-card { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+          .ns-filter-row { display: flex; align-items: center; justify-content: flex-start; gap: 12px; flex-wrap: wrap; }
+          .ns-filter-label { font-size: 12.5px; font-weight: 700; color: #475569; min-width: 115px; flex-shrink: 0; }
+          .ns-pill-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+          .ns-pill { padding: 5px 12px; border-radius: 999px; border: 1px solid #CBD5E1; background: #FFFFFF; color: #475569; font-size: 12px; font-weight: 700; cursor: pointer; }
+          .ns-pill.active { background: #0284C7; color: #FFFFFF; border-color: #0284C7; }
+          .ns-search-student-input { width: 240px; max-width: 100%; flex: 0 0 auto; padding: 8px 12px; border-radius: 10px; border: 1px solid #CBD5E1; font-size: 13px; }
+          .ns-student-grid { display: flex; flex-direction: column; gap: 8px; }
+          .ns-student-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 12px; border: 1px solid #E2E8F0; background: #FFFFFF; cursor: pointer; flex-wrap: wrap; }
+          .ns-student-row-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+          .ns-student-row-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+          .ns-student-check-circle { width: 20px; height: 20px; border-radius: 50%; border: 2px solid #CBD5E1; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+          .ns-student-name { font-size: 14px; font-weight: 700; color: #0F172A; }
+          .ns-level-badge { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #ECFDF5; color: #047857; }
+          .ns-pool-section { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 14px; padding: 14px 16px; }
+          .ns-pool-section-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+          .ns-ps-title { margin: 0; font-size: 15px; font-weight: 800; color: #0F172A; }
+          .ns-ps-count { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #F1F5F9; color: #334155; }
+          .ns-select-all-btn, .ns-refresh-students-btn, .ns-refresh-btn { padding: 6px 12px; border-radius: 8px; border: 1px solid #CBD5E1; background: #F8FAFC; color: #0F172A; font-size: 12px; font-weight: 700; cursor: pointer; }
+          .ns-more-filters-toggle { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 8px; border: 1px solid #CBD5E1; background: #F8FAFC; color: #334155; font-size: 12px; font-weight: 700; cursor: pointer; width: fit-content; }
+          .ns-more-filters-bar { display: none; }
+          .ns-extra-filter { display: flex; align-items: center; justify-content: flex-start; gap: 12px; flex-wrap: wrap; }
+          .ns-active-filter-badge { padding: 2px 8px; border-radius: 999px; background: #DBEAFE; color: #1D4ED8; font-size: 11px; font-weight: 800; }
+          .ns-slot-pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; border: 1px solid #CBD5E1; background: #FFFFFF; color: #334155; font-size: 12px; font-weight: 700; cursor: pointer; }
+          .ns-slot-pill.active { background: #0F172A; color: #FFFFFF; border-color: #0F172A; }
+          .ns-slot-badge-assigned, .ns-slot-badge-empty, .ns-slot-badge-other, .ns-slot-badge-scheduled { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
+          .ns-slot-badge-assigned { background: #DBEAFE; color: #1D4ED8; }
+          .ns-slot-badge-empty { background: #F1F5F9; color: #64748B; }
+          .ns-slot-badge-other { background: #FEF3C7; color: #B45309; }
+          .ns-slot-badge-scheduled { background: #DCFCE7; color: #15803D; }
+          .ns-checkbox-box { width: 18px; height: 18px; border-radius: 5px; border: 1.5px solid #94A3B8; background: #FFFFFF; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; flex-shrink: 0; }
+          .ns-checkbox-box.checked { background: #2563EB; border-color: #2563EB; color: #FFFFFF; }
+          .ns-day-progress-badge { font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 6px; background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; }
+          .ns-guest-row { background: #F8FAFC; border-left: 3px solid #38BDF8; }
+          .ns-guest-tag { font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 6px; background: #E0F2FE; color: #0369A1; }
+          .ns-guest-arrow { color: #0284C7; font-weight: 800; }
+          .ns-student-group-tag { font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 6px; background: #F1F5F9; color: #475569; }
+          .ns-student-group-label { font-size: 11px; font-weight: 700; color: #64748B; }
+
+          .ns-step3-stats-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+          .ns-stat-card { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 12px; padding: 12px 16px; display: flex; align-items: center; gap: 12px; }
+          .ns-sc-value { margin: 0; font-size: 22px; font-weight: 800; color: #0F172A; }
+          .ns-sc-label { font-size: 12.5px; color: #64748B; font-weight: 600; }
+          .ns-slot-filter-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+          .ns-slot-pills-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+          .ns-slot-pill-btn { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; border: 1px solid #CBD5E1; cursor: pointer; font-size: 12.5px; }
+          .ns-slot-pill-num { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; }
+          .ns-step3-mobile-tabs, .ns-step3-mobile-action-bar { display: none; }
+          .ns-step3-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr); gap: 14px; align-items: stretch; width: 100%; max-width: 100%; overflow-x: hidden; padding-bottom: 6px; }
+          .ns-ws-col { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 340px; box-sizing: border-box; }
+          .ns-col-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+          .ns-col-title { margin: 0; font-size: 15px; font-weight: 800; color: #0F172A; }
+          .ns-col-badge { font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: #F1F5F9; color: #334155; }
+          .ns-step3-filters-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+          .ns-step3-filters-grid select { width: 100%; min-width: 0; padding: 5px 4px; border-radius: 7px; border: 1px solid #CBD5E1; font-size: 11.5px; font-weight: 600; color: #0F172A; background: #FFFFFF; box-sizing: border-box; }
+          .ns-ws-search { display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid #CBD5E1; background: #FFFFFF; font-size: 13px; box-sizing: border-box; }
+          .ns-ws-search input { border: none; outline: none; background: transparent; width: 100%; min-width: 0; font-size: inherit; color: #0F172A; padding: 0; }
+          .ns-ws-hint-box { padding: 8px 10px; border-radius: 8px; background: #F8FAFC; border: 1px solid #E2E8F0; font-size: 11.5px; color: #64748B; }
+          .ns-ws-student-list, .ns-training-groups-list, .ns-ws-instructor-list { display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 180px; max-height: calc(100vh - 510px); overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
+          .ns-ws-student-item { display: flex; align-items: flex-start; gap: 8px; width: 100%; min-width: 0; box-sizing: border-box; padding: 9px 10px; border-radius: 10px; border: 1px solid #E2E8F0; background: #FFFFFF; cursor: pointer; }
+          .ns-ws-student-left { display: flex; align-items: center; gap: 6px; }
+          .ns-ws-student-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+          .ns-ws-student-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+          .ns-ws-name { font-size: 13px; font-weight: 700; color: #0F172A; }
+          .ns-ws-student-meta { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+          .ns-group-card { background: #FFFFFF; border: 1.5px solid #CBD5E1; border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+          .ns-group-students-box { background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 10px; }
+          .ns-group-students-grid { display: flex; flex-direction: column; gap: 6px; }
+          .ns-group-student-chip { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 8px; background: #FFFFFF; border: 1px solid #E2E8F0; flex-wrap: wrap; }
+          .ns-chip-name { font-size: 12px; font-weight: 700; color: #0F172A; }
+          .ns-chip-remove { margin-left: auto; background: none; border: none; color: #94A3B8; font-size: 15px; cursor: pointer; }
+          .ns-ws-col-footer { position: sticky; bottom: 0; background: #FFFFFF; z-index: 15; display: flex; align-items: center; justify-content: space-between; padding-top: 10px; padding-bottom: 2px; border-top: 1px solid #E2E8F0; margin-top: auto; }
+          .ns-inst-card { display: flex; align-items: center; gap: 8px; padding: 9px 10px; border-radius: 10px; border: 1.5px solid #A7F3D0; transition: all 0.15s ease; min-width: 0; }
+          .ns-add-grp-btn, .ns-create-grp-btn { padding: 7px 12px; border-radius: 8px; border: 1px solid #CBD5E1; font-size: 12px; font-weight: 700; cursor: pointer; }
+          .ns-create-grp-btn { background: #0D9488; color: #FFFFFF; border: none; }
+
+          .ns-sticky-bar-wrapper { position: sticky; bottom: 0; z-index: 40; padding-top: 8px; }
+          .ns-sticky-bar { background: #0F172A; color: #FFFFFF; border-radius: 14px; padding: 12px 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; box-shadow: 0 10px 25px rgba(15, 23, 42, 0.25); }
+          .ns-sb-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+          .ns-sb-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+          .ns-sb-back-btn, .ns-sb-draft-btn { background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.25); color: #FFFFFF; border-radius: 8px; padding: 9px 14px; font-size: 13px; font-weight: 600; cursor: pointer; }
+          .ns-confirm-slots-btn { background: linear-gradient(135deg, #00D494 0%, #00B37E 100%); color: #FFFFFF; border: none; border-radius: 8px; padding: 10px 20px; font-size: 13.5px; font-weight: 800; cursor: pointer; }
+          .ns-modal-overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; z-index: 1200; padding: 16px; }
+          .ns-modal-card { background: #FFFFFF; border-radius: 16px; padding: 24px; width: 100%; max-width: 440px; box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25); text-align: center; }
+          .ns-modal-icon { font-size: 36px; margin-bottom: 8px; }
+          .ns-modal-title { margin: 0 0 8px 0; font-size: 19px; font-weight: 800; color: #0F172A; }
+          .ns-modal-desc { margin: 0 0 18px 0; font-size: 13.5px; color: #475569; line-height: 1.5; }
+          .ns-modal-actions { display: flex; justify-content: center; gap: 10px; }
+          .ns-primary-btn { padding: 10px 18px; border-radius: 10px; border: none; background: #0D9488; color: #FFFFFF; font-weight: 700; font-size: 13.5px; cursor: pointer; }
+          .ns-secondary-btn { padding: 10px 18px; border-radius: 10px; border: 1px solid #CBD5E1; background: #FFFFFF; color: #0F172A; font-weight: 700; font-size: 13.5px; cursor: pointer; }
+          .ns-show-mobile { display: none; }
+          .ns-below-navbar-overlay { position: fixed !important; top: 72px !important; left: 0 !important; right: 0 !important; bottom: 0 !important; height: calc(100vh - 72px) !important; z-index: 950 !important; padding: 0 !important; background: #F8FAFC; }
+          @media (max-width: 900px) {
+            .ns-below-navbar-overlay { top: 64px !important; height: calc(100vh - 64px) !important; }
+            .ns-hide-mobile { display: none !important; }
+            .ns-show-mobile { display: inline !important; }
+            .ns-more-filters-bar { display: flex !important; padding: 6px 0 0 0; border-top: 1px solid #F1F5F9; }
+            .ns-extra-filter { display: none !important; }
+            .ns-extra-filter.show { display: flex !important; }
+            .ns-step1-grid { grid-template-columns: 1fr !important; gap: 10px !important; }
+            .ns-step1-wrap { gap: 10px !important; }
+            .ns-card, .ns-pool-card { padding: 12px !important; border-radius: 12px !important; }
+            .ns-card-heading, .ns-pool-heading { font-size: 14px !important; margin-bottom: 8px !important; }
+            .ns-cal-header { margin-bottom: 8px !important; }
+            .ns-cal-month-title { font-size: 13.5px !important; }
+            .ns-cal-arrow-btn { width: 26px !important; height: 26px !important; font-size: 12px !important; }
+            .ns-cal-weekdays { font-size: 10.5px !important; gap: 3px !important; margin-bottom: 4px !important; }
+            .ns-cal-days-grid { gap: 3px !important; }
+            .ns-cal-day-cell { height: 32px !important; font-size: 12px !important; }
+            .ns-cal-day-cell.selected { width: 32px !important; height: 32px !important; }
+            .ns-pool-stat-row { padding-bottom: 6px !important; }
+            .ns-pool-label { font-size: 11.5px !important; }
+            .ns-pool-val { font-size: 16px !important; }
+            .ns-pool-breakdown { gap: 5px !important; }
+            .ns-pool-item { font-size: 11.5px !important; gap: 7px !important; }
+            .ns-pool-item-name { flex: 1; text-align: left !important; }
+            .ns-pool-footer { font-size: 11px !important; padding-top: 6px !important; text-align: left !important; }
+            .ns-slots-header-row { margin-bottom: 8px !important; gap: 6px !important; }
+            .ns-config-link-btn { padding: 4px 9px !important; font-size: 11px !important; }
+            .ns-slots-list { gap: 8px !important; }
+            .ns-slot-card { padding: 10px 11px !important; gap: 8px !important; border-radius: 10px !important; }
+            .ns-slot-left { width: 100%; justify-content: space-between !important; gap: 6px !important; }
+            .ns-slot-time { font-size: 13px !important; }
+            .ns-slot-right-actions { width: 100%; justify-content: space-between !important; gap: 6px !important; }
+            .ns-slot-capacity-control { padding: 4px 8px !important; gap: 6px !important; flex: 1; justify-content: space-between !important; }
+            .ns-slot-cap-count { font-size: 12px !important; white-space: nowrap; }
+            .ns-slot-stepper-btn { width: 24px !important; height: 24px !important; font-size: 12px !important; }
+            .ns-slot-stepper-input { width: 30px !important; font-size: 12.5px !important; }
+            .ns-slot-edit-btn, .ns-slot-delete-btn { width: 28px !important; height: 28px !important; }
+            .ns-add-slot-card { padding: 9px !important; font-size: 12px !important; }
+            .ns-step2-wrap { gap: 8px !important; }
+            .ns-filters-card { padding: 8px 10px !important; gap: 6px !important; border-radius: 10px !important; }
+            .ns-filter-row { margin-top: 6px !important; padding-top: 6px !important; gap: 5px !important; }
+            .ns-pill { padding: 3px 8px !important; font-size: 10.5px !important; }
+            .ns-more-filters-toggle { width: fit-content !important; white-space: nowrap; padding: 4px 10px !important; font-size: 10.5px !important; }
+            .ns-search-student-input { width: 100% !important; min-width: 0 !important; box-sizing: border-box !important; padding: 6px 10px !important; font-size: 11.5px !important; }
+            .ns-pool-section { padding: 10px !important; border-radius: 10px !important; }
+            .ns-pool-section-header { gap: 6px !important; margin-bottom: 8px !important; }
+            .ns-ps-title { font-size: 13.5px !important; }
+            .ns-ps-count { font-size: 10.5px !important; }
+            .ns-select-all-btn, .ns-refresh-students-btn, .ns-refresh-btn { padding: 4px 6px !important; font-size: 10px !important; white-space: nowrap; }
+            .ns-student-row { padding: 8px 10px !important; gap: 6px !important; border-radius: 10px !important; }
+            .ns-student-name { font-size: 12.5px !important; }
+            .ns-header { padding: 5px 8px !important; gap: 4px !important; }
+            .ns-header-left { gap: 4px !important; min-width: 0; flex: 1; overflow: hidden; }
+            .ns-header-back-btn { padding: 3px 7px !important; font-size: 10.5px !important; flex-shrink: 0; }
+            .ns-title { font-size: 11.5px !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 115px; }
+            .ns-status-tag { font-size: 9px !important; padding: 1px 5px !important; flex-shrink: 0; }
+            .ns-header-right { gap: 4px !important; flex-shrink: 0; }
+            .ns-clear-draft-btn { padding: 3px 6px !important; font-size: 10px !important; }
+            .ses-modal-close { width: 22px !important; height: 22px !important; font-size: 13px !important; }
+            .ns-header-center { order: 3; flex-basis: 100%; justify-content: flex-start !important; padding-top: 3px; border-top: 1px solid #F1F5F9; }
+            .ns-stepper { gap: 3px !important; flex-wrap: nowrap !important; overflow-x: auto; width: 100%; }
+            .ns-step-item { font-size: 10px !important; white-space: nowrap; gap: 3px !important; }
+            .ns-step-circle { width: 14px !important; height: 14px !important; font-size: 8.5px !important; }
+            .ns-modal-body-scroll { padding: 5px 7px 10px !important; flex: 1 !important; min-height: 0 !important; max-height: none !important; }
+            .ns-step-content { gap: 5px !important; padding-bottom: 4px !important; }
+            .ns-selected-banner { padding: 4px 8px !important; font-size: 10.5px !important; flex-wrap: nowrap !important; overflow: hidden !important; }
+            .ns-banner-text { white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; line-height: 1.2; min-width: 0; }
+            .ns-step3-stats-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; gap: 4px !important; }
+            .ns-stat-card { padding: 5px 6px !important; gap: 4px !important; border-radius: 7px !important; min-width: 0; }
+            .ns-sc-value { font-size: 12.5px !important; white-space: nowrap !important; flex-shrink: 0; }
+            .ns-sc-label { font-size: 8.5px !important; line-height: 1.1 !important; }
+            .ns-step3-filters-card { padding: 5px 8px !important; margin-bottom: 0 !important; }
+            .ns-slot-filter-row { gap: 6px !important; flex-wrap: nowrap !important; align-items: center !important; }
+            .ns-filter-label { font-size: 10.5px !important; white-space: nowrap; min-width: auto !important; flex-shrink: 0; }
+            .ns-slot-mobile-select { flex: 1; min-width: 0; padding: 6px 8px; border-radius: 8px; border: 1.5px solid #CBD5E1; background: #FFFFFF; color: #0F172A; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+            .ns-slot-pills-wrap { flex-wrap: wrap !important; gap: 4px !important; }
+            .ns-slot-pill-btn { padding: 3px 7px !important; font-size: 10px !important; white-space: nowrap; gap: 4px !important; }
+            .ns-slot-pill-num { width: 14px !important; height: 14px !important; font-size: 9px !important; }
+            .ns-step3-mobile-tabs { display: grid !important; grid-template-columns: repeat(3, 1fr); background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 9px 9px 0 0; margin-bottom: -5px; }
+            .ns-step3-mobile-tab-btn { background: none; border: none; border-bottom: 2px solid transparent; padding: 7px 4px; font-size: 11.5px; font-weight: 700; color: #64748B; cursor: pointer; }
+            .ns-step3-mobile-tab-btn.active { color: #0F172A; border-bottom-color: #2563EB; }
+            .ns-step3-workspace { display: flex !important; flex-direction: column !important; gap: 5px !important; padding-bottom: 0 !important; }
+            .ns-ws-col { padding: 8px !important; border-radius: 0 0 9px 9px !important; border-top: none !important; min-height: auto !important; gap: 6px !important; }
+            .ns-col-title { font-size: 13.5px !important; }
+            .ns-col-badge { font-size: 10px !important; padding: 2px 7px !important; }
+            .ns-step3-workspace[data-active-tab="students"] > .ns-ws-col-groups,
+            .ns-step3-workspace[data-active-tab="students"] > .ns-ws-col-instructors { display: none !important; }
+            .ns-step3-workspace[data-active-tab="groups"] > .ns-ws-col-students,
+            .ns-step3-workspace[data-active-tab="groups"] > .ns-ws-col-instructors { display: none !important; }
+            .ns-step3-workspace[data-active-tab="instructors"] > .ns-ws-col-students,
+            .ns-step3-workspace[data-active-tab="instructors"] > .ns-ws-col-groups { display: none !important; }
+            .ns-step3-workspace .ns-ws-col-footer { display: none !important; }
+            .ns-step3-filters-grid { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; gap: 3px !important; }
+            .ns-step3-filters-grid label { font-size: 7.5px !important; letter-spacing: 0 !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+            .ns-step3-filters-grid select { font-size: 9.5px !important; padding: 3px 1px !important; height: 24px !important; }
+            .ns-ws-search { padding: 6px 8px !important; font-size: 11px !important; }
+            .ns-ws-hint-box { padding: 5px 7px !important; font-size: 10px !important; }
+            .ns-ws-student-item { padding: 6px 8px !important; gap: 6px !important; }
+            .ns-drag-grip { display: none !important; }
+            .ns-ws-student-top { flex-wrap: wrap !important; justify-content: flex-start !important; gap: 4px !important; }
+            .ns-ws-name { font-size: 12px !important; white-space: normal !important; word-break: break-word; }
+            .ns-group-card { padding: 10px !important; gap: 7px !important; border-radius: 10px !important; }
+            .ns-inst-card { padding: 7px 8px !important; gap: 6px !important; border-radius: 9px !important; }
+            .ns-ws-student-list, .ns-training-groups-list, .ns-ws-instructor-list { min-height: 100px !important; max-height: 290px !important; gap: 5px !important; }
+            .ns-step3-mobile-action-bar { display: flex !important; position: sticky; bottom: 0; z-index: 35; align-items: center; gap: 6px; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 9px; padding: 6px 7px; box-shadow: 0 -2px 8px rgba(15, 23, 42, 0.06); }
+            .ns-sticky-bar-wrapper { position: relative !important; padding-top: 2px !important; }
+            .ns-sticky-bar { padding: 8px 10px !important; border-radius: 12px !important; gap: 6px !important; }
+            .ns-sb-left { width: 100%; justify-content: center; gap: 5px !important; flex-wrap: wrap !important; text-align: center; }
+            .ns-sb-capacity { font-size: 11px !important; white-space: normal !important; line-height: 1.3; }
+            .ns-sb-right { width: 100%; display: flex !important; align-items: center; gap: 6px !important; }
+            .ns-sb-right > button { flex: 1 1 0 !important; min-width: 0 !important; }
+            .ns-sb-back-btn, .ns-sb-draft-btn, .ns-sticky-bar .ns-primary-btn { padding: 7px 6px !important; font-size: 11px !important; text-align: center; justify-content: center; width: 100%; white-space: nowrap; }
+          }
+        `}</style>
+      </>
   );
 
-  if (currentUser && !canManageSessions) {
+  if (!canManageSessions) {
     return (
-      <div style={{
-        minHeight: isModal ? 'auto' : '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '40px 20px',
-        background: '#F8FAFC'
-      }}>
-        <div style={{
-          background: '#FFFFFF',
-          border: '1px solid #E2E8F0',
-          borderRadius: '20px',
-          padding: '40px 32px',
-          maxWidth: '460px',
-          width: '100%',
-          textAlign: 'center',
-          boxShadow: '0 10px 25px rgba(0,0,0,0.05)'
-        }}>
-          <div style={{
-            width: '64px',
-            height: '64px',
-            borderRadius: '50%',
-            background: '#FEE2E2',
-            color: '#DC2626',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontSize: '32px',
-            margin: '0 auto 16px auto',
-            border: '2px solid #FECACA'
-          }}>
-            🔒
-          </div>
-          <h2 style={{ fontSize: '20px', fontWeight: 800, color: '#0F172A', marginBottom: '8px' }}>
-            Scheduling Restricted
-          </h2>
-          <p style={{ fontSize: '13.5px', color: '#64748B', lineHeight: '1.6', marginBottom: '24px' }}>
-            Coaches assigned to a school cannot create or schedule sessions. Only school administrators have permission to schedule training sessions.
-          </p>
-          <button
-            type="button"
-            className="ns-create-grp-btn"
-            style={{ margin: '0 auto', padding: '10px 24px', fontSize: '14px' }}
-            onClick={() => {
-              if (isModal) {
-                if (onClose) onClose();
-              } else {
-                navigate('/sessions');
-              }
-            }}
-          >
-            &larr; Back to Sessions
-          </button>
+      <div style={{ minHeight: isModal ? 'auto' : '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '40px 20px', background: '#F8FAFC' }}>
+        <div style={{ textAlign: 'center', maxWidth: '420px' }}>
+          <h2 style={{ color: '#0F172A' }}>Access Restricted</h2>
+          <p style={{ color: '#64748B' }}>You do not have permission to schedule sessions.</p>
+          <button type="button" className="ns-primary-btn" onClick={() => (isModal ? onClose && onClose() : navigate('/sessions'))}>Back to Sessions</button>
         </div>
       </div>
     );
@@ -14149,14 +11846,14 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
 
   if (isModal) {
     return (
-      <div className="ses-modal-overlay" onClick={handleRequestClose} style={{ zIndex: 1100, padding: 0 }}>
+      <div className="ses-modal-overlay ns-below-navbar-overlay" onClick={handleRequestClose} style={{ zIndex: 950, padding: 0 }}>
         <div
           className="ses-modal-box ns-modal-container"
           style={{
-            maxWidth: '100vw',
-            width: '100vw',
-            height: '100vh',
-            maxHeight: '100vh',
+            maxWidth: '100%',
+            width: '100%',
+            height: '100%',
+            maxHeight: '100%',
             padding: '0',
             display: 'flex',
             flexDirection: 'column',
@@ -14169,7 +11866,6 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
         >
           {renderContent()}
 
-          {/* Success Modal for Modal Mode */}
           {showSuccessModal && (
             <div className="ns-modal-overlay" style={{ zIndex: 1200 }}>
               <div className="ns-modal-card">
@@ -14180,19 +11876,9 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                     : 'Session Created & Published!'}
                 </h2>
                 <p className="ns-modal-desc">
-                  <strong>{publishedStats.sessionsCount} session{publishedStats.sessionsCount > 1 ? 's' : ''}</strong> created for <strong>{formattedSessionDate}</strong>{publishedStats.slotsCount > 1 ? ` across ${publishedStats.slotsCount} time slots` : ''} have been successfully saved into the schedule.
+                  <strong>{publishedStats.sessionsCount} session{publishedStats.sessionsCount > 1 ? 's' : ''}</strong> created for <strong>{formattedSessionDate}</strong>.
                 </p>
                 <div className="ns-modal-actions">
-                  <button
-                    type="button"
-                    className="ns-secondary-btn"
-                    onClick={() => {
-                      setShowSuccessModal(false);
-                      setCurrentStep(1);
-                    }}
-                  >
-                    Create Another Session
-                  </button>
                   <button
                     type="button"
                     className="ns-primary-btn"
@@ -14207,7 +11893,7 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                       if (onClose) onClose();
                     }}
                   >
-                    Done &amp; View Sessions &rarr;
+                    Done
                   </button>
                 </div>
               </div>
@@ -14219,48 +11905,11 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
   }
 
   return (
-    <div className="ns-root">
+    <div style={{ minHeight: '100vh', background: '#F8FAFC' }}>
       <Sidebar />
-
-      <main className="ns-container">
+      <div className="ns-page-container">
         {renderContent()}
-
-        {/* Success Modal for Standalone Page */}
-        {showSuccessModal && (
-          <div className="ns-modal-overlay" style={{ zIndex: 1200 }}>
-            <div className="ns-modal-card">
-              <div className="ns-modal-icon">🎉</div>
-              <h2 className="ns-modal-title">
-                {publishedStats.sessionsCount > 1
-                  ? `${publishedStats.sessionsCount} Sessions Created & Published!`
-                  : 'Session Created & Published!'}
-              </h2>
-              <p className="ns-modal-desc">
-                <strong>{publishedStats.sessionsCount} session{publishedStats.sessionsCount > 1 ? 's' : ''}</strong> created for <strong>{formattedSessionDate}</strong>{publishedStats.slotsCount > 1 ? ` across ${publishedStats.slotsCount} time slots` : ''} have been successfully saved into the schedule.
-              </p>
-              <div className="ns-modal-actions">
-                <button
-                  type="button"
-                  className="ns-secondary-btn"
-                  onClick={() => {
-                    setShowSuccessModal(false);
-                    setCurrentStep(1);
-                  }}
-                >
-                  Create Another Session
-                </button>
-                <button
-                  type="button"
-                  className="ns-primary-btn"
-                  onClick={() => navigate('/sessions')}
-                >
-                  Done &amp; View Sessions &rarr;
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-      </main>
+      </div>
     </div>
   );
 };

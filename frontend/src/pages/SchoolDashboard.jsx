@@ -147,6 +147,21 @@ const statusBg = (s, dateStr, timeStr, durationMins) => {
   return 'rgba(0, 209, 178, 0.15)';
 };
 
+const dedupeCoachNames = (raw) => {
+  if (!raw) return 'Assigned Coach';
+  const seen = new Set();
+  const out = [];
+  String(raw).split(/[,&]+|\band\b/i).forEach(part => {
+    const t = part.trim();
+    const low = t.toLowerCase();
+    if (t && !seen.has(low)) {
+      seen.add(low);
+      out.push(t);
+    }
+  });
+  return out.length > 0 ? out.join(', ') : 'Assigned Coach';
+};
+
 const buildDashboardTodayGroups = (sessionList, allStudentsList = []) => {
   const buckets = new Map();
 
@@ -162,7 +177,8 @@ const buildDashboardTodayGroups = (sessionList, allStudentsList = []) => {
       }
     }
 
-    const key = explicitGrp ? `GRP__${explicitGrp}__${session.time}` : `SESS__${session.id}`;
+    const normTime = (session.time || '').split('-')[0].trim().toLowerCase().replace(/^0/, '');
+    const key = explicitGrp ? `GRP__${explicitGrp.toLowerCase()}__${normTime}` : `SESS__${session.id}`;
     if (!buckets.has(key)) {
       buckets.set(key, {
         id: session.id,
@@ -171,7 +187,7 @@ const buildDashboardTodayGroups = (sessionList, allStudentsList = []) => {
         date: session.date,
         time: session.time || '08:30 AM',
         duration_mins: session.duration_mins,
-        instructor: session.instructor || session.instructor_name || 'Assigned Coach',
+        instructor: dedupeCoachNames(session.instructor || session.instructor_name),
         status: formatSessionStatus(session),
         location: session.location || '',
         students: [],

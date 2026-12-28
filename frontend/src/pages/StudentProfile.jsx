@@ -1846,15 +1846,30 @@ const StudentProfile = () => {
 
   const assignedCoachId = assignedCoaches.length > 0 ? assignedCoaches[0].id : null;
 
+  const dedupeCoachNames = (raw) => {
+    if (!raw || typeof raw !== 'string') return '';
+    const seen = new Set();
+    const out = [];
+    raw.split(/[,&]+|\band\b/i).forEach(p => {
+      const t = p.trim();
+      const low = t.toLowerCase();
+      if (t && !seen.has(low)) {
+        seen.add(low);
+        out.push(t);
+      }
+    });
+    return out.join(', ');
+  };
+
   const latestFinishedCoach = (() => {
     if (!latestFinishedSession) return null;
     if (isSlotConfirmedSession(latestFinishedSession)) return 'Not Assigned';
     if (latestFinishedSession.instructor && !['—', 'Coach', 'Not Assigned Yet', 'Assigned Surf Coach'].includes(latestFinishedSession.instructor)) {
-      return latestFinishedSession.instructor;
+      return dedupeCoachNames(latestFinishedSession.instructor);
     }
     if (latestFinishedSession.notes && latestFinishedSession.notes.includes('Coaches:')) {
       const m = latestFinishedSession.notes.match(/Coaches:\s*([^-\n]+)/i);
-      if (m && m[1]) return m[1].trim();
+      if (m && m[1]) return dedupeCoachNames(m[1].trim());
     }
     return (assignedCoachName && assignedCoachName !== 'Not Assigned Yet') ? assignedCoachName : null;
   })();
@@ -3235,11 +3250,11 @@ const StudentProfile = () => {
                                   alignItems: 'center',
                                   gap: '4px'
                                 }}
-                                onClick={() => handleOpenCoachModal(session.instructor, session.instructor_id)}
+                                onClick={() => handleOpenCoachModal(dedupeCoachNames(session.instructor) || session.instructor, session.instructor_id)}
                                 title="Click to view coach profile & submit a review"
                               >
                                 <span style={{ textDecoration: session.instructor ? 'underline' : 'none' }}>
-                                  🏄‍♂️ Coach: {session.instructor || 'Not Assigned'}
+                                  🏄‍♂️ Coach: {dedupeCoachNames(session.instructor) || 'Not Assigned'}
                                 </span>
                                 {session.instructor && (
                                   <span style={{ fontSize: '10px', background: '#CCFBF1', color: '#0F766E', padding: '1px 5px', borderRadius: '4px', fontWeight: 700 }}>
