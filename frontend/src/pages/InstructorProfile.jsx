@@ -35,7 +35,7 @@ const InstructorProfile = () => {
         if (parsedUser?.school && typeof parsedUser.school === 'object' && parsedUser.school.name) return String(parsedUser.school.name);
         if (parsedUser?.school_name && typeof parsedUser.school_name === 'object' && parsedUser.school_name.name) return String(parsedUser.school_name.name);
       }
-    } catch (e) {}
+    } catch (e) { }
     return '';
   })();
 
@@ -305,7 +305,7 @@ const InstructorProfile = () => {
           setSchoolsList(prev => Array.from(new Set([...names, ...prev])));
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   const handleUpdatePassword = async (e) => {
@@ -377,8 +377,8 @@ const InstructorProfile = () => {
     if (!d) return false;
     const today = new Date();
     return d.getFullYear() === today.getFullYear() &&
-           d.getMonth() === today.getMonth() &&
-           d.getDate() === today.getDate();
+      d.getMonth() === today.getMonth() &&
+      d.getDate() === today.getDate();
   };
 
   const matchesCoach = (item, coachId, coachName) => {
@@ -420,7 +420,7 @@ const InstructorProfile = () => {
 
   const fetchDynamicData = (coachObj) => {
     const currentCoach = coachObj || instructor;
-    const coachId = id || currentCoach?.id;
+    const coachId = currentCoach?.id || id;
     const coachName = currentCoach?.name || '';
     const coachSchool = (currentCoach?.school || '').trim();
     const isFreelance = coachSchool.toLowerCase() === 'individual / freelance coach';
@@ -443,10 +443,10 @@ const InstructorProfile = () => {
       : (coachSchool || activeSchoolName || (isSuper ? 'all' : ''));
     const studentsUrl = targetSchool
       ? `${API}/api/students?school=${encodeURIComponent(targetSchool)}`
-      : (inst?.id ? `${API}/api/students?instructor_id=${encodeURIComponent(inst.id)}` : `${API}/api/students?school=none`);
+      : (coachId ? `${API}/api/students?instructor_id=${encodeURIComponent(coachId)}` : `${API}/api/students?school=none`);
     const sessionsUrl = targetSchool && targetSchool.toLowerCase() !== 'all'
       ? `${API}/api/sessions?school=${encodeURIComponent(targetSchool)}`
-      : (isSuper ? `${API}/api/sessions` : (inst?.id ? `${API}/api/sessions?instructor_id=${encodeURIComponent(inst.id)}` : ''));
+      : (isSuper ? `${API}/api/sessions` : (coachId ? `${API}/api/sessions?instructor_id=${encodeURIComponent(coachId)}` : ''));
 
     Promise.all([
       fetch(studentsUrl).then(r => r.json()).catch(() => []),
@@ -581,8 +581,8 @@ const InstructorProfile = () => {
         const stSessions = coachSessions.filter(sess => {
           const matchId = sess.student_id && String(sess.student_id) === sIdStr;
           const matchName = (sess.student && sess.student.toLowerCase().trim() === sNameLower) ||
-                            (sess.student_name && sess.student_name.toLowerCase().trim() === sNameLower) ||
-                            (sess.guest_name && sess.guest_name.toLowerCase().trim() === sNameLower);
+            (sess.student_name && sess.student_name.toLowerCase().trim() === sNameLower) ||
+            (sess.guest_name && sess.guest_name.toLowerCase().trim() === sNameLower);
           return matchId || matchName;
         });
 
@@ -613,35 +613,37 @@ const InstructorProfile = () => {
 
   const getFallbackInstructor = (coachId, userObj) => {
     const saved = userObj || JSON.parse(sessionStorage.getItem('user') || '{}');
+    const savedRole = (saved?.role || '').toLowerCase().trim();
+    const isCoachSelf = savedRole === 'coach' || savedRole === 'instructor';
     const savedAccs = JSON.parse(localStorage.getItem('savedAccounts') || '[]');
-    const emailLower = (saved.email || '').toLowerCase().trim();
-    const nameLower = (saved.name || '').toLowerCase().trim();
-    
-    const acc = savedAccs.find(a => 
-      (emailLower && (a.email || '').toLowerCase().trim() === emailLower) ||
-      (nameLower && (a.name || '').toLowerCase().trim() === nameLower) ||
-      (coachId && (a.instructor_id === coachId || a.id === coachId || String(a.id) === String(coachId)))
+    const emailLower = isCoachSelf ? (saved.email || '').toLowerCase().trim() : '';
+    const nameLower = isCoachSelf ? (saved.name || '').toLowerCase().trim() : '';
+
+    const acc = savedAccs.find(a =>
+      (coachId && (a.instructor_id === coachId || a.id === coachId || String(a.id) === String(coachId) || (a.unique_code && String(a.unique_code).toLowerCase() === String(coachId).toLowerCase()))) ||
+      (isCoachSelf && emailLower && (a.email || '').toLowerCase().trim() === emailLower) ||
+      (isCoachSelf && nameLower && (a.name || '').toLowerCase().trim() === nameLower)
     );
 
-    const coachName = acc?.name || saved.name || (saved.role === 'coach' ? saved.name : 'Surf Coach');
-    const coachEmail = acc?.email || saved.email || '';
+    const coachName = acc?.name || (isCoachSelf ? saved.name : 'Surf Coach');
+    const coachEmail = acc?.email || (isCoachSelf ? saved.email : '');
     const userSchoolStr = typeof saved.school === 'string' ? saved.school : (saved.school?.name || saved.school_name || '');
-    const coachSchool = acc?.school || userSchoolStr || activeSchoolName || '';
+    const coachSchool = acc?.school || (isCoachSelf ? userSchoolStr : '') || activeSchoolName || '';
 
     return {
-      id: parseInt(coachId) || saved.instructor_id || saved.id || 1,
+      id: parseInt(coachId) || (isCoachSelf ? (saved.instructor_id || saved.id) : null) || coachId,
       name: coachName && coachName !== 'System Admin' ? coachName : 'Surf Coach',
       email: coachEmail,
-      age: acc?.age || saved.age || 28,
-      gender: acc?.gender || saved.gender || 'Male',
-      fitness_level: acc?.fitness_level || 'Advanced',
-      experience: acc?.experience || '3 Years',
+      age: acc?.age || (isCoachSelf ? saved.age : null),
+      gender: acc?.gender || (isCoachSelf ? saved.gender : 'Male'),
+      fitness_level: acc?.fitness_level || '',
+      experience: acc?.experience || '',
       certifications: Array.isArray(acc?.certifications) ? acc.certifications : (acc?.certifications ? [acc.certifications] : []),
-      image: acc?.image || saved.image || '',
-      bio: acc?.bio || saved.bio || '',
-      specializations: acc?.specializations || ['S&C', 'Video Analysis'],
+      image: acc?.image || (isCoachSelf ? saved.image : ''),
+      bio: acc?.bio || (isCoachSelf ? saved.bio : ''),
+      specializations: acc?.specializations || [],
       rates: acc?.rates || '',
-      location: acc?.location || saved.location || '',
+      location: acc?.location || (isCoachSelf ? saved.location : ''),
       school: coachSchool,
       reviews: []
     };
@@ -681,7 +683,7 @@ const InstructorProfile = () => {
             return;
           }
         }
-      } catch (e) {}
+      } catch (e) { }
 
       // 2. If direct ID fetch failed (and not forbidden), search scoped instructors list
       if (!data && !forbidden) {
@@ -690,15 +692,16 @@ const InstructorProfile = () => {
           if (listRes.ok) {
             const list = await listRes.json();
             if (Array.isArray(list)) {
-              const matched = list.find(i => 
+              const matched = list.find(i =>
                 String(i.id) === String(id) ||
-                (saved.email && i.email && i.email.toLowerCase().trim() === saved.email.toLowerCase().trim()) ||
-                (saved.name && i.name && i.name.toLowerCase().trim() === saved.name.toLowerCase().trim())
+                (i.unique_code && String(i.unique_code).toLowerCase() === String(id).toLowerCase()) ||
+                (isRegularCoach && saved.email && i.email && i.email.toLowerCase().trim() === saved.email.toLowerCase().trim()) ||
+                (isRegularCoach && saved.name && i.name && i.name.toLowerCase().trim() === saved.name.toLowerCase().trim())
               );
               if (matched) data = matched;
             }
           }
-        } catch (e) {}
+        } catch (e) { }
       }
 
       if (data) {
@@ -756,7 +759,7 @@ const InstructorProfile = () => {
       if (saved) {
         try {
           setCurrentUser(JSON.parse(saved));
-        } catch (e) {}
+        } catch (e) { }
       }
       fetchInstructor();
     };
@@ -900,11 +903,15 @@ const InstructorProfile = () => {
           ? editForm.certifications
           : String(editForm.certifications || '').split('\n').map(c => c.trim()).filter(Boolean)
       };
+      const isRemovingPhoto = !photoPreview && (!editForm.image || String(editForm.image).trim() === '');
       if (safeImage) {
         payload.image = safeImage;
+      } else if (isRemovingPhoto) {
+        payload.image = '';
       }
 
-      const res = await fetch(`${API}/api/instructors/${id}`, {
+      const targetInstructorId = instructor?.id || id;
+      const res = await fetch(`${API}/api/instructors/${targetInstructorId}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -917,8 +924,8 @@ const InstructorProfile = () => {
         const savedData = await res.json().catch(() => null);
         const newSchool = editForm.school || 'Individual / Freelance Coach';
         if (currentUser && (
-          Number(currentUser.instructor_id) === Number(id) ||
-          Number(currentUser.id) === Number(id) ||
+          Number(currentUser.instructor_id) === Number(targetInstructorId) ||
+          Number(currentUser.id) === Number(targetInstructorId) ||
           (currentUser.email && instructor?.email && currentUser.email.toLowerCase().trim() === instructor.email.toLowerCase().trim()) ||
           (currentUser.name && instructor?.name && currentUser.name.toLowerCase().trim() === instructor.name.toLowerCase().trim())
         )) {
@@ -926,14 +933,14 @@ const InstructorProfile = () => {
             ...currentUser,
             role: currentUser.role || 'coach',
             name: editForm.name,
-            image: safeImage || currentUser.image,
+            image: isRemovingPhoto ? '' : (safeImage || currentUser.image),
             school: newSchool,
             school_name: newSchool
           };
           sessionStorage.setItem('user', JSON.stringify(updatedUser));
           setCurrentUser(updatedUser);
         }
-        
+
         const activeSch = typeof sessionStorage.getItem('activeSchool') === 'string' && sessionStorage.getItem('activeSchool')?.startsWith('{')
           ? JSON.stringify({ name: newSchool })
           : newSchool;
@@ -955,7 +962,12 @@ const InstructorProfile = () => {
         fetchInstructor();
       } else {
         const errData = await res.json().catch(() => ({}));
-        alert(errData.detail || 'Failed to save profile changes.');
+        const errMsg = Array.isArray(errData.detail)
+          ? errData.detail.map(e => e?.msg || JSON.stringify(e)).join(', ')
+          : (typeof errData.detail === 'object' && errData.detail !== null
+            ? (errData.detail.message || errData.detail.msg || JSON.stringify(errData.detail))
+            : (errData.detail || 'Failed to save profile changes.'));
+        alert(errMsg);
       }
     } catch (err) {
       console.error(err);
@@ -981,14 +993,14 @@ const InstructorProfile = () => {
   const isHeadCoach = Boolean(currentUser?.is_head_coach || userRole === 'head_coach');
   const isCoach = (userRole === 'coach' || userRole === 'instructor') && !isHeadCoach;
   const isStudent = userRole === 'athlete' || userRole === 'student' || userRole === 'user';
-  const isSuperAdmin = userRole === 'superadmin' || 
-                       userRole === 'super_admin' || 
-                       activeSchoolStr.toLowerCase().includes('super admin');
+  const isSuperAdmin = userRole === 'superadmin' ||
+    userRole === 'super_admin' ||
+    activeSchoolStr.toLowerCase().includes('super admin');
 
   // A coach or student is NEVER a school admin. School admin is only when role is school_admin/admin/school without being a coach.
   const isSchoolAdmin = isHeadCoach || !isCoach && !isStudent && !isSuperAdmin && (
-    userRole === 'school_admin' || 
-    userRole === 'school' || 
+    userRole === 'school_admin' ||
+    userRole === 'school' ||
     userRole === 'admin' ||
     userRole === 'schooladmin' ||
     userRole === 'school admin' ||
@@ -1075,9 +1087,9 @@ const InstructorProfile = () => {
         {/* Hero */}
         <section className="ip-hero">
           {instructor.image && typeof instructor.image === 'string' && instructor.image.trim() !== '' ? (
-            <img 
-              src={instructor.image} 
-              alt={instructor.name} 
+            <img
+              src={instructor.image}
+              alt={instructor.name}
               className="ip-hero-avatar"
               onError={e => {
                 e.currentTarget.style.display = 'none';
@@ -1086,16 +1098,16 @@ const InstructorProfile = () => {
               }}
             />
           ) : null}
-          <div 
-            className="ip-avatar-fallback ip-hero-avatar" 
-            style={{ 
-              display: (instructor.image && typeof instructor.image === 'string' && instructor.image.trim() !== '') ? 'none' : 'flex', 
-              alignItems: 'center', 
-              justifyContent: 'center', 
-              background: 'linear-gradient(135deg, #0D9488 0%, #0F766E 100%)', 
-              color: '#FFFFFF', 
-              fontFamily: 'Outfit, sans-serif', 
-              fontSize: '36px', 
+          <div
+            className="ip-avatar-fallback ip-hero-avatar"
+            style={{
+              display: (instructor.image && typeof instructor.image === 'string' && instructor.image.trim() !== '') ? 'none' : 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: 'linear-gradient(135deg, #0D9488 0%, #0F766E 100%)',
+              color: '#FFFFFF',
+              fontFamily: 'Outfit, sans-serif',
+              fontSize: '36px',
               fontWeight: 800,
               flexShrink: 0,
               boxShadow: '0 4px 16px rgba(13, 148, 136, 0.3)'
@@ -1201,7 +1213,7 @@ const InstructorProfile = () => {
                 );
               })()}
               {(instructor.is_on_leave || instructor.active_leave) && (
-                <span 
+                <span
                   className="ip-badge-leave"
                   style={{
                     background: 'rgba(239, 68, 68, 0.15)',
@@ -1254,8 +1266,8 @@ const InstructorProfile = () => {
               )}
 
               {isCoachThemselves && (
-                <button 
-                  className="btn-secondary apply-leave-btn" 
+                <button
+                  className="btn-secondary apply-leave-btn"
                   onClick={() => {
                     setShowLeaveModal(true);
                     if (unacknowledgedLeaves.length > 0) {
@@ -1263,15 +1275,15 @@ const InstructorProfile = () => {
                     } else {
                       setLeaveTab('apply');
                     }
-                  }} 
-                  style={{ 
-                    background: 'linear-gradient(135deg, #0D9488 0%, #0F766E 100%)', 
-                    color: '#FFF', 
-                    border: '1px solid rgba(45, 212, 191, 0.4)', 
-                    padding: '10px 18px', 
-                    borderRadius: '10px', 
-                    display: 'flex', 
-                    alignItems: 'center', 
+                  }}
+                  style={{
+                    background: 'linear-gradient(135deg, #0D9488 0%, #0F766E 100%)',
+                    color: '#FFF',
+                    border: '1px solid rgba(45, 212, 191, 0.4)',
+                    padding: '10px 18px',
+                    borderRadius: '10px',
+                    display: 'flex',
+                    alignItems: 'center',
                     cursor: 'pointer',
                     fontWeight: 700,
                     fontSize: '13.5px',
@@ -1604,304 +1616,304 @@ const InstructorProfile = () => {
           {(!isStudent || (instructor.reviews && instructor.reviews.length > 0)) && (
             <div className="ip-col-right">
 
-            {/* Assigned Students (Admin & Coach only) */}
-            {!isStudent && (
-              <div className="ip-card">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '8px' }}>
-                  <h3 className="ip-card-title" style={{ margin: 0 }}>
-                    Students ({studentViewTab === 'active' ? activeStudentsToday.length : totalStudents.length})
-                  </h3>
+              {/* Assigned Students (Admin & Coach only) */}
+              {!isStudent && (
+                <div className="ip-card">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '8px' }}>
+                    <h3 className="ip-card-title" style={{ margin: 0 }}>
+                      Students ({studentViewTab === 'active' ? activeStudentsToday.length : totalStudents.length})
+                    </h3>
 
-                  {/* Active Today vs Total Students Tabs */}
-                  <div style={{ display: 'inline-flex', background: '#F1F5F9', padding: '3px', borderRadius: '10px', gap: '3px' }}>
-                    <button
-                      type="button"
-                      onClick={() => setStudentViewTab('active')}
-                      style={{
-                        padding: '5px 12px',
-                        borderRadius: '8px',
-                        border: 'none',
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        background: studentViewTab === 'active' ? '#FFFFFF' : 'transparent',
-                        color: studentViewTab === 'active' ? '#16A34A' : '#64748B',
-                        boxShadow: studentViewTab === 'active' ? '0 1px 4px rgba(0,0,0,0.08)' : 'none',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        transition: 'all 0.15s ease'
-                      }}
-                    >
-                      <span>🟢 Active Today</span>
-                      <span style={{
-                        background: studentViewTab === 'active' ? '#DCFCE7' : '#E2E8F0',
-                        color: studentViewTab === 'active' ? '#15803D' : '#475569',
-                        padding: '1px 6px',
-                        borderRadius: '10px',
-                        fontSize: '11px',
-                        fontWeight: 800
-                      }}>
-                        {activeStudentsToday.length}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setStudentViewTab('total')}
-                      style={{
-                        padding: '5px 12px',
-                        borderRadius: '8px',
-                        border: 'none',
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        background: studentViewTab === 'total' ? '#FFFFFF' : 'transparent',
-                        color: studentViewTab === 'total' ? '#0F172A' : '#64748B',
-                        boxShadow: studentViewTab === 'total' ? '0 1px 4px rgba(0,0,0,0.08)' : 'none',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        transition: 'all 0.15s ease'
-                      }}
-                    >
-                      <span>👥 Total Students</span>
-                      <span style={{
-                        background: studentViewTab === 'total' ? '#F1F5F9' : '#E2E8F0',
-                        color: studentViewTab === 'total' ? '#0F172A' : '#475569',
-                        padding: '1px 6px',
-                        borderRadius: '10px',
-                        fontSize: '11px',
-                        fontWeight: 800
-                      }}>
-                        {totalStudents.length}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="ip-student-list">
-                  {(() => {
-                    const displayedList = studentViewTab === 'active' ? activeStudentsToday : totalStudents;
-
-                    if (displayedList.length === 0) {
-                      return (
-                        <div style={{ padding: '24px 16px', textAlign: 'center', color: '#64748B', fontSize: '13px', background: '#F8FAFC', borderRadius: '12px', border: '1px dashed #CBD5E1' }}>
-                          {studentViewTab === 'active' ? (
-                            <>
-                              <div style={{ fontSize: '20px', marginBottom: '4px' }}>🏄‍♂️</div>
-                              <strong>No active students scheduled for today.</strong>
-                              <p style={{ margin: '4px 0 0', fontSize: '12px', color: '#94A3B8' }}>
-                                Students assigned to this coach today will appear here. Click <strong>"Total Students"</strong> to view all past and registered students.
-                              </p>
-                            </>
-                          ) : (
-                            <>
-                              <div style={{ fontSize: '20px', marginBottom: '4px' }}>👥</div>
-                              <strong>No students have been assigned to this coach yet.</strong>
-                            </>
-                          )}
-                        </div>
-                      );
-                    }
-
-                    return displayedList.map((s, i) => (
-                      <div 
-                        key={s.id} 
-                        className="ip-student-row" 
-                        style={{ 
-                          borderBottom: i === displayedList.length - 1 ? 'none' : '1px solid #E2E8F0',
-                          cursor: 'pointer'
-                        }}
-                        onClick={() => {
-                          if (s && s.id && s.id !== 'undefined') {
-                            navigate(`/students/${s.id}`);
-                          }
+                    {/* Active Today vs Total Students Tabs */}
+                    <div style={{ display: 'inline-flex', background: '#F1F5F9', padding: '3px', borderRadius: '10px', gap: '3px' }}>
+                      <button
+                        type="button"
+                        onClick={() => setStudentViewTab('active')}
+                        style={{
+                          padding: '5px 12px',
+                          borderRadius: '8px',
+                          border: 'none',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          background: studentViewTab === 'active' ? '#FFFFFF' : 'transparent',
+                          color: studentViewTab === 'active' ? '#16A34A' : '#64748B',
+                          boxShadow: studentViewTab === 'active' ? '0 1px 4px rgba(0,0,0,0.08)' : 'none',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          transition: 'all 0.15s ease'
                         }}
                       >
-                        <div className="ip-student-info">
-                          {s.image && typeof s.image === 'string' && s.image.trim() !== '' && !s.image.includes('unsplash.com') && !s.image.includes('1500648767791') ? (
-                            <img 
-                              src={s.image} 
-                              alt={s.name} 
-                              className="ip-student-avatar" 
-                              onError={e => {
-                                e.currentTarget.style.display = 'none';
-                                const fallback = e.currentTarget.parentElement.querySelector('.ip-student-fallback');
-                                if (fallback) fallback.style.display = 'flex';
-                              }}
-                            />
-                          ) : null}
-                          <div
-                            className="ip-student-fallback"
-                            style={{
-                              display: (s.image && typeof s.image === 'string' && s.image.trim() !== '' && !s.image.includes('unsplash.com') && !s.image.includes('1500648767791')) ? 'none' : 'flex',
-                              width: '36px',
-                              height: '36px',
-                              borderRadius: '50%',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              background: 'linear-gradient(135deg, #0D9488 0%, #0284C7 100%)',
-                              color: '#FFFFFF',
-                              fontWeight: '800',
-                              fontSize: '14px',
-                              fontFamily: 'Outfit, sans-serif',
-                              flexShrink: 0
-                            }}
-                          >
-                            {s.name ? s.name.charAt(0).toUpperCase() : 'S'}
-                          </div>
-                          <div>
-                            <div className="ip-student-name">{s.name}</div>
-                            <div className="ip-student-time">{s.last_active || 'Today'}</div>
-                          </div>
-                        </div>
-                        {(() => {
-                          const normLvl = (() => {
-                            const str = String(s.level || '').trim().toLowerCase();
-                            if ((str.includes('adv') && str.includes('beg')) || str.includes('yellow')) return 'Advance Beginner';
-                            if ((str.includes('adv') && str.includes('int')) || str.includes('blue')) return 'Advance Intermediate';
-                            if (str.includes('pro') || str.includes('master') || str.includes('elite') || str.includes('red')) return 'Pro';
-                            if (str.includes('int') || str.includes('green')) return 'Intermediate';
-                            if (str.startsWith('adv') || str === 'advance' || str === 'advanced') return 'Advance Intermediate';
-                            return 'Beginner';
-                          })();
+                        <span>🟢 Active Today</span>
+                        <span style={{
+                          background: studentViewTab === 'active' ? '#DCFCE7' : '#E2E8F0',
+                          color: studentViewTab === 'active' ? '#15803D' : '#475569',
+                          padding: '1px 6px',
+                          borderRadius: '10px',
+                          fontSize: '11px',
+                          fontWeight: 800
+                        }}>
+                          {activeStudentsToday.length}
+                        </span>
+                      </button>
 
-                          const lvlStyles = {
-                            'Beginner': { bg: '#F8FAFC', color: '#475569', border: '#CBD5E1', icon: '⚪' },
-                            'Advance Beginner': { bg: '#FEF3C7', color: '#B45309', border: '#F59E0B', icon: '🟡' },
-                            'Intermediate': { bg: '#D1FAE5', color: '#047857', border: '#10B981', icon: '🟢' },
-                            'Advance Intermediate': { bg: '#DBEAFE', color: '#1D4ED8', border: '#3B82F6', icon: '🔵' },
-                            'Pro': { bg: '#FFE4E6', color: '#BE123C', border: '#F43F5E', icon: '🔴' }
-                          };
-                          const st = lvlStyles[normLvl] || lvlStyles['Beginner'];
+                      <button
+                        type="button"
+                        onClick={() => setStudentViewTab('total')}
+                        style={{
+                          padding: '5px 12px',
+                          borderRadius: '8px',
+                          border: 'none',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          background: studentViewTab === 'total' ? '#FFFFFF' : 'transparent',
+                          color: studentViewTab === 'total' ? '#0F172A' : '#64748B',
+                          boxShadow: studentViewTab === 'total' ? '0 1px 4px rgba(0,0,0,0.08)' : 'none',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          transition: 'all 0.15s ease'
+                        }}
+                      >
+                        <span>👥 Total Students</span>
+                        <span style={{
+                          background: studentViewTab === 'total' ? '#F1F5F9' : '#E2E8F0',
+                          color: studentViewTab === 'total' ? '#0F172A' : '#475569',
+                          padding: '1px 6px',
+                          borderRadius: '10px',
+                          fontSize: '11px',
+                          fontWeight: 800
+                        }}>
+                          {totalStudents.length}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
 
-                          return (
-                            <span 
-                              className={`ip-level-badge level-${normLvl.toLowerCase().replace(/\s+/g, '-')}`}
+                  <div className="ip-student-list">
+                    {(() => {
+                      const displayedList = studentViewTab === 'active' ? activeStudentsToday : totalStudents;
+
+                      if (displayedList.length === 0) {
+                        return (
+                          <div style={{ padding: '24px 16px', textAlign: 'center', color: '#64748B', fontSize: '13px', background: '#F8FAFC', borderRadius: '12px', border: '1px dashed #CBD5E1' }}>
+                            {studentViewTab === 'active' ? (
+                              <>
+                                <div style={{ fontSize: '20px', marginBottom: '4px' }}>🏄‍♂️</div>
+                                <strong>No active students scheduled for today.</strong>
+                                <p style={{ margin: '4px 0 0', fontSize: '12px', color: '#94A3B8' }}>
+                                  Students assigned to this coach today will appear here. Click <strong>"Total Students"</strong> to view all past and registered students.
+                                </p>
+                              </>
+                            ) : (
+                              <>
+                                <div style={{ fontSize: '20px', marginBottom: '4px' }}>👥</div>
+                                <strong>No students have been assigned to this coach yet.</strong>
+                              </>
+                            )}
+                          </div>
+                        );
+                      }
+
+                      return displayedList.map((s, i) => (
+                        <div
+                          key={s.id}
+                          className="ip-student-row"
+                          style={{
+                            borderBottom: i === displayedList.length - 1 ? 'none' : '1px solid #E2E8F0',
+                            cursor: 'pointer'
+                          }}
+                          onClick={() => {
+                            if (s && s.id && s.id !== 'undefined') {
+                              navigate(`/students/${s.id}`);
+                            }
+                          }}
+                        >
+                          <div className="ip-student-info">
+                            {s.image && typeof s.image === 'string' && s.image.trim() !== '' && !s.image.includes('unsplash.com') && !s.image.includes('1500648767791') ? (
+                              <img
+                                src={s.image}
+                                alt={s.name}
+                                className="ip-student-avatar"
+                                onError={e => {
+                                  e.currentTarget.style.display = 'none';
+                                  const fallback = e.currentTarget.parentElement.querySelector('.ip-student-fallback');
+                                  if (fallback) fallback.style.display = 'flex';
+                                }}
+                              />
+                            ) : null}
+                            <div
+                              className="ip-student-fallback"
                               style={{
-                                display: 'inline-flex',
+                                display: (s.image && typeof s.image === 'string' && s.image.trim() !== '' && !s.image.includes('unsplash.com') && !s.image.includes('1500648767791')) ? 'none' : 'flex',
+                                width: '36px',
+                                height: '36px',
+                                borderRadius: '50%',
                                 alignItems: 'center',
-                                gap: '4px',
-                                fontSize: '11px',
-                                fontWeight: 800,
-                                background: st.bg,
-                                color: st.color,
-                                border: `1.5px solid ${st.border}`,
-                                padding: '3px 8px',
-                                borderRadius: '6px',
-                                textTransform: 'uppercase',
-                                letterSpacing: '0.4px',
+                                justifyContent: 'center',
+                                background: 'linear-gradient(135deg, #0D9488 0%, #0284C7 100%)',
+                                color: '#FFFFFF',
+                                fontWeight: '800',
+                                fontSize: '14px',
+                                fontFamily: 'Outfit, sans-serif',
                                 flexShrink: 0
                               }}
                             >
-                              <span>{st.icon}</span>
-                              <span>{normLvl}</span>
-                            </span>
-                          );
-                        })()}
-                      </div>
-                    ));
-                  })()}
-                </div>
-              </div>
-            )}
+                              {s.name ? s.name.charAt(0).toUpperCase() : 'S'}
+                            </div>
+                            <div>
+                              <div className="ip-student-name">{s.name}</div>
+                              <div className="ip-student-time">{s.last_active || 'Today'}</div>
+                            </div>
+                          </div>
+                          {(() => {
+                            const normLvl = (() => {
+                              const str = String(s.level || '').trim().toLowerCase();
+                              if ((str.includes('adv') && str.includes('beg')) || str.includes('yellow')) return 'Advance Beginner';
+                              if ((str.includes('adv') && str.includes('int')) || str.includes('blue')) return 'Advance Intermediate';
+                              if (str.includes('pro') || str.includes('master') || str.includes('elite') || str.includes('red')) return 'Pro';
+                              if (str.includes('int') || str.includes('green')) return 'Intermediate';
+                              if (str.startsWith('adv') || str === 'advance' || str === 'advanced') return 'Advance Intermediate';
+                              return 'Beginner';
+                            })();
 
-            {/* Student Reviews */}
-            {instructor.reviews && instructor.reviews.length > 0 && (
-              <div className="ip-card">
-                <h3 className="ip-card-title">Student Reviews</h3>
-                <div className="ip-reviews-list" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                  {instructor.reviews.map((r, idx) => (
-                    <div key={idx} className="ip-review-item" style={{ background: '#F8FAFC', padding: '16px', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                        <strong style={{ fontSize: '13px', color: '#0F172A' }}>{r.student}</strong>
-                        <span style={{ fontSize: '12px', color: '#F59E0B', fontWeight: 700 }}>{'★'.repeat(r.rating || 5)}</span>
-                      </div>
-                      <p style={{ fontSize: '13px', color: '#475569', margin: 0, lineHeight: 1.4 }}>{r.comment}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+                            const lvlStyles = {
+                              'Beginner': { bg: '#F8FAFC', color: '#475569', border: '#CBD5E1', icon: '⚪' },
+                              'Advance Beginner': { bg: '#FEF3C7', color: '#B45309', border: '#F59E0B', icon: '🟡' },
+                              'Intermediate': { bg: '#D1FAE5', color: '#047857', border: '#10B981', icon: '🟢' },
+                              'Advance Intermediate': { bg: '#DBEAFE', color: '#1D4ED8', border: '#3B82F6', icon: '🔵' },
+                              'Pro': { bg: '#FFE4E6', color: '#BE123C', border: '#F43F5E', icon: '🔴' }
+                            };
+                            const st = lvlStyles[normLvl] || lvlStyles['Beginner'];
 
-            {/* Recent Session Activity (Admin & Coach only) */}
-            {!isStudent && (
-              <div className="ip-card">
-                <h3 className="ip-card-title">Recent Session Activity</h3>
-                <div className="ip-activity-list">
-                  {instructorSessions.length > 0 ? (
-                    instructorSessions.slice(0, 5).map((session, index) => (
-                      <div key={session.id} className="ip-activity-row">
-                        <div className="ip-activity-icon" />
-                        <div className="ip-activity-info">
-                          <div className="ip-activity-title">Session with {session.student}</div>
-                          <div className="ip-activity-sub">{session.location} • {session.date} at {session.time}</div>
-                        </div>
-                        {(() => {
-                          const normLvl = (() => {
-                            const sCleanName = (session.student || session.student_name || '').toLowerCase().trim();
-                            const sId = session.student_id ? String(session.student_id) : '';
-                            const matchedStudent = (assignedStudents || []).find(item =>
-                              (sId && String(item.id) === sId) ||
-                              ((item.name || '').toLowerCase().trim() === sCleanName)
+                            return (
+                              <span
+                                className={`ip-level-badge level-${normLvl.toLowerCase().replace(/\s+/g, '-')}`}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                  fontSize: '11px',
+                                  fontWeight: 800,
+                                  background: st.bg,
+                                  color: st.color,
+                                  border: `1.5px solid ${st.border}`,
+                                  padding: '3px 8px',
+                                  borderRadius: '6px',
+                                  textTransform: 'uppercase',
+                                  letterSpacing: '0.4px',
+                                  flexShrink: 0
+                                }}
+                              >
+                                <span>{st.icon}</span>
+                                <span>{normLvl}</span>
+                              </span>
                             );
-                            const rawLvl = (matchedStudent && matchedStudent.level && matchedStudent.level.toLowerCase() !== 'general')
-                              ? matchedStudent.level
-                              : (session.type && session.type.toLowerCase() !== 'general' ? session.type : (session.student_level || 'Beginner'));
-
-                            const str = String(rawLvl || '').trim().toLowerCase();
-                            if ((str.includes('adv') && str.includes('beg')) || str.includes('yellow')) return 'Advance Beginner';
-                            if ((str.includes('adv') && str.includes('int')) || str.includes('blue')) return 'Advance Intermediate';
-                            if (str.includes('pro') || str.includes('master') || str.includes('elite') || str.includes('red')) return 'Pro';
-                            if (str.includes('int') || str.includes('green')) return 'Intermediate';
-                            if (str.startsWith('adv') || str === 'advance' || str === 'advanced') return 'Advance Intermediate';
-                            return 'Beginner';
-                          })();
-                          const lvlStyles = {
-                            'Beginner': { bg: '#F8FAFC', color: '#475569', border: '#CBD5E1' },
-                            'Advance Beginner': { bg: '#FEF3C7', color: '#B45309', border: '#F59E0B' },
-                            'Intermediate': { bg: '#D1FAE5', color: '#047857', border: '#10B981' },
-                            'Advance Intermediate': { bg: '#DBEAFE', color: '#1D4ED8', border: '#3B82F6' },
-                            'Pro': { bg: '#FFE4E6', color: '#BE123C', border: '#F43F5E' }
-                          };
-                          const st = lvlStyles[normLvl] || lvlStyles['Beginner'];
-                          return (
-                            <span 
-                              className={`ip-level-badge level-${normLvl.toLowerCase().replace(/\s+/g, '-')}`}
-                              style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '4px',
-                                fontSize: '11px',
-                                fontWeight: 800,
-                                background: st.bg,
-                                color: st.color,
-                                border: `1.5px solid ${st.border}`,
-                                padding: '3px 8px',
-                                borderRadius: '6px',
-                                textTransform: 'uppercase',
-                                letterSpacing: '0.4px',
-                                flexShrink: 0
-                              }}
-                            >
-                              <span>{normLvl}</span>
-                            </span>
-                          );
-                        })()}
-                      </div>
-                    ))
-                  ) : (
-                    <div style={{ padding: '20px 0', textAlign: 'center', color: '#94A3B8', fontSize: '13px' }}>
-                      No session activity recorded yet.
-                    </div>
-                  )}
+                          })()}
+                        </div>
+                      ));
+                    })()}
+                  </div>
                 </div>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+              )}
+
+              {/* Student Reviews */}
+              {instructor.reviews && instructor.reviews.length > 0 && (
+                <div className="ip-card">
+                  <h3 className="ip-card-title">Student Reviews</h3>
+                  <div className="ip-reviews-list" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                    {instructor.reviews.map((r, idx) => (
+                      <div key={idx} className="ip-review-item" style={{ background: '#F8FAFC', padding: '16px', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                          <strong style={{ fontSize: '13px', color: '#0F172A' }}>{r.student}</strong>
+                          <span style={{ fontSize: '12px', color: '#F59E0B', fontWeight: 700 }}>{'★'.repeat(r.rating || 5)}</span>
+                        </div>
+                        <p style={{ fontSize: '13px', color: '#475569', margin: 0, lineHeight: 1.4 }}>{r.comment}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Recent Session Activity (Admin & Coach only) */}
+              {!isStudent && (
+                <div className="ip-card">
+                  <h3 className="ip-card-title">Recent Session Activity</h3>
+                  <div className="ip-activity-list">
+                    {instructorSessions.length > 0 ? (
+                      instructorSessions.slice(0, 5).map((session, index) => (
+                        <div key={session.id} className="ip-activity-row">
+                          <div className="ip-activity-icon" />
+                          <div className="ip-activity-info">
+                            <div className="ip-activity-title">Session with {session.student}</div>
+                            <div className="ip-activity-sub">{session.location} • {session.date} at {session.time}</div>
+                          </div>
+                          {(() => {
+                            const normLvl = (() => {
+                              const sCleanName = (session.student || session.student_name || '').toLowerCase().trim();
+                              const sId = session.student_id ? String(session.student_id) : '';
+                              const matchedStudent = (assignedStudents || []).find(item =>
+                                (sId && String(item.id) === sId) ||
+                                ((item.name || '').toLowerCase().trim() === sCleanName)
+                              );
+                              const rawLvl = (matchedStudent && matchedStudent.level && matchedStudent.level.toLowerCase() !== 'general')
+                                ? matchedStudent.level
+                                : (session.type && session.type.toLowerCase() !== 'general' ? session.type : (session.student_level || 'Beginner'));
+
+                              const str = String(rawLvl || '').trim().toLowerCase();
+                              if ((str.includes('adv') && str.includes('beg')) || str.includes('yellow')) return 'Advance Beginner';
+                              if ((str.includes('adv') && str.includes('int')) || str.includes('blue')) return 'Advance Intermediate';
+                              if (str.includes('pro') || str.includes('master') || str.includes('elite') || str.includes('red')) return 'Pro';
+                              if (str.includes('int') || str.includes('green')) return 'Intermediate';
+                              if (str.startsWith('adv') || str === 'advance' || str === 'advanced') return 'Advance Intermediate';
+                              return 'Beginner';
+                            })();
+                            const lvlStyles = {
+                              'Beginner': { bg: '#F8FAFC', color: '#475569', border: '#CBD5E1' },
+                              'Advance Beginner': { bg: '#FEF3C7', color: '#B45309', border: '#F59E0B' },
+                              'Intermediate': { bg: '#D1FAE5', color: '#047857', border: '#10B981' },
+                              'Advance Intermediate': { bg: '#DBEAFE', color: '#1D4ED8', border: '#3B82F6' },
+                              'Pro': { bg: '#FFE4E6', color: '#BE123C', border: '#F43F5E' }
+                            };
+                            const st = lvlStyles[normLvl] || lvlStyles['Beginner'];
+                            return (
+                              <span
+                                className={`ip-level-badge level-${normLvl.toLowerCase().replace(/\s+/g, '-')}`}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                  fontSize: '11px',
+                                  fontWeight: 800,
+                                  background: st.bg,
+                                  color: st.color,
+                                  border: `1.5px solid ${st.border}`,
+                                  padding: '3px 8px',
+                                  borderRadius: '6px',
+                                  textTransform: 'uppercase',
+                                  letterSpacing: '0.4px',
+                                  flexShrink: 0
+                                }}
+                              >
+                                <span>{normLvl}</span>
+                              </span>
+                            );
+                          })()}
+                        </div>
+                      ))
+                    ) : (
+                      <div style={{ padding: '20px 0', textAlign: 'center', color: '#94A3B8', fontSize: '13px' }}>
+                        No session activity recorded yet.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
 
         {/* EDIT PROFILE MODAL */}
         {showEditModal && (
@@ -1974,7 +1986,7 @@ const InstructorProfile = () => {
                               </div>
                             )}
                           </div>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', flex: 1, minWidth: 0 }}>
                             <span style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A' }}>
                               {uploadingPhoto ? 'Uploading to cloud...' : (displayImg ? '✓ Change Photo' : 'Upload Profile Photo')}
                             </span>
@@ -1982,6 +1994,31 @@ const InstructorProfile = () => {
                               Click to select image (JPG, PNG, WEBP)
                             </span>
                           </div>
+                          {displayImg && !uploadingPhoto && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPhotoPreview('');
+                                setEditForm(prev => ({ ...prev, image: '' }));
+                              }}
+                              style={{
+                                marginLeft: 'auto',
+                                padding: '6px 12px',
+                                borderRadius: '8px',
+                                border: '1px solid #FECACA',
+                                background: '#FEF2F2',
+                                color: '#DC2626',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap',
+                                flexShrink: 0
+                              }}
+                            >
+                              Remove Photo
+                            </button>
+                          )}
                         </div>
                       );
                     })()}
@@ -2566,7 +2603,7 @@ const InstructorProfile = () => {
                           const isStart = leaveStartDate === item.dateStr;
                           const isEnd = (leaveEndDate || leaveStartDate) === item.dateStr;
                           const inRange = leaveStartDate && item.dateStr >= leaveStartDate && item.dateStr <= (leaveEndDate || leaveStartDate);
-                          
+
                           // Check existing leaves
                           const existingLeave = leavesList.find(l => l.start_date <= item.dateStr && item.dateStr <= l.end_date);
                           const isToday = new Date().toISOString().slice(0, 10) === item.dateStr;
@@ -2964,7 +3001,32 @@ const InstructorProfile = () => {
         .sp-form-row .sp-form-field { flex: 1; }
         .sp-modal-footer {
           padding: 16px 24px; border-top: 1px solid #E2E8F0;
-          display: flex; justify-content: flex-end; gap: 12px;
+          display: flex; justify-content: flex-end; align-items: center; gap: 12px;
+          background: #FFFFFF;
+        }
+        .sp-modal-footer .btn-secondary {
+          background: #FFFFFF;
+          color: #334155;
+          border: 1.5px solid #CBD5E1;
+          padding: 10px 20px;
+          border-radius: 10px;
+          font-size: 14px;
+          font-weight: 600;
+          box-shadow: none;
+          transform: none;
+        }
+        .sp-modal-footer .btn-secondary:hover {
+          background: #F8FAFC;
+          color: #0F172A;
+          border-color: #94A3B8;
+          box-shadow: none;
+          transform: none;
+        }
+        .sp-modal-footer .btn-primary {
+          padding: 10px 24px;
+          border-radius: 10px;
+          font-size: 14px;
+          font-weight: 700;
         }
 
         @media (max-width: 900px) {

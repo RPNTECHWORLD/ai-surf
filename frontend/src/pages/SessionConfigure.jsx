@@ -851,7 +851,7 @@ const SessionConfigure = () => {
         }
         .sc-main-content {
           flex: 1;
-          padding: 104px 40px 100px 40px;
+          padding: 104px 40px 110px 40px;
           display: flex;
           flex-direction: column;
           gap: 28px;
@@ -894,22 +894,22 @@ const SessionConfigure = () => {
 
         /* Floating Sticky Action Bar (Photo 1 Style) */
         .sc-sticky-bar {
-          position: sticky;
-          bottom: 16px;
+          position: fixed;
+          bottom: 0;
           left: 0;
           right: 0;
           width: 100%;
           box-sizing: border-box;
           background-color: #0A0F1D;
           color: #FFFFFF;
-          padding: 14px 28px;
+          padding: 14px 40px calc(14px + env(safe-area-inset-bottom, 0px)) 40px;
           display: flex;
           align-items: center;
           justify-content: space-between;
-          z-index: 99;
-          box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.08);
-          border-radius: 14px;
-          margin-top: 24px;
+          z-index: 960;
+          box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(255, 255, 255, 0.08);
+          border-radius: 0;
+          margin-top: 0;
           transition: all 0.2s ease;
         }
         .sc-sb-left {
@@ -988,16 +988,16 @@ const SessionConfigure = () => {
         }
         @media (max-width: 900px) {
           .sc-bottom-grid { grid-template-columns: 1fr; }
-          .sc-main-content { padding: 76px 16px 60px 16px !important; gap: 20px !important; }
+          .sc-main-content { padding: 76px 16px 150px 16px !important; gap: 20px !important; }
           .sc-title { font-size: 22px !important; text-align: left !important; }
           .sc-subtitle { font-size: 13px !important; text-align: left !important; }
           .sc-card-slots { padding: 18px 16px !important; border-radius: 14px !important; }
           .sc-sticky-bar {
             flex-direction: column;
             align-items: stretch;
-            gap: 14px;
-            padding: 16px 20px;
-            bottom: 10px;
+            gap: 10px;
+            padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)) 16px;
+            bottom: 0;
           }
           .sc-sb-right {
             justify-content: flex-end;

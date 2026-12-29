@@ -1373,16 +1373,49 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
           return !st || !isStudentScheduledInDbOnDate(st);
         });
         if (ids.length > 0) {
+          const studentsData = ids.map(sid => {
+            const found = allPoolStudents.find(sp => String(sp.id) === String(sid)) || (dbStudents || []).find(sp => String(sp.id) === String(sid));
+            if (found) {
+              const pId = found.parentStudentId || (typeof found.id === 'number' ? found.id : parseInt(String(found.id).replace(/\D/g, ''), 10));
+              let effectiveGuestName = found.isGuest ? (found.name || '') : null;
+              if (effectiveGuestName && (effectiveGuestName.toLowerCase() === 'guest' || effectiveGuestName.toLowerCase().startsWith('guest #') || effectiveGuestName.toLowerCase().startsWith('guest '))) {
+                const parentObj = (dbStudents || []).find(st => String(st.id) === String(pId)) || (allPoolStudents || []).find(st => String(st.id) === String(pId));
+                if (parentObj && parentObj.guests_details) {
+                  try {
+                    const gList = Array.isArray(parentObj.guests_details) ? parentObj.guests_details : JSON.parse(parentObj.guests_details);
+                    const gIdx = found.guestIndex != null ? (found.guestIndex - 1) : 0;
+                    if (gList[gIdx]?.name) effectiveGuestName = gList[gIdx].name;
+                    else if (gList[0]?.name) effectiveGuestName = gList[0].name;
+                  } catch (e) { }
+                }
+              }
+              return {
+                student_id: pId,
+                student_name: found.isGuest ? (found.parentStudentName || found.name) : found.name,
+                is_guest: Boolean(found.isGuest),
+                guest_name: effectiveGuestName,
+              };
+            }
+            const isGuestStr = String(sid).startsWith('sess-guest-') || String(sid).startsWith('guest-');
+            const numId = typeof sid === 'number' ? sid : parseInt(String(sid).replace(/\D/g, ''), 10);
+            return {
+              student_id: numId,
+              student_name: '',
+              is_guest: isGuestStr,
+              guest_name: null,
+            };
+          }).filter(item => !isNaN(item.student_id) && item.student_id > 0);
           allocations.push({
             time: s.startTime || s.time || '06:30 AM',
             duration_mins: parseInt(s.duration) || 120,
-            student_ids: ids.map(id => parseInt(id)).filter(id => !isNaN(id) && id > 0),
+            student_ids: studentsData.filter(it => !it.is_guest).map(it => Number(it.student_id)),
+            students_data: studentsData,
             location: spotName || 'Main Beach'
           });
         }
       });
 
-      const totalStudents = allocations.reduce((acc, a) => acc + a.student_ids.length, 0);
+      const totalStudents = allocations.reduce((acc, a) => acc + (a.students_data ? a.students_data.length : a.student_ids.length), 0);
       if (totalStudents > 0) {
         setIsConfirmingSlots(true);
         try {
@@ -1424,16 +1457,49 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
       });
 
       if (ids.length > 0) {
+        const studentsData = ids.map(sid => {
+          const found = allPoolStudents.find(sp => String(sp.id) === String(sid)) || (dbStudents || []).find(sp => String(sp.id) === String(sid));
+          if (found) {
+            const pId = found.parentStudentId || (typeof found.id === 'number' ? found.id : parseInt(String(found.id).replace(/\D/g, ''), 10));
+            let effectiveGuestName = found.isGuest ? (found.name || '') : null;
+            if (effectiveGuestName && (effectiveGuestName.toLowerCase() === 'guest' || effectiveGuestName.toLowerCase().startsWith('guest #') || effectiveGuestName.toLowerCase().startsWith('guest '))) {
+              const parentObj = (dbStudents || []).find(st => String(st.id) === String(pId)) || (allPoolStudents || []).find(st => String(st.id) === String(pId));
+              if (parentObj && parentObj.guests_details) {
+                try {
+                  const gList = Array.isArray(parentObj.guests_details) ? parentObj.guests_details : JSON.parse(parentObj.guests_details);
+                  const gIdx = found.guestIndex != null ? (found.guestIndex - 1) : 0;
+                  if (gList[gIdx]?.name) effectiveGuestName = gList[gIdx].name;
+                  else if (gList[0]?.name) effectiveGuestName = gList[0].name;
+                } catch (e) { }
+              }
+            }
+            return {
+              student_id: pId,
+              student_name: found.isGuest ? (found.parentStudentName || found.name) : found.name,
+              is_guest: Boolean(found.isGuest),
+              guest_name: effectiveGuestName,
+            };
+          }
+          const isGuestStr = String(sid).startsWith('sess-guest-') || String(sid).startsWith('guest-');
+          const numId = typeof sid === 'number' ? sid : parseInt(String(sid).replace(/\D/g, ''), 10);
+          return {
+            student_id: numId,
+            student_name: '',
+            is_guest: isGuestStr,
+            guest_name: null,
+          };
+        }).filter(item => !isNaN(item.student_id) && item.student_id > 0);
         allocations.push({
           time: s.startTime || s.time || '06:30 AM',
           duration_mins: parseInt(s.duration) || 120,
-          student_ids: ids.map(id => parseInt(id)).filter(id => !isNaN(id) && id > 0),
+          student_ids: studentsData.filter(it => !it.is_guest).map(it => Number(it.student_id)),
+          students_data: studentsData,
           location: spotName || 'Main Beach'
         });
       }
     });
 
-    const totalStudents = allocations.reduce((acc, a) => acc + a.student_ids.length, 0);
+    const totalStudents = allocations.reduce((acc, a) => acc + (a.students_data ? a.students_data.length : a.student_ids.length), 0);
 
     if (totalStudents === 0) {
       setUiAlert({
@@ -1807,7 +1873,7 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
           const rawSch = u?.school || u?.school_name;
           schoolName = typeof rawSch === 'string' ? rawSch : rawSch?.name;
           spotLoc = spotLoc || schoolName;
-        } catch (e) {}
+        } catch (e) { }
       }
     }
     if (schoolName && (schoolName.toLowerCase() === 'school admin' || schoolName.toLowerCase() === 'super admin')) {
@@ -1990,9 +2056,10 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
       }
       if (Array.isArray(existingDbDateSessions)) {
         return existingDbDateSessions.some(sess => {
+          if ((sess.group_name || sess.groupName || '').trim() === 'Slot Confirmed') return false;
           const sessGName = (sess.guest_name || '').toLowerCase().trim();
           if (!sessGName) return false;
-          if (sessGName === nameLow || sessGName.includes(nameLow) || nameLow.includes(sessGName)) {
+          if (sessGName === nameLow) {
             if (student.parentStudentId && sess.student_id) {
               return String(sess.student_id) === String(student.parentStudentId);
             }
@@ -2350,26 +2417,38 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
       sessList.forEach(sess => {
         const isGuest = Boolean(sess.guest_name && sess.guest_name.trim());
         const gName = isGuest ? sess.guest_name.trim() : '';
+        const gNameLowCheck = gName.toLowerCase();
+        const isGenericGuestLabel = isGuest && (gNameLowCheck === 'guest' || /^guest\s*#?\d*$/.test(gNameLowCheck) || gNameLowCheck === 'accompanying guest');
         const sName = (sess.student_name || sess.student || '').trim();
         const sid = sess.student_id;
 
         if (isGuest && gName) {
+          if (isGenericGuestLabel && dbStudents.some(st => Boolean(st.isGuest) && sid != null && String(st.parentStudentId) === String(sid))) {
+            return;
+          }
           const guestKey = `guest-${sid || '0'}-${gName.toLowerCase()}`;
           if (!seenKeys.has(guestKey)) {
             seenKeys.add(guestKey);
             const parentSt = dbStudents.find(st => sid != null && String(st.id) === String(sid));
-            const pName = parentSt?.name || sName || 'Accompanying Guest';
+            const matchedGuestSt = dbStudents.find(st =>
+              Boolean(st.isGuest) &&
+              (st.name || '').toLowerCase().trim() === gName.toLowerCase() &&
+              (sid == null || !st.parentStudentId || String(st.parentStudentId) === String(sid))
+            );
+            const pName = parentSt?.name || matchedGuestSt?.parentStudentName || sName || 'Accompanying Guest';
+            const gStatus = matchedGuestSt ? getStudentStatusOnDate(matchedGuestSt, targetDateStr) : null;
             matched.push({
+              ...(matchedGuestSt || {}),
               id: `sess-guest-${sid || '0'}-${gName.replace(/\s+/g, '-').toLowerCase()}`,
               name: gName,
-              gender: sess.gender || 'Male',
-              level: sess.type || sess.level || 'Beginner',
-              day: 'day1',
-              whichDay: 1,
-              totalDays: 3,
-              courseDuration: '3 Days Course',
-              waitlistGroup: '3 Days Course',
-              avatar: sess.image || '',
+              gender: matchedGuestSt?.gender || sess.gender || 'Male',
+              level: matchedGuestSt?.level || sess.type || sess.level || 'Beginner',
+              day: matchedGuestSt?.day || 'day1',
+              whichDay: gStatus?.whichDay || matchedGuestSt?.whichDay || 1,
+              totalDays: gStatus?.totalDays || matchedGuestSt?.totalDays || 3,
+              courseDuration: matchedGuestSt?.courseDuration || '3 Days Course',
+              waitlistGroup: matchedGuestSt?.waitlistGroup || '3 Days Course',
+              avatar: matchedGuestSt?.avatar || sess.image || '',
               isReal: true,
               isGuest: true,
               isActiveOnDate: true,
@@ -2424,7 +2503,19 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
       // 2. Strictly include ONLY other students from dbStudents who are ACTIVE on this session date
       // (within active course date range or already scheduled on this date)
       dbStudents.forEach(st => {
-        const regKey = `reg-${st.id}`;
+        const isStGuest = Boolean(st.isGuest);
+        const stNameLow = (st.name || '').toLowerCase().trim();
+        const stParentId = st.parentStudentId || null;
+        const regKey = isStGuest
+          ? `guest-${stParentId || '0'}-${stNameLow}`
+          : `reg-${st.id}`;
+        if (isStGuest && matched.some(m =>
+          m.isGuest &&
+          (m.name || '').toLowerCase().trim() === stNameLow &&
+          (!stParentId || !m.parentStudentId || String(m.parentStudentId) === String(stParentId))
+        )) {
+          return;
+        }
         if (!seenKeys.has(regKey)) {
           const status = getStudentStatusOnDate(st, targetDateStr);
           const isSched = isStudentScheduledInDbOnDate(st);
@@ -2435,7 +2526,7 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
               whichDay: status.whichDay || st.whichDay || 1,
               totalDays: status.totalDays || st.totalDays || 3,
               dateStatus: status.status,
-              isGuest: false,
+              isGuest: isStGuest,
               isActiveOnDate: true
             });
           }
@@ -2450,6 +2541,10 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
           const sId = sess.student_id;
           if (!sName) return;
           const sNameLow = sName.toLowerCase();
+          const isGenericGuestLabel = isGuest && (sNameLow === 'guest' || /^guest\s*#?\d*$/.test(sNameLow) || sNameLow === 'accompanying guest');
+          if (isGenericGuestLabel && matched.some(m => m.isGuest && sId != null && String(m.parentStudentId) === String(sId))) {
+            return;
+          }
           const sessGuestSlug = isGuest ? `sess-guest-${sId || '0'}-${sName.replace(/\s+/g, '-').toLowerCase()}` : null;
           const key = isGuest ? `guest-${sId || '0'}-${sNameLow}` : (sId != null ? `reg-${sId}` : `reg-${sNameLow}`);
 
@@ -2504,6 +2599,10 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
         const sId = sess.student_id;
         if (!sName) return;
         const sNameLow = sName.toLowerCase();
+        const isGenericGuestLabel = isGuest && (sNameLow === 'guest' || /^guest\s*#?\d*$/.test(sNameLow) || sNameLow === 'accompanying guest');
+        if (isGenericGuestLabel && activeList.some(s => s.isGuest && sId != null && String(s.parentStudentId) === String(sId))) {
+          return;
+        }
         const sessGuestSlug = isGuest ? `sess-guest-${sId || '0'}-${sName.replace(/\s+/g, '-').toLowerCase()}` : null;
 
         const existingObj = activeList.find(s => {
@@ -2938,10 +3037,12 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
         const sessGuestSlug = `sess-guest-${sess.student_id || '0'}-${gNameLow.replace(/\s+/g, '-')}`;
         matchedStudent = allPoolStudents.find(s => s.isGuest && (
           s.sessGuestId === sessGuestSlug ||
-          (s.name || '').toLowerCase().trim() === gNameLow ||
-          (s.name || '').toLowerCase().trim().includes(gNameLow) ||
-          gNameLow.includes((s.name || '').toLowerCase().trim())
-        )) || (dbStudents || []).find(s => s.isGuest && (s.name || '').toLowerCase().trim() === gNameLow);
+          ((s.name || '').toLowerCase().trim() === gNameLow &&
+            (sess.student_id == null || !s.parentStudentId || String(s.parentStudentId) === String(sess.student_id)))
+        )) || (dbStudents || []).find(s => s.isGuest &&
+          (s.name || '').toLowerCase().trim() === gNameLow &&
+          (sess.student_id == null || !s.parentStudentId || String(s.parentStudentId) === String(sess.student_id))
+        );
       }
 
       // If guest_name is not stored in DB, check if parent student already has a slot in grpObj.studentIds
@@ -2959,7 +3060,7 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
           if (parentSt) {
             if (Array.isArray(parentSt.guests_details)) guestList = parentSt.guests_details;
             else if (typeof parentSt.guests_details === 'string') {
-              try { guestList = JSON.parse(parentSt.guests_details); } catch(e) {}
+              try { guestList = JSON.parse(parentSt.guests_details); } catch (e) { }
             }
           }
 
@@ -3037,7 +3138,19 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
 
   useEffect(() => {
     if (editSession) return;
-    if (!existingDbGroups || existingDbGroups.length === 0) return;
+    if (!existingDbGroups || existingDbGroups.length === 0) {
+      // If sessions were deleted from DB, prune stale DB-backed groups so deleted tags do not persist
+      const liveIds = new Set((existingDbDateSessions || []).map(s => String(s.id)));
+      setTrainingGroups(prev => {
+        const next = prev.filter(g => {
+          const isDbBacked = Boolean(g.isExistingDbGroup || (Array.isArray(g.existingSessionIds) && g.existingSessionIds.length > 0));
+          if (!isDbBacked) return true;
+          return Array.isArray(g.existingSessionIds) && g.existingSessionIds.some(id => liveIds.has(String(id)));
+        });
+        return next.length === prev.length ? prev : next;
+      });
+      return;
+    }
 
     // Critical: If a draft was loaded or saved for this date, NEVER overwrite wizard state with existingDbGroups!
     if (draftLoadedForDateRef.current === selectedSessionDateYYYYMMDD || hasSavedDraft || isDraftSavedRef.current) {
@@ -3101,8 +3214,33 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
   // Helper to get any student's assigned group name (from wizard state or DB sessions)
   const getStudentAssignedGroup = (student) => {
     if (!student) return null;
-    // 1. Wizard groups
-    const inWizard = trainingGroups.find(g => (g.studentIds || []).some(id => String(id) === String(student.id)));
+    // 1. Wizard groups (ignore stale DB-backed groups whose sessions were deleted from DB)
+    const liveDbSessionIds = new Set((existingDbDateSessions || []).map(s => String(s.id)));
+    const inWizard = trainingGroups.find(g => {
+      const hasStudent = (g.studentIds || []).some(id => String(id) === String(student.id));
+      if (!hasStudent) return false;
+      const isDbBacked = Boolean(g.isExistingDbGroup || (Array.isArray(g.existingSessionIds) && g.existingSessionIds.length > 0));
+      if (isDbBacked) {
+        const stillInDb = Array.isArray(g.existingSessionIds) && g.existingSessionIds.some(id => liveDbSessionIds.has(String(id)));
+        if (!stillInDb) return false;
+      }
+      if ((g.name || '').trim() === 'Slot Confirmed') {
+        const sIdStr = String(student.id);
+        const sNameLow = (student.name || '').toLowerCase().trim();
+        const hasLiveSlotConfirmed = (existingDbDateSessions || []).some(sess => {
+          if ((sess.group_name || sess.groupName || '').trim() !== 'Slot Confirmed') return false;
+          const isGuestSess = Boolean(sess.guest_name && sess.guest_name.trim());
+          if (student.isGuest) {
+            return isGuestSess && sNameLow && sess.guest_name.toLowerCase().trim() === sNameLow;
+          }
+          if (isGuestSess) return false;
+          return (sess.student_id != null && String(sess.student_id) === sIdStr) ||
+            (sNameLow && (sess.student_name || sess.student || '').toLowerCase().trim() === sNameLow);
+        });
+        if (!hasLiveSlotConfirmed) return false;
+      }
+      return true;
+    });
     if (inWizard) {
       return {
         name: inWizard.name,
@@ -3131,6 +3269,32 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
         name: dbInfo.groupName,
         time: dbInfo.time,
         instructorName: dbInfo.instructorName,
+        source: 'db'
+      };
+    }
+
+    // 3. Live "Slot Confirmed" pool sessions on this date (for both main student and guests)
+    const slotConfirmedSess = (existingDbDateSessions || []).find(sess => {
+      if ((sess.group_name || sess.groupName || '').trim() !== 'Slot Confirmed') return false;
+      const isGuestSess = Boolean(sess.guest_name && sess.guest_name.trim());
+      if (student.isGuest) {
+        if (!isGuestSess) return false;
+        const gLow = sess.guest_name.toLowerCase().trim();
+        const nameMatch = Boolean(nameKey && gLow === nameKey);
+        if (!nameMatch) return false;
+        if (student.parentStudentId && sess.student_id != null) {
+          return String(sess.student_id) === String(student.parentStudentId);
+        }
+        return true;
+      }
+      if (isGuestSess) return false;
+      return (sess.student_id != null && String(sess.student_id) === idKey) ||
+        (nameKey && (sess.student_name || sess.student || '').toLowerCase().trim() === nameKey);
+    });
+    if (slotConfirmedSess) {
+      return {
+        name: 'Slot Confirmed',
+        time: slotConfirmedSess.time || '',
         source: 'db'
       };
     }
@@ -4219,12 +4383,17 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
     const filterFull = (filterSlotObj?.time || filterSlotObj?.startTime || '').trim().toLowerCase();
 
     const list = trainingGroups.filter(g => {
-      const gSlotId = g.slotId;
-      if (gSlotId != null && String(gSlotId) === String(step3SlotFilter)) return true;
-      const gStart = (g.startTime || (g.time ? g.time.split(' - ')[0] : '')).trim().toLowerCase();
+      const gStart = (g.startTime || (g.time ? g.time.split(' - ')[0] : '')).trim().toLowerCase().replace(/^0/, '');
+      const filterStartNorm = filterStart.replace(/^0/, '');
       const gTime = (g.time || '').trim().toLowerCase();
-      if (filterStart && gStart && filterStart === gStart) return true;
-      if (filterFull && gTime && filterFull === gTime) return true;
+      // If group has an explicit time/startTime, match strictly by time first so stale slotId never leaks a group into the wrong tab
+      if (gStart && filterStartNorm) {
+        return gStart === filterStartNorm;
+      }
+      if (filterFull && gTime) {
+        return filterFull === gTime;
+      }
+      if (g.slotId != null && String(g.slotId) === String(step3SlotFilter)) return true;
       return false;
     });
     return sortGroupsInOrder(list);
@@ -4390,19 +4559,66 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
     const grp = trainingGroups.find(g => g.id === groupId);
     if (!grp) return;
 
+    const isPublishedGrp = Boolean(
+      grp.isExistingDbGroup || (Array.isArray(grp.existingSessionIds) && grp.existingSessionIds.length > 0)
+    );
+
     const grpStudentIds = Array.isArray(grp.studentIds) && grp.studentIds.length > 0
       ? grp.studentIds.map(String)
       : (Array.isArray(grp.students) ? grp.students.map(s => s && s.id != null ? String(s.id) : null).filter(Boolean) : []);
 
-    setTrainingGroups(prev => {
-      const updated = prev.map(g => g.id === groupId ? {
-        ...g,
-        slotId: newSlotId,
-        time: newSlotTime || g.time,
-        startTime: newSlotStartTime || g.startTime
-      } : g);
-      return reindexGroups(updated);
+    const updatedRaw = trainingGroups.map(g => g.id === groupId ? {
+      ...g,
+      slotId: newSlotId,
+      time: newSlotTime || g.time,
+      startTime: newSlotStartTime || g.startTime
+    } : g);
+    const reindexed = reindexGroups(updatedRaw);
+    setTrainingGroups(reindexed);
+
+    // Persist slot time for the moved group AND updated group_name for any published group re-indexed in either slot (never delete sessions)
+    const newDuration = matchedSlot?.duration ? parseInt(matchedSlot.duration, 10) : undefined;
+    const dbUpdates = [];
+    const localPatchById = new Map();
+
+    reindexed.forEach(nextGrp => {
+      const prevGrp = trainingGroups.find(g => g.id === nextGrp.id);
+      if (!prevGrp) return;
+      const isGrpPublished = Boolean(
+        nextGrp.isExistingDbGroup || (Array.isArray(nextGrp.existingSessionIds) && nextGrp.existingSessionIds.length > 0)
+      );
+      if (!isGrpPublished || !Array.isArray(nextGrp.existingSessionIds) || nextGrp.existingSessionIds.length === 0) return;
+
+      const isMoved = nextGrp.id === groupId;
+      const nameChanged = prevGrp.name !== nextGrp.name;
+      if (!isMoved && !nameChanged) return;
+
+      const patchPayload = {
+        ...(nameChanged ? { group_name: nextGrp.name } : {}),
+        ...(isMoved && newSlotTime ? { time: newSlotTime } : {}),
+        ...(isMoved && newDuration && !isNaN(newDuration) ? { duration_mins: newDuration } : {}),
+      };
+      if (Object.keys(patchPayload).length === 0) return;
+
+      nextGrp.existingSessionIds.forEach(sid => {
+        localPatchById.set(String(sid), patchPayload);
+        dbUpdates.push(
+          fetch(`${API}/api/sessions/${sid}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(patchPayload),
+          }).catch(err => console.error('Failed updating session', sid, err))
+        );
+      });
     });
+
+    if (localPatchById.size > 0) {
+      setExistingDbSessions(prev => prev.map(sess => {
+        const patch = localPatchById.get(String(sess.id));
+        return patch ? { ...sess, ...patch } : sess;
+      }));
+      Promise.all(dbUpdates);
+    }
 
     setSlotStudentMap(prev => {
       const newMap = { ...prev };
@@ -4929,6 +5145,64 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
         }
       }
     }
+
+    // Also check other existing DB sessions on the same date & same slot (especially in Edit Session mode)
+    if (Array.isArray(existingDbDateSessions) && existingDbDateSessions.length > 0) {
+      const targetSessIds = new Set();
+      if (Array.isArray(targetGroup?.existingSessionIds)) {
+        targetGroup.existingSessionIds.forEach(id => targetSessIds.add(String(id)));
+      }
+      if (editSession) {
+        if (editSession.id != null) targetSessIds.add(String(editSession.id));
+        if (Array.isArray(editSession.sessions)) {
+          editSession.sessions.forEach(s => { if (s?.id != null) targetSessIds.add(String(s.id)); });
+        }
+      }
+      const targetGrpNameLow = (targetGroup?.name || '').trim().toLowerCase();
+      const targetInstObj = allInstructors.find(i => String(i.id) === String(instructorId));
+      const targetInstNameLow = (targetInstObj?.name || '').trim().toLowerCase();
+
+      for (const sess of existingDbDateSessions) {
+        if (!sess) continue;
+        if (sess.id != null && targetSessIds.has(String(sess.id))) continue;
+        const sessGrpName = (sess.group_name || sess.groupName || '').trim();
+        if (sessGrpName.toLowerCase() === 'slot confirmed') continue;
+        if (targetGrpNameLow && sessGrpName.toLowerCase() === targetGrpNameLow) continue;
+
+        const sessTime = (sess.time || '').split('-')[0].trim().toLowerCase().replace(/^0/, '');
+        const sameTime = targetTime && sessTime && sessTime === targetTime;
+        if (!sameTime) continue;
+
+        let sessCoachIds = [];
+        if (Array.isArray(sess.instructor_ids)) {
+          sessCoachIds = sess.instructor_ids.map(String);
+        } else if (typeof sess.instructor_ids === 'string' && sess.instructor_ids.trim().startsWith('[')) {
+          try {
+            const parsed = JSON.parse(sess.instructor_ids);
+            if (Array.isArray(parsed)) sessCoachIds = parsed.map(String);
+          } catch (e) { }
+        }
+        if (sess.instructor_id != null && !sessCoachIds.includes(String(sess.instructor_id))) {
+          sessCoachIds.push(String(sess.instructor_id));
+        }
+
+        const idMatch = sessCoachIds.includes(String(instructorId));
+        const sessInstNameRaw = (sess.instructor || sess.instructor_name || '').trim().toLowerCase();
+        const nameMatch = Boolean(
+          targetInstNameLow &&
+          sessInstNameRaw &&
+          sessInstNameRaw.split(',').map(n => n.trim()).includes(targetInstNameLow)
+        );
+
+        if (idMatch || nameMatch) {
+          return {
+            conflictingGroup: { id: `db-${sessGrpName || sess.id}`, name: sessGrpName || 'Assigned' },
+            time: sess.time || targetSlot?.startTime || targetSlot?.time || 'same time'
+          };
+        }
+      }
+    }
+
     return null;
   };
 
@@ -5456,7 +5730,7 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
         if (parsed) {
           displayDate = parsed.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
         }
-      } catch (_) {}
+      } catch (_) { }
 
       return {
         key: c.key,
@@ -5706,6 +5980,287 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
       })
     );
   };
+
+  // Click-to-move student between groups modal state
+  const [moveStudentState, setMoveStudentState] = useState(null);
+
+  const handleMoveStudentToGroup = (targetGroupId) => {
+    if (!moveStudentState) return;
+    const { studentId, fromGroupId } = moveStudentState;
+    const sidStr = String(studentId);
+    setTrainingGroups(prev => prev.map(g => {
+      if (String(g.id) === String(targetGroupId)) {
+        return { ...g, studentIds: deduplicateStudentIds([...(g.studentIds || []), studentId]) };
+      }
+      if (String(g.id) === String(fromGroupId)) {
+        return { ...g, studentIds: (g.studentIds || []).filter(id => String(id) !== sidStr) };
+      }
+      return g;
+    }));
+    setMoveStudentState(null);
+  };
+
+  // Touch / Pointer Drag-and-Drop state for mobile (does not affect desktop HTML5 drag-and-drop)
+  const [touchDragState, setTouchDragState] = useState(null);
+  const [trayHoverTargetId, setTrayHoverTargetId] = useState(null);
+  const [dragUndoToast, setDragUndoToast] = useState(null);
+  const touchDragRef = useRef(null);
+  const dragUndoTimerRef = useRef(null);
+  const autoScrollRafRef = useRef(null);
+
+  const showDragUndoToast = (message, prevGroups, prevChecked) => {
+    if (dragUndoTimerRef.current) clearTimeout(dragUndoTimerRef.current);
+    setDragUndoToast({ message, prevGroups, prevChecked });
+    dragUndoTimerRef.current = setTimeout(() => {
+      setDragUndoToast(null);
+    }, 6000);
+  };
+
+  const handleUndoMobileDrag = () => {
+    if (!dragUndoToast) return;
+    if (dragUndoTimerRef.current) clearTimeout(dragUndoTimerRef.current);
+    setTrainingGroups(dragUndoToast.prevGroups);
+    setStep3CheckedStudentIds(dragUndoToast.prevChecked);
+    setDragUndoToast(null);
+    try { navigator.vibrate?.(10); } catch (_) { }
+  };
+
+  const createGroupWithItems = (items, type) => {
+    const defaultSlotId = step3SlotFilter !== 'ALL' ? step3SlotFilter : (selectedSlot?.id || slots[0]?.id);
+    const slotGroups = trainingGroups.filter(
+      g => String(g.slotId || slots[0]?.id) === String(defaultSlotId)
+    );
+    const usedLetters = new Set();
+    slotGroups.forEach(g => {
+      const m = (g.name || '').match(/Group\s+([A-Za-z])/i);
+      if (m) usedLetters.add(m[1].toUpperCase());
+    });
+    let charCode = 65;
+    while (usedLetters.has(String.fromCharCode(charCode))) charCode++;
+    const newName = `Group ${String.fromCharCode(charCode)}`;
+    const newGroupId = `group-${Date.now()}`;
+    const targetSlot = slots.find(sl => String(sl.id) === String(defaultSlotId)) || slots[0];
+    const newGrp = {
+      id: newGroupId,
+      name: newName,
+      day: `Day ${slotGroups.length + 1}`,
+      level: 'General',
+      slotId: defaultSlotId,
+      time: targetSlot?.startTime || targetSlot?.time || '',
+      studentIds: type === 'student' ? deduplicateStudentIds(items) : [],
+      assignedInstructorId: type === 'instructor' ? items[0] : null,
+      assignedInstructorIds: type === 'instructor' ? [items[0]] : [],
+    };
+    return newGrp;
+  };
+
+  const startTouchDrag = (e, payload) => {
+    const isMobileViewport = typeof window !== 'undefined' && window.innerWidth <= 900;
+    const isTouchPointer = e.pointerType === 'touch' || e.pointerType === 'pen' || Boolean(e.touches);
+    if (!isMobileViewport && !isTouchPointer) return;
+    const pt = (e.touches && e.touches[0]) || e;
+    if (pt.clientX == null || pt.clientY == null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    try { navigator.vibrate?.(15); } catch (_) { }
+    const state = {
+      ...payload,
+      x: pt.clientX,
+      y: pt.clientY,
+      originTab: step3MobileTab,
+      pointerId: e.pointerId != null ? e.pointerId : null,
+    };
+    try {
+      if (e.pointerId != null && e.currentTarget && e.currentTarget.setPointerCapture) {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }
+    } catch (_) { }
+    touchDragRef.current = state;
+    setTouchDragState(state);
+    setTrayHoverTargetId(null);
+    setDraggingType(payload.type);
+  };
+
+  useEffect(() => {
+    if (!touchDragState) return undefined;
+
+    const runAutoScroll = () => {
+      const cur = touchDragRef.current;
+      if (!cur) return;
+      const { x, y } = cur;
+      const edgeY = 68;
+      const edgeX = 48;
+      const speed = 9;
+
+      // Vertical auto-scroll for the active tab's scrollable list
+      const listSelectors = ['.ns-ws-student-list', '.ns-training-groups-list', '.ns-ws-instructor-list'];
+      for (const sel of listSelectors) {
+        const el = document.querySelector(sel);
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        if (x >= rect.left && x <= rect.right) {
+          if (y >= rect.top && y <= rect.top + edgeY && el.scrollTop > 0) {
+            el.scrollTop -= speed;
+          } else if (y <= rect.bottom && y >= rect.bottom - edgeY) {
+            el.scrollTop += speed;
+          }
+        }
+      }
+
+      // Horizontal auto-scroll for the mobile drop tray
+      const tray = document.querySelector('.ns-mobile-drop-tray-scroll');
+      if (tray) {
+        const tRect = tray.getBoundingClientRect();
+        if (y >= tRect.top - 12 && y <= tRect.bottom + 12) {
+          if (x >= tRect.left && x <= tRect.left + edgeX && tray.scrollLeft > 0) {
+            tray.scrollLeft -= speed;
+          } else if (x <= tRect.right && x >= tRect.right - edgeX) {
+            tray.scrollLeft += speed;
+          }
+        }
+      }
+
+      autoScrollRafRef.current = requestAnimationFrame(runAutoScroll);
+    };
+    autoScrollRafRef.current = requestAnimationFrame(runAutoScroll);
+
+    const onMove = (e) => {
+      const cur = touchDragRef.current;
+      if (!cur) return;
+      if (cur.pointerId != null && e.pointerId != null && e.pointerId !== cur.pointerId) return;
+      const pt = (e.touches && e.touches[0]) || e;
+      if (pt.clientX == null || pt.clientY == null) return;
+      e.preventDefault();
+      const next = { ...cur, x: pt.clientX, y: pt.clientY };
+      touchDragRef.current = next;
+      setTouchDragState(next);
+      const el = document.elementFromPoint(pt.clientX, pt.clientY);
+      const trayTarget = el && el.closest ? el.closest('[data-tray-drop-id]') : null;
+      const cardTarget = !trayTarget && el && el.closest ? el.closest('[data-group-drop-id]') : null;
+      setTrayHoverTargetId(trayTarget ? trayTarget.getAttribute('data-tray-drop-id') : null);
+      setDragOverGroupId(cardTarget ? cardTarget.getAttribute('data-group-drop-id') : null);
+    };
+
+    const onEnd = (e) => {
+      const cur = touchDragRef.current;
+      if (!cur) return;
+      if (cur.pointerId != null && e.pointerId != null && e.pointerId !== cur.pointerId) return;
+      if (autoScrollRafRef.current) cancelAnimationFrame(autoScrollRafRef.current);
+      touchDragRef.current = null;
+      setTouchDragState(null);
+      setTrayHoverTargetId(null);
+      setDragOverGroupId(null);
+      setDraggingType(null);
+
+      const pt = (e.changedTouches && e.changedTouches[0]) || e;
+      const cx = pt.clientX != null ? pt.clientX : cur.x;
+      const cy = pt.clientY != null ? pt.clientY : cur.y;
+      const el = document.elementFromPoint(cx, cy);
+      const trayTarget = el && el.closest ? el.closest('[data-tray-drop-id]') : null;
+      const cardTarget = !trayTarget && el && el.closest ? el.closest('[data-group-drop-id]') : null;
+      const targetIdRaw = trayTarget
+        ? trayTarget.getAttribute('data-tray-drop-id')
+        : (cardTarget ? cardTarget.getAttribute('data-group-drop-id') : null);
+
+      if (!targetIdRaw) return; // Dropped outside a target: cancel with no changes
+
+      const prevGroupsSnapshot = trainingGroups.map(g => ({
+        ...g,
+        studentIds: [...(g.studentIds || [])],
+        assignedInstructorIds: [...(g.assignedInstructorIds || [])],
+      }));
+      const prevCheckedSnapshot = [...step3CheckedStudentIds];
+
+      if (cur.type === 'instructor') {
+        if (targetIdRaw === '__NEW_GROUP__') {
+          const newGrp = createGroupWithItems([cur.id], 'instructor');
+          setTrainingGroups(prev => [...prev, newGrp]);
+          showDragUndoToast(`Assigned ${cur.label} to ${newGrp.name}`, prevGroupsSnapshot, prevCheckedSnapshot);
+          try { navigator.vibrate?.(10); } catch (_) { }
+        } else if (targetIdRaw !== '__UNASSIGN__') {
+          const matchedGrp = trainingGroups.find(g => String(g.id) === String(targetIdRaw));
+          if (matchedGrp) {
+            assignInstructorToGroup(matchedGrp.id, cur.id);
+            showDragUndoToast(`Assigned ${cur.label} to ${matchedGrp.name}`, prevGroupsSnapshot, prevCheckedSnapshot);
+            try { navigator.vibrate?.(10); } catch (_) { }
+          }
+        }
+        return;
+      }
+
+      if (cur.type === 'student' && Array.isArray(cur.studentIds) && cur.studentIds.length > 0) {
+        const sIds = cur.studentIds;
+        const sIdStrs = sIds.map(String);
+        const countLabel = `${sIds.length} ${sIds.length === 1 ? 'student' : 'students'}`;
+
+        if (targetIdRaw === '__UNASSIGN__') {
+          if (!cur.fromGroupId) return;
+          setTrainingGroups(prev => prev.map(g =>
+            String(g.id) === String(cur.fromGroupId)
+              ? { ...g, studentIds: (g.studentIds || []).filter(id => !sIdStrs.includes(String(id))) }
+              : g
+          ));
+          setStep3CheckedStudentIds([]);
+          showDragUndoToast(`Moved ${countLabel} to Unassigned`, prevGroupsSnapshot, prevCheckedSnapshot);
+          try { navigator.vibrate?.(10); } catch (_) { }
+          return;
+        }
+
+        if (targetIdRaw === '__NEW_GROUP__') {
+          const newGrp = createGroupWithItems(sIds, 'student');
+          setTrainingGroups(prev => {
+            const cleaned = cur.fromGroupId
+              ? prev.map(g => String(g.id) === String(cur.fromGroupId)
+                ? { ...g, studentIds: (g.studentIds || []).filter(id => !sIdStrs.includes(String(id))) }
+                : g)
+              : prev;
+            return [...cleaned, newGrp];
+          });
+          setStep3CheckedStudentIds([]);
+          showDragUndoToast(`Moved ${countLabel} to ${newGrp.name}`, prevGroupsSnapshot, prevCheckedSnapshot);
+          try { navigator.vibrate?.(10); } catch (_) { }
+          return;
+        }
+
+        const matchedGrp = trainingGroups.find(g => String(g.id) === String(targetIdRaw));
+        const targetGroupId = matchedGrp ? matchedGrp.id : targetIdRaw;
+        if (cur.fromGroupId && String(cur.fromGroupId) === String(targetGroupId)) return; // Same group: no change
+        setTrainingGroups(prev => prev.map(g => {
+          if (String(g.id) === String(targetGroupId)) {
+            return { ...g, studentIds: deduplicateStudentIds([...(g.studentIds || []), ...sIds]) };
+          }
+          if (cur.fromGroupId && String(g.id) === String(cur.fromGroupId)) {
+            return { ...g, studentIds: (g.studentIds || []).filter(id => !sIdStrs.includes(String(id))) };
+          }
+          return g;
+        }));
+        setStep3CheckedStudentIds([]);
+        showDragUndoToast(
+          `Moved ${countLabel} to ${matchedGrp?.name || 'group'}`,
+          prevGroupsSnapshot,
+          prevCheckedSnapshot
+        );
+        try { navigator.vibrate?.(10); } catch (_) { }
+      }
+    };
+
+    window.addEventListener('pointermove', onMove, { passive: false });
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+    window.addEventListener('touchmove', onMove, { passive: false });
+    window.addEventListener('touchend', onEnd);
+    window.addEventListener('touchcancel', onEnd);
+    return () => {
+      if (autoScrollRafRef.current) cancelAnimationFrame(autoScrollRafRef.current);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+      window.removeEventListener('touchmove', onMove);
+      window.removeEventListener('touchend', onEnd);
+      window.removeEventListener('touchcancel', onEnd);
+    };
+  }, [Boolean(touchDragState), trainingGroups, step3CheckedStudentIds, step3SlotFilter, slots, selectedSlot]);
 
   // Drag and Drop Handler on Group Cards
   const handleDropOnGroup = (e, targetGroupId) => {
@@ -5988,7 +6543,7 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
               if (isGuestItem) {
                 // If DB session already has a guest name, match by guest name
                 if (sessIsGuest && gNameItem && sessGName) {
-                  return sessGName === gNameItem || sessGName.includes(gNameItem) || gNameItem.includes(sessGName);
+                  return sessGName === gNameItem;
                 }
                 // Fallback guest match by parent student_id (even if DB session had empty guest_name previously)
                 return sess.student_id != null && String(sess.student_id) === String(stItem.student_id);
@@ -6002,7 +6557,7 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                 return true;
               }
               // Regular student match by name
-              if (sessSName && stNameItem && (sessSName === stNameItem || sessSName.includes(stNameItem) || stNameItem.includes(sessSName))) {
+              if (sessSName && stNameItem && sessSName === stNameItem) {
                 return true;
               }
               return false;
@@ -6038,7 +6593,7 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                   ...updatePayload,
                   student_id: stItem.student_id,
                   ...(stItem.is_guest || stItem.guest_name ? {
-                    guest_name: stItem.guest_name || 'Guest',
+                    ...(stItem.guest_name && stItem.guest_name.trim().toLowerCase() !== 'guest' ? { guest_name: stItem.guest_name.trim() } : {}),
                     student_name: stItem.parent_student_name || stItem.student_name
                   } : {
                     guest_name: "",
@@ -6587,7 +7142,7 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
       )}
 
       {/* Main Form Scrollable Container */}
-      <div className={isModal ? "ns-modal-body-scroll" : ""} style={isModal ? { padding: '18px 28px', overflowY: 'auto', overflowX: 'hidden', flex: 1, maxHeight: 'calc(100vh - 72px)', display: 'flex', flexDirection: 'column', overflowAnchor: 'none' } : { display: 'flex', flexDirection: 'column', flex: 1, overflowAnchor: 'none' }}>
+      <div className={isModal ? "ns-modal-body-scroll" : ""} style={isModal ? { padding: '8px 12px 68px', overflowY: 'auto', overflowX: 'hidden', flex: 1, maxHeight: 'calc(100vh - 72px)', display: 'flex', flexDirection: 'column', overflowAnchor: 'none' } : { display: 'flex', flexDirection: 'column', flex: 1, overflowAnchor: 'none' }}>
 
         {/* ═════════════════════════════════════════════════════════════════ */}
         {/* STEP 1: SESSION SETUP                                           */}
@@ -7311,7 +7866,7 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                           }}
                           style={(selectionFilter === 'selected' || selectionFilter === 'this_slot') ? { backgroundColor: '#0284C7', borderColor: '#0284C7', color: '#FFFFFF' } : {}}
                         >
-                           Selected ({totalSelectedCount})
+                          Selected ({totalSelectedCount})
                         </button>
                         {slots.length > 1 && totalSelectedCount > currentSlotCount && currentSlotCount > 0 && (
                           <button
@@ -7336,7 +7891,7 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                           }}
                           style={selectionFilter === 'not_selected' ? { backgroundColor: '#64748B', borderColor: '#64748B', color: '#FFFFFF' } : {}}
                         >
-                           Not Selected ({notSelectedCount})
+                          Not Selected ({notSelectedCount})
                         </button>
                       </div>
                     </div>
@@ -8032,7 +8587,8 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                   {filteredStudents.map(student => {
                     const badge = getBadgeStyle(student.level);
                     const isSelectedFilterMatch = courseDayFilter !== 'all' && String(student.whichDay) === String(courseDayFilter);
-                    const isScheduledInDb = isStudentScheduledInDbOnDate(student);
+                    const assignedGroup = getStudentAssignedGroup(student);
+                    const isScheduledInDb = isStudentScheduledInDbOnDate(student) || (assignedGroup?.name || '').trim() === 'Slot Confirmed';
                     const assignment = !isScheduledInDb ? getStudentSlotAssignment(student.id) : null;
                     const activeSlotId = selectedSlotId || activeSlotsForDay[0]?.id || slots[0]?.id;
                     const isCurrentSlotStudent = !isScheduledInDb && assignment && String(assignment.slot.id) === String(activeSlotId);
@@ -8040,7 +8596,6 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                     // Only freshly selected students (not auto-hydrated from DB) get the dark badge
                     const isNewlySelected = !isScheduledInDb && isCurrentSlotStudent;
                     const isChecked = !isScheduledInDb && isCurrentSlotStudent;
-                    const assignedGroup = getStudentAssignedGroup(student);
 
                     const cardStyle = () => {
                       if (isScheduledInDb) {
@@ -8860,7 +9415,7 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
             </div>
 
             {/* 3-Column Workspace */}
-            <div className="ns-step3-workspace" data-active-tab={step3MobileTab}>
+            <div className="ns-step3-workspace" data-active-tab={step3MobileTab} data-touch-dragging={touchDragState ? '1' : '0'}>
               {/* Column 1: Students List (Draggable Source + Dropzone to unassign) */}
               <div
                 className="ns-ws-col ns-ws-col-students"
@@ -9155,8 +9710,9 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                             borderBottom: isChecked ? '1.5px solid #0284C7' : '1.5px solid #BAE6FD',
                             borderLeft: '4px solid #0284C7'
                           } : {}}
-                          draggable={true}
+                          draggable={typeof window === 'undefined' ? true : window.innerWidth > 900}
                           onDragStart={(e) => {
+                            if (typeof window !== 'undefined' && window.innerWidth <= 900) { e.preventDefault(); return; }
                             let ids = [student.id];
                             if (step3CheckedStudentIds.some(cid => String(cid) === String(student.id)) && step3CheckedStudentIds.length > 0) {
                               ids = step3CheckedStudentIds;
@@ -9200,7 +9756,22 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                                 ↳
                               </span>
                             )}
-                            <span className="ns-drag-grip" title="Drag">⠿</span>
+                            <span
+                              className="ns-drag-grip"
+                              title="Drag"
+                              onPointerDown={(e) => {
+                                const isSel = step3CheckedStudentIds.some(cid => String(cid) === String(student.id));
+                                const ids = (isSel && step3CheckedStudentIds.length > 0)
+                                  ? [...step3CheckedStudentIds]
+                                  : [student.id];
+                                startTouchDrag(e, {
+                                  type: 'student',
+                                  studentIds: ids,
+                                  label: ids.length > 1 ? `${ids.length} students` : student.name,
+                                  count: ids.length,
+                                });
+                              }}
+                            >⠿</span>
                             <div
                               className={`ns-checkbox-box ${isChecked ? 'checked' : ''}`}
                               style={student.isGuest ? {
@@ -9421,19 +9992,19 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                                     );
                                   })()}
                                   <span
-                                  className="ns-ws-group-badge unassigned"
-                                  style={{
-                                    backgroundColor: '#F8FAFC',
-                                    color: '#94A3B8',
-                                    borderColor: '#E2E8F0',
-                                    padding: '1.5px 6px',
-                                    borderRadius: '10px',
-                                    fontSize: '10.5px',
-                                    fontWeight: 500,
-                                    border: '1px dashed #CBD5E1',
-                                    whiteSpace: 'nowrap',
-                                    flexShrink: 0
-                                  }}
+                                    className="ns-ws-group-badge unassigned"
+                                    style={{
+                                      backgroundColor: '#F8FAFC',
+                                      color: '#94A3B8',
+                                      borderColor: '#E2E8F0',
+                                      padding: '1.5px 6px',
+                                      borderRadius: '10px',
+                                      fontSize: '10.5px',
+                                      fontWeight: 500,
+                                      border: '1px dashed #CBD5E1',
+                                      whiteSpace: 'nowrap',
+                                      flexShrink: 0
+                                    }}
                                   >
                                     Unassigned
                                   </span>
@@ -9731,6 +10302,7 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                           <div
                             key={grp.id}
                             id={`ns-grp-card-${grp.id}`}
+                            data-group-drop-id={grp.id}
                             className={`ns-group-card ${activeDropGroupId === grp.id ? 'focused' : ''} ${isDragOver ? 'drag-over' : ''}`}
                             onClick={() => setActiveDropGroupId(grp.id)}
                             onDragOver={(e) => {
@@ -9799,7 +10371,11 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                                   {grp.name}
                                 </h4>
                                 <select
-                                  value={String(grp.slotId || selectedSlotId || slots[0]?.id)}
+                                  value={(() => {
+                                    const gStartNorm = (grp.startTime || (grp.time ? grp.time.split(' - ')[0] : '')).trim().toLowerCase().replace(/^0/, '');
+                                    const byTime = gStartNorm ? slots.find(s => (s.startTime || (s.time ? s.time.split(' - ')[0] : '')).trim().toLowerCase().replace(/^0/, '') === gStartNorm) : null;
+                                    return String(byTime?.id || grp.slotId || selectedSlotId || slots[0]?.id);
+                                  })()}
                                   onChange={(e) => {
                                     handleMoveGroupToSlot(grp.id, e.target.value);
                                   }}
@@ -9894,8 +10470,20 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                                       <div
                                         key={s.id}
                                         className="ns-group-student-chip"
-                                        draggable={true}
+                                        draggable={typeof window === 'undefined' ? true : window.innerWidth > 900}
+                                        style={{ cursor: 'pointer' }}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          if (typeof window !== 'undefined' && window.innerWidth > 900) return;
+                                          setMoveStudentState({
+                                            studentId: s.id,
+                                            studentName: s.name,
+                                            fromGroupId: grp.id,
+                                            fromGroupName: grp.name || 'Group',
+                                          });
+                                        }}
                                         onDragStart={(e) => {
+                                          if (typeof window !== 'undefined' && window.innerWidth <= 900) { e.preventDefault(); return; }
                                           e.dataTransfer.setData('application/json', JSON.stringify({
                                             type: 'student',
                                             studentIds: [s.id],
@@ -9908,8 +10496,21 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                                           setDraggingType(null);
                                           setDragOverGroupId(null);
                                         }}
-                                        title="Drag to another group or click × to remove"
+                                        title="Click to move to another group, drag to move, or click × to remove"
                                       >
+                                        <span
+                                          className="ns-drag-grip"
+                                          title="Drag to another group"
+                                          onClick={(e) => e.stopPropagation()}
+                                          onPointerDown={(e) => {
+                                            startTouchDrag(e, {
+                                              type: 'student',
+                                              studentIds: [s.id],
+                                              fromGroupId: grp.id,
+                                              label: s.name,
+                                            });
+                                          }}
+                                        >⠿</span>
                                         <UserAvatar src={s.avatar} name={s.name} size={20} className="ns-chip-avatar" />
                                         <span className="ns-chip-name">{s.name}</span>
                                         {s.isGuest && (
@@ -10121,6 +10722,7 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                                           onClick={(e) => {
                                             e.stopPropagation();
                                             setActiveDropGroupId(grp.id);
+                                            openInstructorPickerForGroup(grp.id);
                                           }}
                                           onDragOver={(e) => {
                                             e.preventDefault();
@@ -10313,8 +10915,8 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                       id="ns-previous-groups-suggestions"
                       className="ns-previous-groups-suggestions"
                       style={{
-                        marginTop: '20px',
-                        padding: '16px 18px',
+                        marginTop: '4px',
+                        padding: '12px 14px',
                         background: '#FAFAFA',
                         borderRadius: '12px',
                         border: '1px solid #E2E8F0',
@@ -10849,9 +11451,9 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                           <div
                             key={inst.id}
                             className={`ns-inst-card ${isSelectedCoach ? 'selected' : ''}`}
-                            draggable={!isOnLeave}
+                            draggable={!isOnLeave && (typeof window === 'undefined' ? true : window.innerWidth > 900)}
                             onDragStart={(e) => {
-                              if (isOnLeave) { e.preventDefault(); return; }
+                              if (isOnLeave || (typeof window !== 'undefined' && window.innerWidth <= 900)) { e.preventDefault(); return; }
                               setDraggingType('instructor');
                               const payload = JSON.stringify({ type: 'instructor', id: inst.id });
                               e.dataTransfer.setData('application/json', payload);
@@ -10871,7 +11473,18 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                               cursor: isOnLeave ? 'not-allowed' : 'pointer',
                             }}
                           >
-                            <span className="ns-drag-grip" style={{ color: isOnLeave ? '#CBD5E1' : '#0D9488', fontSize: '13px' }}>⠿</span>
+                            <span
+                              className="ns-drag-grip"
+                              style={{ color: isOnLeave ? '#CBD5E1' : '#0D9488', fontSize: '13px' }}
+                              onPointerDown={(e) => {
+                                if (isOnLeave) return;
+                                startTouchDrag(e, {
+                                  type: 'instructor',
+                                  id: inst.id,
+                                  label: inst.name,
+                                });
+                              }}
+                            >⠿</span>
                             <UserAvatar src={inst.avatar} name={inst.name} size={34} className="ns-inst-avatar" />
                             <div className="ns-inst-info" style={{ minWidth: 0, overflow: 'hidden', flex: 1 }}>
                               <h4 className="ns-inst-name" title={inst.name} style={{ margin: 0, fontSize: '13px', fontWeight: 700, color: '#0F172A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -11400,15 +12013,73 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
                     <input type="text" className="ns-ws-search" placeholder="Search instructors..." value={instructorPickerSearch} onChange={(e) => setInstructorPickerSearch(e.target.value)} style={{ margin: 0 }} />
                     <div style={{ flex: 1, overflowY: 'auto', maxHeight: '42vh', display: 'flex', flexDirection: 'column', gap: '8px', paddingRight: '4px' }}>
                       {modalInstructors.map(inst => {
+                        const activeSlotId = grpSlotObj?.id || (step3SlotFilter !== 'ALL' ? step3SlotFilter : (selectedSlotId || slots[0]?.id));
+                        const leaveOnDate = getInstructorLeaveOnDate(inst, selectedSessionDateYYYYMMDD);
+                        const isOnLeave = Boolean(leaveOnDate);
+                        const activeConflict = getCoachSlotConflict(null, inst.id, activeSlotId);
+                        const isAssignedInCurrentSlot = Boolean(activeConflict);
                         const isSel = String(instructorPickerSelectedId) === String(inst.id);
+                        const badgeText = isOnLeave
+                          ? 'On Leave'
+                          : isAssignedInCurrentSlot
+                            ? `Busy (${activeConflict.conflictingGroup?.name || 'Assigned'})`
+                            : 'Available';
+                        const isFem = (inst.gender || '').toLowerCase() === 'female';
                         return (
-                          <div key={inst.id} onClick={() => setInstructorPickerSelectedId(inst.id)} style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', borderRadius: '10px', border: isSel ? '1.5px solid #2563EB' : '1px solid #A7F3D0', background: isSel ? '#EFF6FF' : '#FFFFFF', cursor: 'pointer' }}>
+                          <div
+                            key={inst.id}
+                            onClick={() => { if (!isOnLeave) setInstructorPickerSelectedId(inst.id); }}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '10px',
+                              padding: '10px 12px',
+                              borderRadius: '10px',
+                              border: `1.5px solid ${isSel ? '#2563EB' : isOnLeave ? '#FECACA' : isAssignedInCurrentSlot ? '#FDE68A' : '#A7F3D0'}`,
+                              background: isSel ? '#EFF6FF' : isOnLeave ? '#FEF2F2' : isAssignedInCurrentSlot ? '#FFFBEB' : '#FFFFFF',
+                              opacity: isOnLeave ? 0.7 : 1,
+                              cursor: isOnLeave ? 'not-allowed' : 'pointer'
+                            }}
+                          >
                             <UserAvatar src={inst.avatar} name={inst.name} size={34} />
-                            <div style={{ flex: 1 }}>
-                              <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A' }}>{inst.name}</div>
-                              <div style={{ fontSize: '11.5px', color: '#64748B' }}>{inst.role || 'Instructor'}</div>
+                            <div style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
+                              <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{inst.name}</div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', minWidth: 0, marginTop: '2px' }}>
+                                <span style={{ fontSize: '11.5px', color: '#64748B', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                  {inst.role || 'Instructor'}
+                                </span>
+                                <span
+                                  style={{
+                                    fontSize: '9.5px',
+                                    padding: '1px 5px',
+                                    borderRadius: '4px',
+                                    fontWeight: 700,
+                                    background: isFem ? '#FDF2F8' : '#EFF6FF',
+                                    color: isFem ? '#DB2777' : '#1D4ED8',
+                                    border: `1px solid ${isFem ? '#FBCFE8' : '#BFDBFE'}`,
+                                    whiteSpace: 'nowrap',
+                                    flexShrink: 0
+                                  }}
+                                >
+                                  {isFem ? '♀ Female' : '♂ Male'}
+                                </span>
+                              </div>
                             </div>
-                            <span style={{ width: '18px', height: '18px', borderRadius: '50%', border: isSel ? '5px solid #2563EB' : '1.5px solid #94A3B8', background: '#FFFFFF' }} />
+                            <span
+                              style={{
+                                fontSize: '10.5px',
+                                fontWeight: 700,
+                                padding: '2px 7px',
+                                borderRadius: '6px',
+                                background: isOnLeave ? '#FEE2E2' : isAssignedInCurrentSlot ? '#FEF3C7' : '#ECFDF5',
+                                color: isOnLeave ? '#B91C1C' : isAssignedInCurrentSlot ? '#B45309' : '#047857',
+                                whiteSpace: 'nowrap',
+                                flexShrink: 0,
+                              }}
+                            >
+                              {badgeText}
+                            </span>
+                            <span style={{ width: '18px', height: '18px', borderRadius: '50%', border: isSel ? '5px solid #2563EB' : '1.5px solid #94A3B8', background: '#FFFFFF', flexShrink: 0 }} />
                           </div>
                         );
                       })}
@@ -11475,87 +12146,309 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
         )}
       </div>
 
-        {/* Slot Edit/Add Modal */}
-        {editingSlotModal && (
-          <div className="ns-modal-overlay">
-            <div className="ns-modal-card" style={{ maxWidth: '460px', textAlign: 'left' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-                <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: '#0F172A' }}>
-                  {editingSlotModal.mode === 'add' ? 'Add Session Time Slot' : 'Edit Session Time Slot'}
-                </h3>
-                <button type="button" onClick={() => setEditingSlotModal(null)} style={{ background: 'none', border: 'none', fontSize: '20px', cursor: 'pointer', color: '#64748B' }}>&times;</button>
+      {/* Slot Edit/Add Modal */}
+      {editingSlotModal && (
+        <div className="ns-modal-overlay">
+          <div className="ns-modal-card" style={{ maxWidth: '460px', textAlign: 'left' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: '#0F172A' }}>
+                {editingSlotModal.mode === 'add' ? 'Add Session Time Slot' : 'Edit Session Time Slot'}
+              </h3>
+              <button type="button" onClick={() => setEditingSlotModal(null)} style={{ background: 'none', border: 'none', fontSize: '20px', cursor: 'pointer', color: '#64748B' }}>&times;</button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Start Time</label>
+                <input type="text" value={editingSlotModal.time || ''} onChange={(e) => setEditingSlotModal(prev => ({ ...prev, time: e.target.value }))} style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', boxSizing: 'border-box' }} />
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                 <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Start Time</label>
-                  <input type="text" value={editingSlotModal.time || ''} onChange={(e) => setEditingSlotModal(prev => ({ ...prev, time: e.target.value }))} style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', boxSizing: 'border-box' }} />
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Duration (mins)</label>
+                  <input
+                    type="number"
+                    min="15"
+                    value={editingSlotModal.duration ?? ''}
+                    onChange={(e) => setEditingSlotModal(prev => ({ ...prev, duration: e.target.value }))}
+                    placeholder="90"
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', boxSizing: 'border-box' }}
+                  />
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Duration (mins)</label>
-                    <input type="number" min="15" value={editingSlotModal.duration || 90} onChange={(e) => setEditingSlotModal(prev => ({ ...prev, duration: Number(e.target.value) }))} style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', boxSizing: 'border-box' }} />
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Capacity</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={editingSlotModal.maxStudents ?? ''}
+                    onChange={(e) => setEditingSlotModal(prev => ({ ...prev, maxStudents: e.target.value }))}
+                    placeholder="20"
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', boxSizing: 'border-box' }}
+                  />
+                </div>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
+                <button type="button" className="ns-secondary-btn" onClick={() => setEditingSlotModal(null)}>Cancel</button>
+                <button type="button" className="ns-primary-btn" disabled={modalTimeIsDuplicate} onClick={() => handleSaveSlotModal(editingSlotModal)}>Save Time Slot</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Custom UI Alert Modal */}
+      {uiAlert && (
+        <div className="ns-modal-overlay" style={{ zIndex: 1400 }} onClick={() => setUiAlert(null)}>
+          <div className="ns-modal-card" style={{ maxWidth: '420px' }} onClick={(e) => e.stopPropagation()}>
+            <div className="ns-modal-icon">{uiAlert.icon || 'ℹ️'}</div>
+            <h3 className="ns-modal-title">{uiAlert.title || 'Notice'}</h3>
+            <p className="ns-modal-desc">{uiAlert.message}</p>
+            <div className="ns-modal-actions">
+              <button type="button" className="ns-primary-btn" onClick={() => setUiAlert(null)}>OK</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Modal */}
+      {confirmModal?.isOpen && (
+        <div className="ns-modal-overlay" style={{ zIndex: 1400 }}>
+          <div className="ns-modal-card" style={{ maxWidth: '420px' }}>
+            <h3 className="ns-modal-title">{confirmModal.title}</h3>
+            <p className="ns-modal-desc">{confirmModal.message}</p>
+            <div className="ns-modal-actions">
+              <button type="button" className="ns-secondary-btn" onClick={() => setConfirmModal(prev => ({ ...prev, isOpen: false }))}>Cancel</button>
+              <button type="button" className="ns-primary-btn" onClick={() => confirmModal.onConfirm && confirmModal.onConfirm()}>{confirmModal.confirmText || 'Confirm'}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Close Confirm Modal */}
+      {showCloseConfirmModal && (
+        <div className="ns-modal-overlay" style={{ zIndex: 1400 }}>
+          <div className="ns-modal-card" style={{ maxWidth: '460px' }}>
+            <h3 className="ns-modal-title">Save Draft Before Closing?</h3>
+            <p className="ns-modal-desc">You have unsaved session setup changes. Would you like to save your draft?</p>
+            <div className="ns-modal-actions" style={{ flexWrap: 'wrap' }}>
+              <button type="button" className="ns-secondary-btn" onClick={confirmDiscardAndClose}>Discard</button>
+              {originalSavedDraftRef.current && (
+                <button type="button" className="ns-secondary-btn" onClick={confirmKeepOldDraftAndClose}>Keep Old Draft</button>
+              )}
+              <button type="button" className="ns-primary-btn" onClick={confirmSaveDraftAndClose}>Save Draft &amp; Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {moveStudentState && (typeof window === 'undefined' || window.innerWidth <= 900) && (() => {
+        const otherGroups = trainingGroups.filter(g => String(g.id) !== String(moveStudentState.fromGroupId));
+        return (
+          <div className="ns-modal-overlay" style={{ zIndex: 1300 }} onClick={() => setMoveStudentState(null)}>
+            <div
+              className="ns-modal-card"
+              style={{ maxWidth: '440px', width: '94%', textAlign: 'left', padding: '16px', maxHeight: '85vh', display: 'flex', flexDirection: 'column', gap: '10px' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                <div style={{ minWidth: 0 }}>
+                  <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0F172A' }}>
+                    Move {moveStudentState.studentName}
+                  </h3>
+                  <div style={{ fontSize: '12px', color: '#64748B', marginTop: '2px' }}>
+                    Currently in <strong>{moveStudentState.fromGroupName}</strong> · Tap a group to move
                   </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Capacity</label>
-                    <input type="number" min="1" value={editingSlotModal.maxStudents || 20} onChange={(e) => setEditingSlotModal(prev => ({ ...prev, maxStudents: Number(e.target.value) }))} style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', boxSizing: 'border-box' }} />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMoveStudentState(null)}
+                  style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#F8FAFC', fontSize: '12px', fontWeight: 700, color: '#334155', cursor: 'pointer', flexShrink: 0 }}
+                >
+                  Cancel
+                </button>
+              </div>
+
+              {otherGroups.length === 0 ? (
+                <div style={{ padding: '18px 12px', textAlign: 'center', background: '#F8FAFC', border: '1px dashed #CBD5E1', borderRadius: '10px', fontSize: '12.5px', color: '#64748B' }}>
+                  No other groups yet. Create another group first to move this student.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', overflowY: 'auto', maxHeight: '45vh', paddingRight: '2px' }}>
+                  {otherGroups.map(g => {
+                    const gSlot = slots.find(sl => String(sl.id) === String(g.slotId));
+                    const gTime = gSlot?.startTime || gSlot?.time || g.time || '';
+                    const gCount = (g.studentIds || []).length;
+                    const gCoaches = (g.assignedInstructorIds && g.assignedInstructorIds.length > 0)
+                      ? g.assignedInstructorIds.length
+                      : (g.assignedInstructorId ? 1 : 0);
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => handleMoveStudentToGroup(g.id)}
+                        style={{
+                          width: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '8px',
+                          padding: '11px 12px',
+                          borderRadius: '10px',
+                          border: '1.5px solid #CBD5E1',
+                          background: '#FFFFFF',
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A' }}>{g.name}</div>
+                          <div style={{ fontSize: '11.5px', color: '#64748B', marginTop: '2px' }}>
+                            {gTime ? `⏰ ${gTime} · ` : ''}{gCoaches} Coach · {gCount} Student{gCount === 1 ? '' : 's'}
+                          </div>
+                        </div>
+                        <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#0D9488', background: '#F0FDFA', border: '1px solid #99F6E4', padding: '4px 10px', borderRadius: '8px', flexShrink: 0 }}>
+                          Move →
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  const { studentId, fromGroupId } = moveStudentState;
+                  setTrainingGroups(prev => prev.map(g =>
+                    String(g.id) === String(fromGroupId)
+                      ? { ...g, studentIds: (g.studentIds || []).filter(id => String(id) !== String(studentId)) }
+                      : g
+                  ));
+                  setMoveStudentState(null);
+                }}
+                style={{
+                  width: '100%',
+                  padding: '9px 12px',
+                  borderRadius: '10px',
+                  border: '1px solid #FECACA',
+                  background: '#FEF2F2',
+                  color: '#DC2626',
+                  fontSize: '12.5px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Remove from {moveStudentState.fromGroupName} (Unassign)
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Mobile Drop Tray (shown above fixed footer while touch-dragging) */}
+      {touchDragState && (
+        <>
+          <div className="ns-mobile-drop-tray">
+            <div className="ns-mdt-header">
+              <span>
+                {touchDragState.type === 'instructor'
+                  ? `Drop ${touchDragState.label} onto a group`
+                  : `Drop ${touchDragState.count > 1 ? `${touchDragState.count} students` : touchDragState.label} onto a group`}
+              </span>
+              <span className="ns-mdt-hint">Release outside to cancel</span>
+            </div>
+            <div className="ns-mobile-drop-tray-scroll">
+              {touchDragState.type === 'student' && touchDragState.fromGroupId && (
+                <div
+                  data-tray-drop-id="__UNASSIGN__"
+                  className={`ns-mdt-card ns-mdt-unassign ${trayHoverTargetId === '__UNASSIGN__' ? 'active' : ''}`}
+                >
+                  <div className="ns-mdt-name">↩ Unassigned</div>
+                  <div className="ns-mdt-meta">Back to Students</div>
+                </div>
+              )}
+              {trainingGroups.map(g => {
+                const gCount = (g.studentIds || []).length;
+                const gCoachIds = (g.assignedInstructorIds && g.assignedInstructorIds.length > 0)
+                  ? g.assignedInstructorIds
+                  : (g.assignedInstructorId ? [g.assignedInstructorId] : []);
+                const gCoachNames = gCoachIds
+                  .map(cid => allInstructors.find(i => String(i.id) === String(cid))?.name)
+                  .filter(Boolean)
+                  .join(', ');
+                const isSameGroup = touchDragState.fromGroupId && String(touchDragState.fromGroupId) === String(g.id);
+                const isHover = trayHoverTargetId === String(g.id);
+                return (
+                  <div
+                    key={g.id}
+                    data-tray-drop-id={isSameGroup ? undefined : String(g.id)}
+                    className={`ns-mdt-card ${isHover ? 'active' : ''} ${isSameGroup ? 'same' : ''}`}
+                  >
+                    <div className="ns-mdt-name">{g.name}</div>
+                    <div className="ns-mdt-meta">{gCoachNames || 'No coach'}</div>
+                    <div className="ns-mdt-count">{gCount} {gCount === 1 ? 'student' : 'students'}</div>
                   </div>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
-                  <button type="button" className="ns-secondary-btn" onClick={() => setEditingSlotModal(null)}>Cancel</button>
-                  <button type="button" className="ns-primary-btn" disabled={modalTimeIsDuplicate} onClick={() => handleSaveSlotModal(editingSlotModal)}>Save Time Slot</button>
-                </div>
+                );
+              })}
+              <div
+                data-tray-drop-id="__NEW_GROUP__"
+                className={`ns-mdt-card ns-mdt-new ${trayHoverTargetId === '__NEW_GROUP__' ? 'active' : ''}`}
+              >
+                <div className="ns-mdt-name">+ New Group</div>
+                <div className="ns-mdt-meta">Create &amp; assign</div>
               </div>
             </div>
           </div>
-        )}
 
-        {/* Custom UI Alert Modal */}
-        {uiAlert && (
-          <div className="ns-modal-overlay" style={{ zIndex: 1400 }} onClick={() => setUiAlert(null)}>
-            <div className="ns-modal-card" style={{ maxWidth: '420px' }} onClick={(e) => e.stopPropagation()}>
-              <div className="ns-modal-icon">{uiAlert.icon || 'ℹ️'}</div>
-              <h3 className="ns-modal-title">{uiAlert.title || 'Notice'}</h3>
-              <p className="ns-modal-desc">{uiAlert.message}</p>
-              <div className="ns-modal-actions">
-                <button type="button" className="ns-primary-btn" onClick={() => setUiAlert(null)}>OK</button>
-              </div>
-            </div>
+          <div
+            style={{
+              position: 'fixed',
+              left: `${touchDragState.x}px`,
+              top: `${touchDragState.y - 28}px`,
+              transform: 'translate(-50%, -50%)',
+              zIndex: 2000,
+              pointerEvents: 'none',
+              background: '#0F172A',
+              color: '#FFFFFF',
+              padding: '7px 14px',
+              borderRadius: '999px',
+              fontSize: '12.5px',
+              fontWeight: 700,
+              boxShadow: '0 8px 24px rgba(15, 23, 42, 0.35)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '7px',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <span>{touchDragState.type === 'instructor' ? '🧑‍🏫' : '🏄'}</span>
+            <span>{touchDragState.label}</span>
+            {touchDragState.type === 'student' && touchDragState.count > 1 && (
+              <span style={{
+                background: '#0D9488',
+                color: '#FFFFFF',
+                padding: '1px 7px',
+                borderRadius: '999px',
+                fontSize: '11px',
+                fontWeight: 800,
+              }}>
+                {touchDragState.count}
+              </span>
+            )}
           </div>
-        )}
+        </>
+      )}
 
-        {/* Confirm Modal */}
-        {confirmModal?.isOpen && (
-          <div className="ns-modal-overlay" style={{ zIndex: 1400 }}>
-            <div className="ns-modal-card" style={{ maxWidth: '420px' }}>
-              <h3 className="ns-modal-title">{confirmModal.title}</h3>
-              <p className="ns-modal-desc">{confirmModal.message}</p>
-              <div className="ns-modal-actions">
-                <button type="button" className="ns-secondary-btn" onClick={() => setConfirmModal(prev => ({ ...prev, isOpen: false }))}>Cancel</button>
-                <button type="button" className="ns-primary-btn" onClick={() => confirmModal.onConfirm && confirmModal.onConfirm()}>{confirmModal.confirmText || 'Confirm'}</button>
-              </div>
-            </div>
-          </div>
-        )}
+      {/* Undo Toast after Mobile Drop */}
+      {dragUndoToast && (
+        <div className="ns-drag-undo-toast" role="status" aria-live="polite">
+          <span className="ns-dut-msg">{dragUndoToast.message}</span>
+          <button type="button" className="ns-dut-btn" onClick={handleUndoMobileDrag}>
+            Undo
+          </button>
+        </div>
+      )}
 
-        {/* Close Confirm Modal */}
-        {showCloseConfirmModal && (
-          <div className="ns-modal-overlay" style={{ zIndex: 1400 }}>
-            <div className="ns-modal-card" style={{ maxWidth: '460px' }}>
-              <h3 className="ns-modal-title">Save Draft Before Closing?</h3>
-              <p className="ns-modal-desc">You have unsaved session setup changes. Would you like to save your draft?</p>
-              <div className="ns-modal-actions" style={{ flexWrap: 'wrap' }}>
-                <button type="button" className="ns-secondary-btn" onClick={confirmDiscardAndClose}>Discard</button>
-                {originalSavedDraftRef.current && (
-                  <button type="button" className="ns-secondary-btn" onClick={confirmKeepOldDraftAndClose}>Keep Old Draft</button>
-                )}
-                <button type="button" className="ns-primary-btn" onClick={confirmSaveDraftAndClose}>Save Draft &amp; Close</button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        <style>{`
-          .ns-page-container { padding: 24px 32px 100px; max-width: 1440px; margin: 0 auto; font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
+      <style>{`
+          .ns-page-container { padding: 8px 12px 68px; max-width: none; margin: 0 auto; font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
           .ns-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 24px; background: #FFFFFF; border-bottom: 1px solid #E2E8F0; flex-wrap: wrap; }
           .ns-header-left { display: flex; align-items: center; gap: 12px; }
           .ns-header-back-btn, .ns-back-btn { padding: 7px 14px; border-radius: 8px; border: 1px solid #CBD5E1; background: #FFFFFF; color: #0F172A; font-weight: 700; font-size: 13px; cursor: pointer; }
@@ -11574,7 +12467,9 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
           .ns-step-item.active .ns-step-circle { background: #0284C7; color: #FFFFFF; }
           .ns-step-item.completed .ns-step-circle { background: #10B981; color: #FFFFFF; }
           .ns-step-chevron { color: #CBD5E1; font-weight: 700; }
-          .ns-step-content { display: flex; flex-direction: column; gap: 16px; padding-bottom: 90px; }
+          .ns-step-content { display: flex; flex-direction: column; gap: 10px; padding-bottom: 8px; }
+          .ns-step3-wrap { gap: 8px; }
+          .ns-step3-filters-card { margin-bottom: 0 !important; padding: 8px 14px !important; }
 
           .ns-step1-wrap { display: flex; flex-direction: column; gap: 16px; }
           .ns-step1-grid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr); gap: 18px; align-items: stretch; }
@@ -11662,33 +12557,35 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
           .ns-student-group-tag { font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 6px; background: #F1F5F9; color: #475569; }
           .ns-student-group-label { font-size: 11px; font-weight: 700; color: #64748B; }
 
-          .ns-step3-stats-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-          .ns-stat-card { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 12px; padding: 12px 16px; display: flex; align-items: center; gap: 12px; }
-          .ns-sc-value { margin: 0; font-size: 22px; font-weight: 800; color: #0F172A; }
-          .ns-sc-label { font-size: 12.5px; color: #64748B; font-weight: 600; }
+          .ns-step3-stats-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+          .ns-stat-card { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 12px; padding: 9px 14px; display: flex; align-items: center; gap: 10px; }
+          .ns-sc-value { margin: 0; font-size: 20px; font-weight: 800; color: #0F172A; }
+          .ns-sc-label { font-size: 12px; color: #64748B; font-weight: 600; }
           .ns-slot-filter-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
           .ns-slot-pills-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
           .ns-slot-pill-btn { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; border: 1px solid #CBD5E1; cursor: pointer; font-size: 12.5px; }
           .ns-slot-pill-num { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; }
           .ns-step3-mobile-tabs, .ns-step3-mobile-action-bar { display: none; }
-          .ns-step3-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr); gap: 14px; align-items: stretch; width: 100%; max-width: 100%; overflow-x: hidden; padding-bottom: 6px; }
-          .ns-ws-col { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 340px; box-sizing: border-box; }
+          .ns-step3-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr) minmax(0, 1fr); gap: 8px; align-items: stretch; width: 100%; max-width: 100%; overflow-x: hidden; padding-bottom: 0; }
+          .ns-ws-col { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 7px; min-width: 0; min-height: 280px; box-sizing: border-box; }
           .ns-col-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
           .ns-col-title { margin: 0; font-size: 15px; font-weight: 800; color: #0F172A; }
           .ns-col-badge { font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: #F1F5F9; color: #334155; }
           .ns-step3-filters-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
           .ns-step3-filters-grid select { width: 100%; min-width: 0; padding: 5px 4px; border-radius: 7px; border: 1px solid #CBD5E1; font-size: 11.5px; font-weight: 600; color: #0F172A; background: #FFFFFF; box-sizing: border-box; }
-          .ns-ws-search { display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid #CBD5E1; background: #FFFFFF; font-size: 13px; box-sizing: border-box; }
+          .ns-ws-search { display: flex; align-items: center; gap: 6px; width: 100%; padding: 7px 10px; border-radius: 10px; border: 1px solid #CBD5E1; background: #FFFFFF; font-size: 13px; box-sizing: border-box; }
           .ns-ws-search input { border: none; outline: none; background: transparent; width: 100%; min-width: 0; font-size: inherit; color: #0F172A; padding: 0; }
-          .ns-ws-hint-box { padding: 8px 10px; border-radius: 8px; background: #F8FAFC; border: 1px solid #E2E8F0; font-size: 11.5px; color: #64748B; }
-          .ns-ws-student-list, .ns-training-groups-list, .ns-ws-instructor-list { display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 180px; max-height: calc(100vh - 510px); overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
+          .ns-ws-hint-box { padding: 6px 10px; border-radius: 8px; background: #F8FAFC; border: 1px solid #E2E8F0; font-size: 11.5px; color: #64748B; }
+          .ns-ws-student-list, .ns-ws-instructor-list { display: flex; flex-direction: column; gap: 7px; flex: 1; min-height: 220px; max-height: calc(100vh - 285px); overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
+          .ns-training-groups-list { display: flex; flex-direction: column; gap: 7px; flex: 1; min-height: 220px; max-height: calc(100vh - 185px); overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
           .ns-ws-student-item { display: flex; align-items: flex-start; gap: 8px; width: 100%; min-width: 0; box-sizing: border-box; padding: 9px 10px; border-radius: 10px; border: 1px solid #E2E8F0; background: #FFFFFF; cursor: pointer; }
           .ns-ws-student-left { display: flex; align-items: center; gap: 6px; }
           .ns-ws-student-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
           .ns-ws-student-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
           .ns-ws-name { font-size: 13px; font-weight: 700; color: #0F172A; }
           .ns-ws-student-meta { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-          .ns-group-card { background: #FFFFFF; border: 1.5px solid #CBD5E1; border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+          .ns-group-card { background: #FFFFFF; border: 1.5px solid #CBD5E1; border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease; }
+          .ns-group-card.drag-over { border-color: #0D9488 !important; background: #F0FDFA !important; box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.22) !important; }
           .ns-group-students-box { background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 10px; }
           .ns-group-students-grid { display: flex; flex-direction: column; gap: 6px; }
           .ns-group-student-chip { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 8px; background: #FFFFFF; border: 1px solid #E2E8F0; flex-wrap: wrap; }
@@ -11699,8 +12596,8 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
           .ns-add-grp-btn, .ns-create-grp-btn { padding: 7px 12px; border-radius: 8px; border: 1px solid #CBD5E1; font-size: 12px; font-weight: 700; cursor: pointer; }
           .ns-create-grp-btn { background: #0D9488; color: #FFFFFF; border: none; }
 
-          .ns-sticky-bar-wrapper { position: sticky; bottom: 0; z-index: 40; padding-top: 8px; }
-          .ns-sticky-bar { background: #0F172A; color: #FFFFFF; border-radius: 14px; padding: 12px 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; box-shadow: 0 10px 25px rgba(15, 23, 42, 0.25); }
+          .ns-sticky-bar-wrapper { position: fixed; left: 0; right: 0; bottom: 0; z-index: 960; padding: 6px 12px calc(6px + env(safe-area-inset-bottom, 0px)); background: rgba(248, 250, 252, 0.94); backdrop-filter: blur(8px); border-top: 1px solid #E2E8F0; box-sizing: border-box; }
+          .ns-sticky-bar { width: 100%; max-width: none; margin: 0; background: #0F172A; color: #FFFFFF; border-radius: 12px; padding: 8px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: nowrap; box-sizing: border-box; box-shadow: 0 6px 20px rgba(15, 23, 42, 0.22); }
           .ns-sb-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
           .ns-sb-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
           .ns-sb-back-btn, .ns-sb-draft-btn { background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.25); color: #FFFFFF; border-radius: 8px; padding: 9px 14px; font-size: 13px; font-weight: 600; cursor: pointer; }
@@ -11713,6 +12610,24 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
           .ns-modal-actions { display: flex; justify-content: center; gap: 10px; }
           .ns-primary-btn { padding: 10px 18px; border-radius: 10px; border: none; background: #0D9488; color: #FFFFFF; font-weight: 700; font-size: 13.5px; cursor: pointer; }
           .ns-secondary-btn { padding: 10px 18px; border-radius: 10px; border: 1px solid #CBD5E1; background: #FFFFFF; color: #0F172A; font-weight: 700; font-size: 13.5px; cursor: pointer; }
+          .ns-mobile-drop-tray { position: fixed; left: 8px; right: 8px; bottom: calc(88px + env(safe-area-inset-bottom, 0px)); z-index: 1500; background: rgba(15, 23, 42, 0.96); backdrop-filter: blur(10px); border: 1.5px solid #334155; border-radius: 14px; padding: 10px 10px 12px; box-shadow: 0 12px 32px rgba(15, 23, 42, 0.45); color: #FFFFFF; }
+          .ns-mdt-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 700; margin-bottom: 8px; color: #F8FAFC; }
+          .ns-mdt-hint { font-size: 10.5px; color: #94A3B8; font-weight: 500; white-space: nowrap; }
+          .ns-mobile-drop-tray-scroll { display: flex; align-items: stretch; gap: 8px; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+          .ns-mdt-card { flex: 0 0 auto; min-width: 118px; max-width: 150px; background: #1E293B; border: 1.5px dashed #475569; border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; transition: all 0.14s ease; }
+          .ns-mdt-card.active { background: #0D9488; border-color: #5EEAD4; border-style: solid; transform: translateY(-3px) scale(1.03); box-shadow: 0 6px 18px rgba(13, 148, 136, 0.45); }
+          .ns-mdt-card.same { opacity: 0.4; }
+          .ns-mdt-card.ns-mdt-new { border-color: #38BDF8; background: rgba(2, 132, 199, 0.18); }
+          .ns-mdt-card.ns-mdt-new.active { background: #0284C7; border-color: #7DD3FC; }
+          .ns-mdt-card.ns-mdt-unassign { border-color: #F87171; background: rgba(220, 38, 38, 0.18); }
+          .ns-mdt-card.ns-mdt-unassign.active { background: #DC2626; border-color: #FCA5A5; }
+          .ns-mdt-name { font-size: 12.5px; font-weight: 800; color: #FFFFFF; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .ns-mdt-meta { font-size: 10.5px; color: #CBD5E1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .ns-mdt-count { font-size: 10px; color: #5EEAD4; font-weight: 700; margin-top: 2px; }
+          .ns-mdt-card.active .ns-mdt-meta, .ns-mdt-card.active .ns-mdt-count { color: #FFFFFF; }
+          .ns-drag-undo-toast { position: fixed; left: 50%; bottom: calc(92px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 1600; background: #0F172A; color: #FFFFFF; border: 1px solid #334155; border-radius: 999px; padding: 8px 10px 8px 16px; display: inline-flex; align-items: center; gap: 12px; box-shadow: 0 10px 28px rgba(15, 23, 42, 0.4); font-size: 12.5px; font-weight: 600; max-width: calc(100vw - 24px); }
+          .ns-dut-msg { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .ns-dut-btn { background: #14B8A6; color: #0F172A; border: none; border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 800; cursor: pointer; flex-shrink: 0; }
           .ns-show-mobile { display: none; }
           .ns-below-navbar-overlay { position: fixed !important; top: 72px !important; left: 0 !important; right: 0 !important; bottom: 0 !important; height: calc(100vh - 72px) !important; z-index: 950 !important; padding: 0 !important; background: #F8FAFC; }
           @media (max-width: 900px) {
@@ -11764,8 +12679,23 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
             .ns-ps-title { font-size: 13.5px !important; }
             .ns-ps-count { font-size: 10.5px !important; }
             .ns-select-all-btn, .ns-refresh-students-btn, .ns-refresh-btn { padding: 4px 6px !important; font-size: 10px !important; white-space: nowrap; }
-            .ns-student-row { padding: 8px 10px !important; gap: 6px !important; border-radius: 10px !important; }
-            .ns-student-name { font-size: 12.5px !important; }
+            .ns-student-row { display: flex !important; flex-wrap: wrap !important; align-items: center !important; justify-content: flex-start !important; gap: 5px 6px !important; padding: 10px 10px !important; border-radius: 12px !important; box-sizing: border-box !important; box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05) !important; }
+            .ns-student-row-left { order: 1; flex: 1 1 0 !important; min-width: 0 !important; display: flex !important; align-items: center !important; gap: 7px !important; overflow: hidden !important; flex-wrap: nowrap !important; }
+            .ns-student-row-left > div:last-child { min-width: 0 !important; overflow: hidden !important; }
+            .ns-student-name { font-size: 12.5px !important; font-weight: 700 !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; }
+            .ns-student-row-right { display: contents !important; }
+            .ns-student-col-day { order: 2; flex: 0 0 auto !important; margin-left: auto !important; display: inline-flex !important; align-items: center !important; }
+            .ns-student-col-day .ns-day-progress-badge,
+            .ns-student-col-day span { font-size: 9.5px !important; padding: 2px 6px !important; border-radius: 999px !important; white-space: nowrap !important; line-height: 1.2 !important; }
+            .ns-student-col-level { order: 3; flex: 0 0 auto !important; display: inline-flex !important; align-items: center !important; }
+            .ns-student-col-level span { font-size: 9.5px !important; padding: 2px 6px !important; border-radius: 999px !important; white-space: nowrap !important; max-width: 96px; overflow: hidden; text-overflow: ellipsis; line-height: 1.2 !important; }
+            .ns-student-col-slot { order: 4; flex: 0 0 100% !important; display: flex !important; align-items: center !important; gap: 5px !important; flex-wrap: wrap !important; padding-left: 26px !important; padding-top: 2px !important; box-sizing: border-box !important; }
+            .ns-student-col-slot.ns-hide-mobile { display: none !important; }
+            .ns-student-col-slot .ns-slot-badge-assigned,
+            .ns-student-col-slot .ns-slot-badge-scheduled,
+            .ns-student-col-slot .ns-slot-badge-other,
+            .ns-student-col-slot .ns-student-group-tag { font-size: 10px !important; padding: 2px 8px !important; border-radius: 999px !important; white-space: nowrap !important; line-height: 1.2 !important; }
+            .ns-guest-tag { font-size: 9.5px !important; padding: 1.5px 6px !important; border-radius: 6px !important; white-space: nowrap !important; flex-shrink: 0 !important; }
             .ns-header { padding: 5px 8px !important; gap: 4px !important; }
             .ns-header-left { gap: 4px !important; min-width: 0; flex: 1; overflow: hidden; }
             .ns-header-back-btn { padding: 3px 7px !important; font-size: 10.5px !important; flex-shrink: 0; }
@@ -11778,7 +12708,8 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
             .ns-stepper { gap: 3px !important; flex-wrap: nowrap !important; overflow-x: auto; width: 100%; }
             .ns-step-item { font-size: 10px !important; white-space: nowrap; gap: 3px !important; }
             .ns-step-circle { width: 14px !important; height: 14px !important; font-size: 8.5px !important; }
-            .ns-modal-body-scroll { padding: 5px 7px 10px !important; flex: 1 !important; min-height: 0 !important; max-height: none !important; }
+            .ns-page-container { padding: 5px 6px 170px !important; }
+            .ns-modal-body-scroll { padding: 5px 6px 170px !important; flex: 1 !important; min-height: 0 !important; max-height: none !important; }
             .ns-step-content { gap: 5px !important; padding-bottom: 4px !important; }
             .ns-selected-banner { padding: 4px 8px !important; font-size: 10.5px !important; flex-wrap: nowrap !important; overflow: hidden !important; }
             .ns-banner-text { white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; line-height: 1.2; min-width: 0; }
@@ -11813,23 +12744,27 @@ const NewSession = ({ isModal = false, onClose, initialDate, onSessionCreated, e
             .ns-ws-search { padding: 6px 8px !important; font-size: 11px !important; }
             .ns-ws-hint-box { padding: 5px 7px !important; font-size: 10px !important; }
             .ns-ws-student-item { padding: 6px 8px !important; gap: 6px !important; }
-            .ns-drag-grip { display: none !important; }
+            .ns-drag-grip { display: inline-flex !important; align-items: center; justify-content: center; touch-action: none; min-width: 44px !important; min-height: 44px !important; margin: -6px -4px -6px -8px; font-size: 18px; color: #0D9488; cursor: grab; user-select: none; -webkit-user-select: none; flex-shrink: 0; }
+            .ns-group-student-chip { flex-wrap: nowrap !important; gap: 5px !important; padding: 6px 8px !important; align-items: center !important; }
+            .ns-group-student-chip .ns-chip-name { min-width: 0 !important; flex: 1 1 auto !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; }
+            .ns-group-student-chip .ns-chip-remove { flex-shrink: 0 !important; margin-left: 2px !important; }
+            .ns-group-student-chip .ns-drag-grip { min-width: 36px !important; min-height: 36px !important; margin: -4px 0 -4px -6px; font-size: 15px; }
             .ns-ws-student-top { flex-wrap: wrap !important; justify-content: flex-start !important; gap: 4px !important; }
             .ns-ws-name { font-size: 12px !important; white-space: normal !important; word-break: break-word; }
             .ns-group-card { padding: 10px !important; gap: 7px !important; border-radius: 10px !important; }
             .ns-inst-card { padding: 7px 8px !important; gap: 6px !important; border-radius: 9px !important; }
-            .ns-ws-student-list, .ns-training-groups-list, .ns-ws-instructor-list { min-height: 100px !important; max-height: 290px !important; gap: 5px !important; }
-            .ns-step3-mobile-action-bar { display: flex !important; position: sticky; bottom: 0; z-index: 35; align-items: center; gap: 6px; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 9px; padding: 6px 7px; box-shadow: 0 -2px 8px rgba(15, 23, 42, 0.06); }
-            .ns-sticky-bar-wrapper { position: relative !important; padding-top: 2px !important; }
-            .ns-sticky-bar { padding: 8px 10px !important; border-radius: 12px !important; gap: 6px !important; }
+            .ns-ws-student-list, .ns-training-groups-list, .ns-ws-instructor-list { min-height: 140px !important; max-height: calc(100vh - 295px) !important; gap: 5px !important; }
+            .ns-step3-mobile-action-bar { display: flex !important; position: fixed !important; left: 6px !important; right: 6px !important; bottom: calc(114px + env(safe-area-inset-bottom, 0px)) !important; z-index: 955 !important; margin: 0 !important; align-items: center; gap: 6px; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 10px; padding: 7px 8px; box-shadow: 0 -4px 12px rgba(15, 23, 42, 0.08); }
+            .ns-sticky-bar-wrapper { position: fixed !important; left: 0 !important; right: 0 !important; bottom: 0 !important; z-index: 960 !important; padding: 5px 6px calc(5px + env(safe-area-inset-bottom, 0px)) !important; background: rgba(248, 250, 252, 0.96) !important; backdrop-filter: blur(8px); border-top: 1px solid #E2E8F0; }
+            .ns-sticky-bar { padding: 8px 10px !important; border-radius: 12px !important; gap: 6px !important; flex-wrap: wrap !important; }
             .ns-sb-left { width: 100%; justify-content: center; gap: 5px !important; flex-wrap: wrap !important; text-align: center; }
             .ns-sb-capacity { font-size: 11px !important; white-space: normal !important; line-height: 1.3; }
             .ns-sb-right { width: 100%; display: flex !important; align-items: center; gap: 6px !important; }
-            .ns-sb-right > button { flex: 1 1 0 !important; min-width: 0 !important; }
+            .ns-sb-right > button { flex: 1 1 0 !important; min-width: 0 !important; padding: 7px 6px !important; font-size: 11px !important; justify-content: center !important; white-space: nowrap !important; }
             .ns-sb-back-btn, .ns-sb-draft-btn, .ns-sticky-bar .ns-primary-btn { padding: 7px 6px !important; font-size: 11px !important; text-align: center; justify-content: center; width: 100%; white-space: nowrap; }
           }
         `}</style>
-      </>
+    </>
   );
 
   if (!canManageSessions) {

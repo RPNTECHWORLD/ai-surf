@@ -1884,6 +1884,7 @@ class SlotAllocationItem(BaseModel):
     time: str
     duration_mins: Optional[int] = 120
     student_ids: List[int] = []
+    students_data: Optional[List[Dict[str, Any]]] = None
     location: Optional[str] = "Main Beach"
 
 
@@ -2648,7 +2649,7 @@ def _assert_school_access(auth: Dict[str, Any], target_school: Optional[str]):
     if tgt in ("all", "superadmin", "super admin"):
         raise HTTPException(status_code=403, detail="Cross-school access denied")
     auth_sch = (auth.get("school") or "").strip().lower()
-    if auth_sch and tgt and auth_sch != tgt and auth_sch not in tgt and tgt not in auth_sch:
+    if not auth_sch or not tgt or auth_sch != tgt:
         raise HTTPException(status_code=403, detail="Access denied for another school")
 
 
@@ -3919,6 +3920,7 @@ def send_student_first_login_mail(student_id: int, request: Request, data: Optio
         return {"status": "skipped", "reason": "already_sent"}
 
     if not student.invite_token:
+        import secrets
         student.invite_token = secrets.token_urlsafe(24)
 
     student.first_login_mail_sent = True
@@ -4782,7 +4784,12 @@ def get_instructor(instructor_ref: str, db: OrmSession = Depends(get_db), auth: 
     if not i:
         raise HTTPException(status_code=404, detail="Instructor not found")
     if auth.get("is_student"):
-        raise HTTPException(status_code=403, detail="Access denied")
+        _assert_school_access(auth, i.school)
+        d = instructor_to_dict(i)
+        d.pop("password_plain", None)
+        d.pop("has_password", None)
+        d["sessions"] = []
+        return d
     if auth.get("is_coach") and auth.get("role") != "head_coach":
         is_self = (
             (auth.get("instructor_id") and int(auth["instructor_id"]) == int(i.id))
@@ -5654,6 +5661,11 @@ def get_students(school: Optional[str] = None, instructor_id: Optional[int] = No
             if instructor_id:
                 query = query.filter(Student.instructor_id == instructor_id)
     elif instructor_id:
+        if not auth.get("is_superadmin"):
+            inst_obj = db.query(Instructor).filter(Instructor.id == instructor_id).first()
+            if not inst_obj:
+                raise HTTPException(status_code=404, detail="Instructor not found")
+            _assert_school_access(auth, inst_obj.school)
         query = query.filter(Student.instructor_id == instructor_id)
     else:
         # ❌ No school param — block to prevent full data leak
@@ -6988,6 +7000,11 @@ def get_sessions(
             student_id = int(own_sid)
         elif not auth.get("is_superadmin") and school:
             _assert_school_access(auth, school)
+        elif not auth.get("is_superadmin") and instructor_id:
+            inst_obj = db.query(Instructor).filter(Instructor.id == instructor_id).first()
+            if not inst_obj:
+                raise HTTPException(status_code=404, detail="Instructor not found")
+            _assert_school_access(auth, inst_obj.school)
         school_clean = (school or "").lower().strip()
         if not school_clean and not student_id and not instructor_id:
             return []
@@ -6996,14 +7013,27 @@ def get_sessions(
         query = db.query(SurfSession).order_by(SurfSession.id.desc())
         if student_id:
             st_obj = db.query(Student).filter(Student.id == student_id).first()
+            if st_obj and not auth.get("is_superadmin") and not auth.get("is_student"):
+                _assert_student_access(auth, st_obj)
             if st_obj and st_obj.name:
-                query = query.filter(
-                    or_(
-                        SurfSession.student_id == student_id,
-                        func.lower(SurfSession.student_name) == st_obj.name.lower().strip(),
-                        func.lower(SurfSession.guest_name) == st_obj.name.lower().strip()
+                st_name_low = st_obj.name.lower().strip()
+                st_sch_low = (st_obj.school or "").lower().strip()
+                if st_sch_low:
+                    same_school_sids = db.query(Student.id).filter(func.lower(func.trim(Student.school)) == st_sch_low)
+                    query = query.filter(
+                        or_(
+                            SurfSession.student_id == student_id,
+                            and_(
+                                SurfSession.student_id.in_(same_school_sids),
+                                or_(
+                                    func.lower(SurfSession.student_name) == st_name_low,
+                                    func.lower(SurfSession.guest_name) == st_name_low
+                                )
+                            )
+                        )
                     )
-                )
+                else:
+                    query = query.filter(SurfSession.student_id == student_id)
             else:
                 query = query.filter(SurfSession.student_id == student_id)
         if instructor_id:
@@ -7017,6 +7047,8 @@ def get_sessions(
             query = query.limit(limit)
         sessions = query.all()
         return [session_to_dict(s, db=db) for s in sessions]
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"Error in get_sessions: {e}")
         return []
@@ -7027,8 +7059,14 @@ def get_session(session_id: int, db: OrmSession = Depends(get_db), auth: Dict[st
     s = db.query(SurfSession).filter(SurfSession.id == session_id).first()
     if not s:
         raise HTTPException(status_code=404, detail="Session not found")
-    if auth.get("is_student") and s.student_id != auth.get("student_id"):
-        raise HTTPException(status_code=403, detail="Access denied")
+    if auth.get("is_student"):
+        if s.student_id != auth.get("student_id"):
+            raise HTTPException(status_code=403, detail="Access denied")
+    elif not auth.get("is_superadmin"):
+        st_obj = db.query(Student).filter(Student.id == s.student_id).first() if s.student_id else None
+        inst_obj = db.query(Instructor).filter(Instructor.id == s.instructor_id).first() if s.instructor_id else None
+        target_school = (st_obj.school if st_obj and st_obj.school else (inst_obj.school if inst_obj and inst_obj.school else ""))
+        _assert_school_access(auth, target_school)
     return session_to_dict(s, db=db)
 
 
@@ -7079,13 +7117,21 @@ def create_sessions_bulk(data: SessionBulkCreate, db: OrmSession = Depends(get_d
     student_names = []
     bulk_inst_ids = data.instructor_ids if data.instructor_ids else ([data.instructor_id] if data.instructor_id else [])
     bulk_inst_ids_str = json.dumps(bulk_inst_ids)
+    clean_date_low = (data.date or "").strip().lower()
+    clean_group_low = (data.group_name or "").strip().lower()
+    seen_batch_keys = set()
     
     if data.students_data and len(data.students_data) > 0:
         for item in data.students_data:
             sid = item.get("student_id")
             s_name = item.get("student_name")
-            g_name = item.get("guest_name")
+            g_name = (item.get("guest_name") or "").strip()
             is_guest = bool(item.get("is_guest") or g_name)
+            g_key = g_name.lower() if is_guest else ""
+            batch_key = (sid, is_guest, g_key if is_guest else (s_name or "").strip().lower())
+            if batch_key in seen_batch_keys:
+                continue
+            seen_batch_keys.add(batch_key)
             st = db.query(Student).filter(Student.id == sid).first() if sid else None
             resolved_name = s_name or (st.name if st else "Student")
             student_names.append(resolved_name)
@@ -7098,14 +7144,41 @@ def create_sessions_bulk(data: SessionBulkCreate, db: OrmSession = Depends(get_d
             if sid and (data.group_name or "").strip() != "Slot Confirmed":
                 q_slot_ph = db.query(SurfSession).filter(
                     SurfSession.student_id == sid,
-                    func.lower(SurfSession.date) == (data.date or "").strip().lower(),
+                    func.lower(SurfSession.date) == clean_date_low,
                     SurfSession.group_name == "Slot Confirmed"
                 )
                 if is_guest and g_name:
-                    q_slot_ph = q_slot_ph.filter(func.lower(SurfSession.guest_name) == g_name.strip().lower())
+                    q_slot_ph = q_slot_ph.filter(func.lower(SurfSession.guest_name) == g_key)
                 else:
                     q_slot_ph = q_slot_ph.filter((SurfSession.guest_name == None) | (SurfSession.guest_name == ""))
                 q_slot_ph.delete(synchronize_session=False)
+            # Prevent duplicate row in the same date + group for the same student/guest
+            existing_dup = None
+            if sid and clean_date_low and clean_group_low:
+                q_dup = db.query(SurfSession).filter(
+                    SurfSession.student_id == sid,
+                    func.lower(SurfSession.date) == clean_date_low,
+                    func.lower(SurfSession.group_name) == clean_group_low,
+                )
+                if is_guest and g_name:
+                    q_dup = q_dup.filter(func.lower(SurfSession.guest_name) == g_key)
+                else:
+                    q_dup = q_dup.filter((SurfSession.guest_name == None) | (SurfSession.guest_name == ""))
+                existing_dup = q_dup.first()
+            if existing_dup:
+                existing_dup.time = data.time
+                existing_dup.duration_mins = data.duration_mins
+                existing_dup.instructor_id = data.instructor_id
+                existing_dup.instructor_ids = bulk_inst_ids_str
+                existing_dup.location = data.location
+                existing_dup.condition = data.condition
+                existing_dup.type = data.type
+                existing_dup.status = data.status or existing_dup.status or "Upcoming"
+                existing_dup.notes = data.notes or existing_dup.notes or ""
+                if is_guest and g_name:
+                    existing_dup.guest_name = g_name
+                created.append(existing_dup)
+                continue
             session = SurfSession(
                 date=data.date, time=data.time, duration_mins=data.duration_mins,
                 student_id=sid, instructor_id=data.instructor_id,
@@ -7123,6 +7196,10 @@ def create_sessions_bulk(data: SessionBulkCreate, db: OrmSession = Depends(get_d
             created.append(session)
     else:
         for sid in data.student_ids:
+            batch_key = (sid, False, "")
+            if batch_key in seen_batch_keys:
+                continue
+            seen_batch_keys.add(batch_key)
             st = db.query(Student).filter(Student.id == sid).first()
             resolved_name = st.name if st else "Student"
             if st:
@@ -7134,10 +7211,30 @@ def create_sessions_bulk(data: SessionBulkCreate, db: OrmSession = Depends(get_d
             if sid and (data.group_name or "").strip() != "Slot Confirmed":
                 db.query(SurfSession).filter(
                     SurfSession.student_id == sid,
-                    func.lower(SurfSession.date) == (data.date or "").strip().lower(),
+                    func.lower(SurfSession.date) == clean_date_low,
                     SurfSession.group_name == "Slot Confirmed",
                     (SurfSession.guest_name == None) | (SurfSession.guest_name == "")
                 ).delete(synchronize_session=False)
+            existing_dup = None
+            if sid and clean_date_low and clean_group_low:
+                existing_dup = db.query(SurfSession).filter(
+                    SurfSession.student_id == sid,
+                    func.lower(SurfSession.date) == clean_date_low,
+                    func.lower(SurfSession.group_name) == clean_group_low,
+                    (SurfSession.guest_name == None) | (SurfSession.guest_name == "")
+                ).first()
+            if existing_dup:
+                existing_dup.time = data.time
+                existing_dup.duration_mins = data.duration_mins
+                existing_dup.instructor_id = data.instructor_id
+                existing_dup.instructor_ids = bulk_inst_ids_str
+                existing_dup.location = data.location
+                existing_dup.condition = data.condition
+                existing_dup.type = data.type
+                existing_dup.status = data.status or existing_dup.status or "Upcoming"
+                existing_dup.notes = data.notes or existing_dup.notes or ""
+                created.append(existing_dup)
+                continue
             session = SurfSession(
                 date=data.date, time=data.time, duration_mins=data.duration_mins,
                 student_id=sid, instructor_id=data.instructor_id,
@@ -7186,50 +7283,118 @@ def confirm_slot_schedule(data: ConfirmSlotsRequest, db: OrmSession = Depends(ge
         dur = alloc.duration_mins or 120
         loc = alloc.location or data.location or "Main Beach"
 
-        for sid in alloc.student_ids:
-            all_target_student_ids.add(sid)
-            student = db.query(Student).filter(Student.id == sid).first()
-            if not student:
-                continue
+        if alloc.students_data and len(alloc.students_data) > 0:
+            for item in alloc.students_data:
+                sid = item.get("student_id")
+                if not sid:
+                    continue
+                try:
+                    sid = int(sid)
+                except (ValueError, TypeError):
+                    continue
+                g_name = (item.get("guest_name") or "").strip()
+                is_guest = bool(item.get("is_guest") or g_name)
+                s_name = (item.get("student_name") or "").strip()
 
-            # Update student's expected/active session time
-            student.session_time = slot_time
+                all_target_student_ids.add(sid)
+                student = db.query(Student).filter(Student.id == sid).first()
+                if not student:
+                    continue
 
-            # Check if student already has an upcoming session on this date
-            existing_sess = db.query(SurfSession).filter(
-                SurfSession.student_id == sid,
-                func.lower(SurfSession.date) == clean_date.lower(),
-                SurfSession.status.in_(["Upcoming", "Pending for Review", "Scheduled"])
-            ).first()
+                if not is_guest:
+                    student.session_time = slot_time
 
-            if existing_sess:
-                existing_sess.time = slot_time
-                existing_sess.duration_mins = dur
-                existing_sess.location = loc
-                if not existing_sess.group_name or existing_sess.group_name in ["", "Slot Confirmed", "Unassigned"]:
-                    existing_sess.group_name = "Slot Confirmed"
-                    existing_sess.notes = f"Slot Confirmed ({slot_time}) - Beach briefing & groups on spot"
-                updated_sessions.append(existing_sess)
-                confirmed_count += 1
-            else:
-                new_sess = SurfSession(
-                    date=clean_date,
-                    time=slot_time,
-                    duration_mins=dur,
-                    student_id=sid,
-                    student_name=student.name,
-                    instructor_id=None,
-                    instructor_ids="[]",
-                    location=loc,
-                    condition="Moderate",
-                    type=student.level or "Beginner",
-                    status="Upcoming",
-                    group_name="Slot Confirmed",
-                    notes=f"Slot Confirmed ({slot_time}) - Beach briefing & groups on spot"
+                resolved_name = s_name or student.name
+
+                q_existing = db.query(SurfSession).filter(
+                    SurfSession.student_id == sid,
+                    func.lower(SurfSession.date) == clean_date.lower(),
+                    SurfSession.status.in_(["Upcoming", "Pending for Review", "Scheduled"])
                 )
-                db.add(new_sess)
-                updated_sessions.append(new_sess)
-                confirmed_count += 1
+                if is_guest and g_name:
+                    q_existing = q_existing.filter(func.lower(SurfSession.guest_name) == g_name.lower())
+                else:
+                    q_existing = q_existing.filter((SurfSession.guest_name == None) | (SurfSession.guest_name == ""))
+                existing_sess = q_existing.first()
+
+                if existing_sess:
+                    existing_sess.time = slot_time
+                    existing_sess.duration_mins = dur
+                    existing_sess.location = loc
+                    if not existing_sess.group_name or existing_sess.group_name in ["", "Slot Confirmed", "Unassigned"]:
+                        existing_sess.group_name = "Slot Confirmed"
+                        existing_sess.notes = f"Slot Confirmed ({slot_time}) - Beach briefing & groups on spot"
+                    if is_guest and g_name:
+                        existing_sess.guest_name = g_name
+                    updated_sessions.append(existing_sess)
+                    confirmed_count += 1
+                else:
+                    new_sess = SurfSession(
+                        date=clean_date,
+                        time=slot_time,
+                        duration_mins=dur,
+                        student_id=sid,
+                        student_name=resolved_name,
+                        guest_name=g_name if is_guest else "",
+                        instructor_id=None,
+                        instructor_ids="[]",
+                        location=loc,
+                        condition="Moderate",
+                        type=student.level or "Beginner",
+                        status="Upcoming",
+                        group_name="Slot Confirmed",
+                        notes=f"Slot Confirmed ({slot_time}) - Beach briefing & groups on spot"
+                    )
+                    db.add(new_sess)
+                    updated_sessions.append(new_sess)
+                    confirmed_count += 1
+        else:
+            for sid in alloc.student_ids:
+                all_target_student_ids.add(sid)
+                student = db.query(Student).filter(Student.id == sid).first()
+                if not student:
+                    continue
+
+                # Update student's expected/active session time
+                student.session_time = slot_time
+
+                # Check if student already has an upcoming session on this date
+                existing_sess = db.query(SurfSession).filter(
+                    SurfSession.student_id == sid,
+                    func.lower(SurfSession.date) == clean_date.lower(),
+                    SurfSession.status.in_(["Upcoming", "Pending for Review", "Scheduled"]),
+                    (SurfSession.guest_name == None) | (SurfSession.guest_name == "")
+                ).first()
+
+                if existing_sess:
+                    existing_sess.time = slot_time
+                    existing_sess.duration_mins = dur
+                    existing_sess.location = loc
+                    if not existing_sess.group_name or existing_sess.group_name in ["", "Slot Confirmed", "Unassigned"]:
+                        existing_sess.group_name = "Slot Confirmed"
+                        existing_sess.notes = f"Slot Confirmed ({slot_time}) - Beach briefing & groups on spot"
+                    updated_sessions.append(existing_sess)
+                    confirmed_count += 1
+                else:
+                    new_sess = SurfSession(
+                        date=clean_date,
+                        time=slot_time,
+                        duration_mins=dur,
+                        student_id=sid,
+                        student_name=student.name,
+                        guest_name="",
+                        instructor_id=None,
+                        instructor_ids="[]",
+                        location=loc,
+                        condition="Moderate",
+                        type=student.level or "Beginner",
+                        status="Upcoming",
+                        group_name="Slot Confirmed",
+                        notes=f"Slot Confirmed ({slot_time}) - Beach briefing & groups on spot"
+                    )
+                    db.add(new_sess)
+                    updated_sessions.append(new_sess)
+                    confirmed_count += 1
 
     db.commit()
 
@@ -7291,17 +7456,7 @@ def update_session(session_id: int, data: SessionUpdate, db: OrmSession = Depend
         s.type = data.type
     if data.level is not None:
         s.type = data.level
-        if s.student_id:
-            stud = db.query(Student).filter(Student.id == s.student_id).first()
-            if stud:
-                stud.level = data.level
-                lvl_key = (data.level or "").lower().strip()
-                badge_name = LEVEL_TO_BADGE_MAP.get(lvl_key, "WHITE")
-                rank = BADGE_ORDER.index(badge_name) + 1 if badge_name in BADGE_ORDER else 1
-                db.query(Badge).filter(Badge.student_id == stud.id).delete()
-                for b_name in BADGE_ORDER[:rank]:
-                    db.add(Badge(student_id=stud.id, badge_level=b_name))
-        elif getattr(s, "guest_name", None) and s.student_rel and s.student_rel.guests_details:
+        if getattr(s, "guest_name", None) and s.guest_name.strip() and s.student_rel and s.student_rel.guests_details:
             try:
                 raw_g = s.student_rel.guests_details
                 g_list = json.loads(raw_g) if isinstance(raw_g, str) else raw_g
@@ -7313,6 +7468,16 @@ def update_session(session_id: int, data: SessionUpdate, db: OrmSession = Depend
                     s.student_rel.guests_details = json.dumps(g_list)
             except Exception:
                 pass
+        elif s.student_id and not (getattr(s, "guest_name", None) and s.guest_name.strip()):
+            stud = db.query(Student).filter(Student.id == s.student_id).first()
+            if stud:
+                stud.level = data.level
+                lvl_key = (data.level or "").lower().strip()
+                badge_name = LEVEL_TO_BADGE_MAP.get(lvl_key, "WHITE")
+                rank = BADGE_ORDER.index(badge_name) + 1 if badge_name in BADGE_ORDER else 1
+                db.query(Badge).filter(Badge.student_id == stud.id).delete()
+                for b_name in BADGE_ORDER[:rank]:
+                    db.add(Badge(student_id=stud.id, badge_level=b_name))
     if data.status is not None:
         s.status = data.status
     if data.notes is not None:
@@ -9810,26 +9975,6 @@ async def verify_public_razorpay_payment(request: Request, db: OrmSession = Depe
     import hashlib
 
     body = await request.json()
-    if method == "instamojo":
-        payment_request_id = (body.get("payment_request_id") or "").strip()
-        payment_id = (body.get("payment_id") or "").strip()
-        if not payment_request_id or not payment_id:
-            raise HTTPException(status_code=400, detail="Missing Instamojo verification fields")
-        school = _resolve_school_for_payment(db, school_id=b.school_id, school_name=b.school_name)
-        cfg = _parse_payment_config(school)
-        if not _verify_instamojo_payment_server(cfg, payment_request_id, payment_id):
-            raise HTTPException(status_code=400, detail="Instamojo balance payment not verified as Credit")
-        b.amount = float(b.amount or 0) + bal_amount
-        b.payment_status = "paid"
-        b.instamojo_request_id = payment_request_id
-        b.instamojo_payment_id = payment_id
-        b.notes = re.sub(r"Balance Due:\s*₹[0-9.,]+", f"Balance Paid in Full (₹{bal_amount:.2f})", b.notes or "")
-        act.append({"at": datetime.utcnow().isoformat(), "text": f"Remaining balance of ₹{bal_amount:.2f} paid via Instamojo ({payment_id})"})
-        b.activity_json = json.dumps(act)
-        db.commit()
-        db.refresh(b)
-        return {"status": "paid", "booking": _serialize_public_booking(b)}
-
     order_id = (body.get("razorpay_order_id") or "").strip()
     payment_id = (body.get("razorpay_payment_id") or "").strip()
     signature = (body.get("razorpay_signature") or "").strip()

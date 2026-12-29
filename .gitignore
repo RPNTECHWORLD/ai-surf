@@ -42,3 +42,4 @@ readme.md
 /*.md
 /*.bat
 /0
+clean_orphaned_sessions/

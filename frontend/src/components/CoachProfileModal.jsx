@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
 
-const API = import.meta.env.VITE_API_URL || 'https://www.athnexlive.com';
+const API = import.meta.env.VITE_API_URL || '';
 
 export default function CoachProfileModal({ isOpen, onClose, coachId, coachName, currentUser }) {
   const [coach, setCoach] = useState(null);
   const [loading, setLoading] = useState(true);
   const [reviews, setReviews] = useState([]);
-  
+
   // Review submission state
   const [rating, setRating] = useState(5);
   const [hoverRating, setHoverRating] = useState(0);
@@ -33,18 +33,22 @@ export default function CoachProfileModal({ isOpen, onClose, coachId, coachName,
             if (res.ok) {
               foundCoach = await res.json();
             }
-          } catch (e) {}
+          } catch (e) { }
         }
 
         // 2. Search list by name or ID if direct fetch failed
         if (!foundCoach) {
-          const listRes = await fetch(`${API}/api/instructors`);
+          const userSch = (typeof currentUser?.school === 'string' ? currentUser.school : (currentUser?.school?.name || currentUser?.school_name || '')).trim();
+          const listUrl = userSch
+            ? `${API}/api/instructors?school=${encodeURIComponent(userSch)}`
+            : `${API}/api/instructors`;
+          const listRes = await fetch(listUrl);
           if (listRes.ok) {
             const list = await listRes.json();
             if (Array.isArray(list)) {
               const targetName = (coachName || '').toLowerCase().trim();
               const targetId = coachId ? String(coachId) : '';
-              foundCoach = list.find(i => 
+              foundCoach = list.find(i =>
                 (targetId && String(i.id) === targetId) ||
                 (targetName && i.name && i.name.toLowerCase().trim() === targetName) ||
                 (targetName && i.name && (i.name.toLowerCase().includes(targetName) || targetName.includes(i.name.toLowerCase())))
@@ -166,7 +170,7 @@ export default function CoachProfileModal({ isOpen, onClose, coachId, coachName,
   const starLabels = ['', 'Poor', 'Fair', 'Good', 'Very Good', 'Excellent'];
 
   return (
-    <div 
+    <div
       className="coach-modal-overlay"
       style={{
         position: 'fixed',
@@ -184,7 +188,7 @@ export default function CoachProfileModal({ isOpen, onClose, coachId, coachName,
       }}
       onClick={onClose}
     >
-      <div 
+      <div
         className="coach-modal-container"
         style={{
           backgroundColor: '#FFFFFF',
@@ -207,7 +211,7 @@ export default function CoachProfileModal({ isOpen, onClose, coachId, coachName,
           color: '#FFFFFF',
           position: 'relative'
         }}>
-          <button 
+          <button
             type="button"
             onClick={onClose}
             style={{
@@ -490,15 +494,15 @@ export default function CoachProfileModal({ isOpen, onClose, coachId, coachName,
                     {isSameCoach
                       ? 'Coach Profile View'
                       : isCoach
-                      ? 'Coach Review Restricted'
-                      : 'Student Reviews Only'}
+                        ? 'Coach Review Restricted'
+                        : 'Student Reviews Only'}
                   </div>
                   <div style={{ fontSize: '12px', color: '#64748B', lineHeight: '1.4' }}>
                     {isSameCoach
                       ? 'Coaches cannot submit reviews for themselves. All reviews below are submitted by your enrolled students.'
                       : isCoach
-                      ? 'Only enrolled students can rate and review coaches. Coaches cannot submit reviews for other coaches.'
-                      : 'Only enrolled students can submit reviews for coaches. Verified student ratings are shown below.'}
+                        ? 'Only enrolled students can rate and review coaches. Coaches cannot submit reviews for other coaches.'
+                        : 'Only enrolled students can submit reviews for coaches. Verified student ratings are shown below.'}
                   </div>
                 </div>
               </div>
@@ -520,7 +524,7 @@ export default function CoachProfileModal({ isOpen, onClose, coachId, coachName,
                 </div>
               ) : (
                 reviews.map((rev, idx) => (
-                  <div 
+                  <div
                     key={rev.id || idx}
                     style={{
                       background: '#FFFFFF',
@@ -579,8 +583,8 @@ export default function CoachProfileModal({ isOpen, onClose, coachId, coachName,
           alignItems: 'center'
         }}>
           {coach?.id ? (
-            <a 
-              href={`/instructors/${coach.id}`}
+            <a
+              href={`/instructors/${coach.unique_code || coach.id}`}
               style={{ fontSize: '12.5px', color: '#0D9488', fontWeight: 700, textDecoration: 'none' }}
               onClick={onClose}
             >

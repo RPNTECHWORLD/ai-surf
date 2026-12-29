@@ -1866,7 +1866,8 @@ const Sessions = () => {
             body: JSON.stringify(payload),
           }).catch(err => console.error('Failed updating session', s.id, err));
 
-          const studentReq = s.student_id ? fetch(`${API}/api/students/${s.student_id}`, {
+          const isGuestSess = Boolean(s.is_guest || (s.guest_name && s.guest_name.trim()));
+          const studentReq = (!isGuestSess && s.student_id) ? fetch(`${API}/api/students/${s.student_id}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ level: newLevel }),
@@ -1906,10 +1907,10 @@ const Sessions = () => {
         })
       );
 
-      // Update allStudentsList state so any component using it updates immediately
+      // Update allStudentsList state (skip guests so parent student's level is never overwritten)
       setAllStudentsList(prev =>
         prev.map(st => {
-          const matchedSession = sessionList.find(s => s.student_id === st.id);
+          const matchedSession = sessionList.find(s => !s.is_guest && !(s.guest_name && s.guest_name.trim()) && s.student_id === st.id);
           if (matchedSession && hubStudentLevelMap[matchedSession.id]) {
             return { ...st, level: hubStudentLevelMap[matchedSession.id] };
           }
@@ -1935,7 +1936,7 @@ const Sessions = () => {
             return {
               ...s,
               notes: sNotesFormatted,
-              status: hubStatus,
+              status: effectiveStatus,
               level: newLevel || s.level,
               type: newLevel || s.type,
             };
@@ -2631,6 +2632,27 @@ const Sessions = () => {
 
   // Filtered sessions
   const filteredSessions = useMemo(() => {
+    const getGroupFilterKey = (sess) => {
+      const grp = (sess.group_name || '').trim().toLowerCase();
+      if (!grp || grp === 'slot confirmed') return null;
+      const dateISO = normalizeToYYYYMMDD(sess.date) || String(sess.date || '').trim().toLowerCase();
+      const timePart = (sess.time || '').trim();
+      const startTimeKey = (timePart.split('-')[0] || timePart).trim().toLowerCase().replace(/^0/, '');
+      return `${dateISO}__${startTimeKey}__${grp}`;
+    };
+
+    // Never split a group's students across status filters: if ANY student in a group matches
+    // the active statusFilter, keep ALL students of that group together so counts never drop.
+    const matchingGroupKeys = new Set();
+    if (statusFilter !== 'All') {
+      roleScopedSessions.forEach(s => {
+        if (formatSessionStatus(s) === statusFilter) {
+          const gk = getGroupFilterKey(s);
+          if (gk) matchingGroupKeys.add(gk);
+        }
+      });
+    }
+
     return roleScopedSessions.filter(s => {
       // Date filter / Date Range filter
       const sessionDateISO = normalizeToYYYYMMDD(s.date);
@@ -2668,11 +2690,14 @@ const Sessions = () => {
         if (!matches) return false;
       }
 
-      // Status filter
+      // Status filter (group-aware: keep all students of a matching group together)
       if (statusFilter !== 'All') {
         const normStatus = formatSessionStatus(s);
         if (normStatus !== statusFilter) {
-          return false;
+          const gk = getGroupFilterKey(s);
+          if (!gk || !matchingGroupKeys.has(gk)) {
+            return false;
+          }
         }
       }
 
@@ -2783,32 +2808,56 @@ const Sessions = () => {
     buckets.forEach(bucket => {
       // Deduplicate duplicate student/guest rows in the same group so counts match displayed students
       bucket.rawSessions = [...bucket.sessions];
+      const isGenericGuestName = (g) => {
+        const low = (g || '').trim().toLowerCase();
+        return !low || low === 'guest' || /^guest\s*#?\d*$/.test(low) || low === 'accompanying guest';
+      };
+      // Prefer rows with explicit real guest names over generic/empty guest rows
+      const orderedBucketSessions = [...bucket.sessions].sort((a, b) => {
+        const aG = Boolean(a.is_guest || (a.guest_name && a.guest_name.trim()));
+        const bG = Boolean(b.is_guest || (b.guest_name && b.guest_name.trim()));
+        if (aG && bG) {
+          return (isGenericGuestName(a.guest_name) ? 1 : 0) - (isGenericGuestName(b.guest_name) ? 1 : 0);
+        }
+        return 0;
+      });
       const seenStudentIds = new Set();
       const seenGuestKeys = new Set();
-      bucket.sessions = bucket.sessions.filter(s => {
+      const keptBucketRows = [];
+      orderedBucketSessions.forEach(s => {
         const isGuestRow = Boolean(s.is_guest || (s.guest_name && s.guest_name.trim()));
         if (isGuestRow) {
+          const prevG = keptBucketRows.filter(prevS =>
+            Boolean(prevS.is_guest || (prevS.guest_name && prevS.guest_name.trim())) &&
+            ((s.student_id != null && prevS.student_id != null && String(prevS.student_id) === String(s.student_id)) ||
+              ((prevS.student || '').trim().toLowerCase() === (s.student || '').trim().toLowerCase()))
+          );
+          const resolved = resolveStudentAndGuestDisplay(s, allStudentsList, prevG.length, prevG.map(p => (p.guest_name || '').trim()).filter(Boolean));
           const rawG = (s.guest_name || '').trim().toLowerCase();
-          if (rawG) {
-            const gKey = `guest_${s.student_id || '0'}_${rawG}`;
-            if (seenGuestKeys.has(gKey)) return false;
-            seenGuestKeys.add(gKey);
-          }
-          return true;
+          const dispG = (resolved?.displayName || rawG || '').trim().toLowerCase();
+          const gKeyDisp = dispG ? `guest_${s.student_id || '0'}_${dispG}` : '';
+          const gKeyRaw = rawG && !isGenericGuestName(rawG) ? `guest_${s.student_id || '0'}_${rawG}` : '';
+          if ((gKeyDisp && seenGuestKeys.has(gKeyDisp)) || (gKeyRaw && seenGuestKeys.has(gKeyRaw))) return;
+          if (gKeyDisp) seenGuestKeys.add(gKeyDisp);
+          if (gKeyRaw) seenGuestKeys.add(gKeyRaw);
+          keptBucketRows.push(s);
+          return;
         }
         if (s.student_id != null) {
           const idKey = String(s.student_id);
-          if (seenStudentIds.has(idKey)) return false;
+          if (seenStudentIds.has(idKey)) return;
           seenStudentIds.add(idKey);
-          return true;
+          keptBucketRows.push(s);
+          return;
         }
         const nameKey = (s.student || '').trim().toLowerCase();
         if (nameKey) {
-          if (seenStudentIds.has(`name_${nameKey}`)) return false;
+          if (seenStudentIds.has(`name_${nameKey}`)) return;
           seenStudentIds.add(`name_${nameKey}`);
         }
-        return true;
+        keptBucketRows.push(s);
       });
+      bucket.sessions = keptBucketRows;
       // Sort students inside each group alphabetically by student name
       bucket.sessions.sort((s1, s2) => (s1.student || '').localeCompare(s2.student || ''));
       // Combine all coaches from sessions and notes in bucket
@@ -4515,6 +4564,7 @@ const Sessions = () => {
             >
               {/* Modal Top Header - Clean, Light & Minimal */}
               <div
+                className="ses-hub-header"
                 style={{
                   padding: '16px 24px',
                   background: '#FFFFFF',
@@ -4524,8 +4574,8 @@ const Sessions = () => {
                   alignItems: 'center'
                 }}
               >
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <div className="ses-hub-header-left">
+                  <div className="ses-hub-title-row" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                     <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 700, fontFamily: 'Outfit, sans-serif', color: '#0F172A' }}>
                       {selectedHubSession.isGroup
                         ? selectedHubSession.groupName
@@ -4552,11 +4602,11 @@ const Sessions = () => {
                       </span>
                     )}
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px', fontSize: '12px', color: '#64748B', flexWrap: 'wrap' }}>
+                  <div className="ses-hub-meta-row" style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px', fontSize: '12px', color: '#64748B', flexWrap: 'wrap' }}>
                     <span>{selectedHubSession.date}</span>
-                    <span>•</span>
+                    <span className="ses-hub-meta-dot">•</span>
                     <span>{selectedHubSession.time}</span>
-                    <span>•</span>
+                    <span className="ses-hub-meta-dot">•</span>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                       {selectedHubSession.instructor?.includes(',') ? 'Coaches:' : 'Coach:'}{' '}
                       {selectedHubSession.instructor?.includes(',')
@@ -4565,14 +4615,14 @@ const Sessions = () => {
                     </span>
                     {selectedHubSession.location && (
                       <>
-                        <span>•</span>
+                        <span className="ses-hub-meta-dot">•</span>
                         <span>{selectedHubSession.location}</span>
                       </>
                     )}
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div className="ses-hub-header-right" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                   {isStudent || isViewAdmin ? (
                     <span
                       style={{
@@ -4644,6 +4694,7 @@ const Sessions = () => {
 
               {/* Navigation Tabs - Simple & Clean */}
               <div
+                className="ses-hub-tabs"
                 style={{
                   display: 'flex',
                   gap: '6px',
@@ -4682,12 +4733,12 @@ const Sessions = () => {
               </div>
 
               {/* Scrollable Tab Content */}
-              <div style={{ padding: '20px 24px', overflowY: 'auto', flex: 1, minHeight: 0 }}>
+              <div className="ses-hub-body" style={{ padding: '20px 24px', overflowY: 'auto', flex: 1, minHeight: 0 }}>
                 {/* ─── TAB 1: ATHLETES ROSTER ─── */}
                 {hubActiveTab === 'overview' && (
                   <div>
-                    <div style={{ border: '1px solid #E2E8F0', borderRadius: '12px', overflowX: 'auto', background: '#FFFFFF', WebkitOverflowScrolling: 'touch' }}>
-                      <table style={{ width: '100%', minWidth: '660px', borderCollapse: 'collapse', textAlign: 'left', margin: 0 }}>
+                    <div className="ses-hub-table-wrap" style={{ border: '1px solid #E2E8F0', borderRadius: '12px', overflowX: 'auto', background: '#FFFFFF', WebkitOverflowScrolling: 'touch' }}>
+                      <table className="ses-hub-students-table" style={{ width: '100%', minWidth: '660px', borderCollapse: 'collapse', textAlign: 'left', margin: 0 }}>
                         <thead>
                           <tr>
                             <th style={{ width: '40px', padding: '12px 14px', fontSize: '11px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase', background: '#F8FAFC', borderBottom: '1px solid #E2E8F0' }}>#</th>
@@ -4702,25 +4753,54 @@ const Sessions = () => {
                             // Deduplicate: remove duplicate non-guest entries for the same student_id
                             // (happens when a student is added again to an already-published session)
                             const sessionList = selectedHubSession.sessions || [selectedHubSession];
+                            const isGenericGuestName = (g) => {
+                              const low = (g || '').trim().toLowerCase();
+                              return !low || low === 'guest' || /^guest\s*#?\d*$/.test(low) || low === 'accompanying guest';
+                            };
+                            const orderedSessionList = [...sessionList].sort((a, b) => {
+                              const aG = Boolean(a.is_guest || (a.guest_name && a.guest_name.trim()));
+                              const bG = Boolean(b.is_guest || (b.guest_name && b.guest_name.trim()));
+                              if (aG && bG) {
+                                return (isGenericGuestName(a.guest_name) ? 1 : 0) - (isGenericGuestName(b.guest_name) ? 1 : 0);
+                              }
+                              return 0;
+                            });
                             const seenStudentIds = new Set();
                             const seenGuestKeys = new Set();
                             let guestCounter = 0;
-                            const dedupedList = sessionList.filter(s => {
+                            const dedupedList = [];
+                            orderedSessionList.forEach(s => {
                               const isGuestRow = Boolean(s.is_guest || (s.guest_name && s.guest_name.trim()));
                               if (isGuestRow) {
+                                const prevG = dedupedList.filter(prevS =>
+                                  Boolean(prevS.is_guest || (prevS.guest_name && prevS.guest_name.trim())) &&
+                                  ((s.student_id != null && prevS.student_id != null && String(prevS.student_id) === String(s.student_id)) ||
+                                    ((prevS.student || '').trim().toLowerCase() === (s.student || '').trim().toLowerCase()))
+                                );
+                                const resolved = resolveStudentAndGuestDisplay(s, allStudentsList, prevG.length, prevG.map(p => (p.guest_name || '').trim()).filter(Boolean));
                                 const rawG = (s.guest_name || '').trim().toLowerCase();
-                                if (rawG) {
-                                  const gKey = `guest_${s.student_id || '0'}_${rawG}`;
-                                  if (seenGuestKeys.has(gKey)) return false;
-                                  seenGuestKeys.add(gKey);
-                                }
-                                return true;
+                                const dispG = (resolved?.displayName || rawG || '').trim().toLowerCase();
+                                const gKeyDisp = dispG ? `guest_${s.student_id || '0'}_${dispG}` : '';
+                                const gKeyRaw = rawG && !isGenericGuestName(rawG) ? `guest_${s.student_id || '0'}_${rawG}` : '';
+                                if ((gKeyDisp && seenGuestKeys.has(gKeyDisp)) || (gKeyRaw && seenGuestKeys.has(gKeyRaw))) return;
+                                if (gKeyDisp) seenGuestKeys.add(gKeyDisp);
+                                if (gKeyRaw) seenGuestKeys.add(gKeyRaw);
+                                dedupedList.push(s);
+                                return;
                               }
-                              if (!s.student_id) return true; // no id to dedup on
+                              if (!s.student_id) {
+                                const nameKey = (s.student || '').trim().toLowerCase();
+                                if (nameKey) {
+                                  if (seenStudentIds.has(`name_${nameKey}`)) return;
+                                  seenStudentIds.add(`name_${nameKey}`);
+                                }
+                                dedupedList.push(s);
+                                return;
+                              }
                               const key = String(s.student_id);
-                              if (seenStudentIds.has(key)) return false; // duplicate — skip
+                              if (seenStudentIds.has(key)) return; // duplicate — skip
                               seenStudentIds.add(key);
-                              return true;
+                              dedupedList.push(s);
                             });
                             return dedupedList.map((s, idx) => {
                               const isGuestRow = Boolean(s.is_guest || (s.guest_name && s.guest_name.trim()));
@@ -4741,9 +4821,9 @@ const Sessions = () => {
                               const { displayName, isGuest, parentName, level: studentSurfingLevel, guestId: thisGuestId, phone: guestPhone } = resolveStudentAndGuestDisplay(s, allStudentsList, prevGuestOcc, prevUsedGuestNames);
 
                               return (
-                                <tr key={s.id || idx} className="ses-table-row" style={{ borderBottom: '1px solid #F1F5F9' }}>
-                                  <td style={{ fontWeight: 600, color: '#94A3B8', padding: '12px 14px' }}>{idx + 1}</td>
-                                  <td style={{ padding: '12px 14px' }}>
+                                <tr key={s.id || idx} className="ses-table-row ses-hub-student-row" style={{ borderBottom: '1px solid #F1F5F9' }}>
+                                  <td className="ses-hub-td-idx" style={{ fontWeight: 600, color: '#94A3B8', padding: '12px 14px' }}>{idx + 1}</td>
+                                  <td className="ses-hub-td-name" style={{ padding: '12px 14px' }}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                                       <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: isGuest ? '#0D9488' : '#0284C7', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '12px', flexShrink: 0 }}>
                                         {(displayName || 'A').charAt(0).toUpperCase()}
@@ -4777,12 +4857,12 @@ const Sessions = () => {
                                       </div>
                                     </div>
                                   </td>
-                                  <td style={{ padding: '12px 14px' }}>
+                                  <td className="ses-hub-td-level" style={{ padding: '12px 14px' }}>
                                     <span className="ses-badge-type" style={{ padding: '3px 8px', fontSize: '11px', borderRadius: '6px' }}>
                                       {studentSurfingLevel}
                                     </span>
                                   </td>
-                                  <td style={{ padding: '12px 14px' }}>
+                                  <td className="ses-hub-td-status" style={{ padding: '12px 14px' }}>
                                     {(() => {
                                       const rowStatus = formatSessionStatus(s, s.date || selectedHubSession?.date, s.time || selectedHubSession?.time, s.duration_mins || selectedHubSession?.duration_mins);
                                       return (
@@ -4792,8 +4872,8 @@ const Sessions = () => {
                                       );
                                     })()}
                                   </td>
-                                  <td style={{ padding: '12px 20px', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                                    <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '8px', flexWrap: 'nowrap' }}>
+                                  <td className="ses-hub-td-actions" style={{ padding: '12px 20px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                                    <div className="ses-hub-actions-row" style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '8px', flexWrap: 'nowrap' }}>
                                       {guestPhone ? (
                                         <a
                                           href={`tel:${guestPhone.replace(/[^\d+]/g, '')}`}
@@ -5623,16 +5703,46 @@ const Sessions = () => {
                       const rawSessions = selectedHubSession?.sessions || [];
                       if (rawSessions.length <= 1) return null;
 
-                      // Deduplicate duplicate non-guest student rows
+                      // Deduplicate duplicate student & guest rows consistently with Students tab
+                      const isGenericGuestName = (g) => {
+                        const low = (g || '').trim().toLowerCase();
+                        return !low || low === 'guest' || /^guest\s*#?\d*$/.test(low) || low === 'accompanying guest';
+                      };
+                      const orderedNotesList = [...rawSessions].sort((a, b) => {
+                        const aG = Boolean(a.is_guest || (a.guest_name && a.guest_name.trim()));
+                        const bG = Boolean(b.is_guest || (b.guest_name && b.guest_name.trim()));
+                        if (aG && bG) {
+                          return (isGenericGuestName(a.guest_name) ? 1 : 0) - (isGenericGuestName(b.guest_name) ? 1 : 0);
+                        }
+                        return 0;
+                      });
                       const seenAthleteKeys = new Set();
-                      const dedupedSessions = rawSessions.filter(s => {
+                      const seenGuestKeys = new Set();
+                      const dedupedSessions = [];
+                      orderedNotesList.forEach(s => {
                         const isGuestRow = Boolean(s.is_guest || (s.guest_name && s.guest_name.trim()));
-                        if (isGuestRow) return true; // keep all guest entries
+                        if (isGuestRow) {
+                          const prevG = dedupedSessions.filter(prevS =>
+                            Boolean(prevS.is_guest || (prevS.guest_name && prevS.guest_name.trim())) &&
+                            ((s.student_id != null && prevS.student_id != null && String(prevS.student_id) === String(s.student_id)) ||
+                              ((prevS.student || '').trim().toLowerCase() === (s.student || '').trim().toLowerCase()))
+                          );
+                          const resolved = resolveStudentAndGuestDisplay(s, allStudentsList, prevG.length, prevG.map(p => (p.guest_name || '').trim()).filter(Boolean));
+                          const rawG = (s.guest_name || '').trim().toLowerCase();
+                          const dispG = (resolved?.displayName || rawG || '').trim().toLowerCase();
+                          const gKeyDisp = dispG ? `guest_${s.student_id || '0'}_${dispG}` : '';
+                          const gKeyRaw = rawG && !isGenericGuestName(rawG) ? `guest_${s.student_id || '0'}_${rawG}` : '';
+                          if ((gKeyDisp && seenGuestKeys.has(gKeyDisp)) || (gKeyRaw && seenGuestKeys.has(gKeyRaw))) return;
+                          if (gKeyDisp) seenGuestKeys.add(gKeyDisp);
+                          if (gKeyRaw) seenGuestKeys.add(gKeyRaw);
+                          dedupedSessions.push(s);
+                          return;
+                        }
                         const k = s.student_id ? `id_${s.student_id}` : `name_${(s.student || s.student_name || '').toLowerCase().trim()}`;
-                        if (!k || k === 'name_') return true;
-                        if (seenAthleteKeys.has(k)) return false;
+                        if (!k || k === 'name_') { dedupedSessions.push(s); return; }
+                        if (seenAthleteKeys.has(k)) return;
                         seenAthleteKeys.add(k);
-                        return true;
+                        dedupedSessions.push(s);
                       });
 
                       const activeStudentId = hubSelectedStudentId || dedupedSessions[0]?.id;
@@ -5727,16 +5837,23 @@ const Sessions = () => {
                               const sObj = hubStudentNotesMap[s.id];
                               const hasFeedback = Boolean(sObj && (sObj.score || sObj.waveCount || sObj.whatDidWell || sObj.whatToImprove));
 
-                              const prevGuestOcc = dedupedSessions
+                              const prevGuestRows = dedupedSessions
                                 .slice(0, idx)
                                 .filter(prevS =>
                                   Boolean(prevS.is_guest || (prevS.guest_name && prevS.guest_name.trim())) &&
                                   ((s.student_id != null && prevS.student_id != null && String(prevS.student_id) === String(s.student_id)) ||
                                     ((prevS.student || '').trim().toLowerCase() === (s.student || '').trim().toLowerCase()))
-                                ).length;
+                                );
+                              const prevGuestOcc = prevGuestRows.length;
+                              const prevUsedGuestNames = prevGuestRows
+                                .map(prevS => (prevS.guest_name || '').trim())
+                                .filter(Boolean);
 
-                              const resInfo = resolveStudentAndGuestDisplay(s, allStudentsList, prevGuestOcc);
+                              const resInfo = resolveStudentAndGuestDisplay(s, allStudentsList, prevGuestOcc, prevUsedGuestNames);
                               const isGuestRow = Boolean(resInfo.isGuest || s.is_guest || (s.guest_name && s.guest_name.trim()));
+                              const thisGuestNum = isGuestRow
+                                ? dedupedSessions.slice(0, idx + 1).filter(prevS => Boolean(prevS.is_guest || (prevS.guest_name && prevS.guest_name.trim()))).length
+                                : 0;
                               const studentDisplayName = isGuestRow
                                 ? (resInfo.displayName || s.guest_name || 'Guest')
                                 : (resInfo.displayName || s.student || s.student_name || `Student ${idx + 1}`);
@@ -5767,7 +5884,7 @@ const Sessions = () => {
                                     textAlign: 'left',
                                     width: '100%',
                                     minWidth: 0,
-                                    height: '56px',
+                                    minHeight: '56px',
                                     boxSizing: 'border-box'
                                   }}
                                   onMouseEnter={e => {
@@ -5825,12 +5942,27 @@ const Sessions = () => {
                                           background: isSelected ? 'rgba(255,255,255,0.28)' : '#FEF3C7',
                                           color: isSelected ? '#FFFFFF' : '#92400E',
                                           border: isSelected ? '1px solid rgba(255,255,255,0.45)' : '1px solid #FDE68A',
-                                          flexShrink: 0
+                                          flexShrink: 0,
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: '3px'
                                         }} title={resInfo.parentName ? `Guest of ${resInfo.parentName}` : 'Guest'}>
-                                          Guest
+                                          👥 Guest #{thisGuestNum}
                                         </span>
                                       )}
                                     </div>
+                                    {isGuestRow && resInfo.parentName && (
+                                      <span style={{
+                                        fontSize: '10.5px',
+                                        fontWeight: 500,
+                                        color: isSelected ? 'rgba(255,255,255,0.88)' : '#64748B',
+                                        whiteSpace: 'nowrap',
+                                        overflow: 'hidden',
+                                        textOverflow: 'ellipsis'
+                                      }}>
+                                        Guest of <strong style={{ color: isSelected ? '#FFFFFF' : '#334155' }}>{resInfo.parentName}</strong>
+                                      </span>
+                                    )}
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, justifyContent: 'space-between' }}>
                                       <span style={{
                                         fontSize: '11px',
@@ -6258,7 +6390,7 @@ const Sessions = () => {
                               </div>
 
                               {/* 5 Compact Level Pills (Uniform Equal Size Grid) */}
-                              <div style={{
+                              <div className="ses-hub-level-grid" style={{
                                 display: 'grid',
                                 gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
                                 gap: '8px',
@@ -6606,6 +6738,7 @@ const Sessions = () => {
 
               {/* Bottom Sticky Action Footer */}
               <div
+                className="ses-hub-footer"
                 style={{
                   padding: '14px 24px',
                   background: '#F8FAFC',
@@ -6642,9 +6775,9 @@ const Sessions = () => {
 
                   return (
                     <>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <div className="ses-hub-footer-left" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                         {uniqueHubList.length > 0 && (
-                          <span style={{
+                          <span className="ses-hub-eval-pill" style={{
                             fontSize: '12px',
                             fontWeight: 700,
                             display: 'inline-flex',
@@ -6698,7 +6831,7 @@ const Sessions = () => {
                         ) : null}
                       </div>
 
-                      <div style={{ display: 'flex', gap: '8px' }}>
+                      <div className="ses-hub-footer-right" style={{ display: 'flex', gap: '8px' }}>
                         <button
                           type="button"
                           style={{ padding: '7px 16px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#475569', fontWeight: 600, fontSize: '13px', cursor: 'pointer' }}
@@ -7547,7 +7680,7 @@ const Sessions = () => {
                                             fontWeight: 700,
                                             lineHeight: '1.2'
                                           }}>
-                                            Guest
+                                            {parentName ? `👥 Guest (${parentName})` : (sess.student ? `👥 Guest (${sess.student})` : 'Guest')}
                                           </span>
                                         )}
                                         <span style={{ fontSize: '10px', color: '#0D9488' }}>
@@ -9440,7 +9573,6 @@ const Sessions = () => {
         .ses-actions { display: flex; gap: 12px; }
         .ses-btn-secondary {
           display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px;
-          background: #FFFFFF; border: 1.5px solid #CBD5E1; border-radius: 10px;
           font-family: 'Outfit', sans-serif; font-size: 14px; font-weight: 600; color: #0F172A; cursor: pointer;
           transition: all 0.2s; box-shadow: 0 1px 2px rgba(0,0,0,0.05);
         }
@@ -9875,6 +10007,219 @@ const Sessions = () => {
           height: min(720px, 92vh) !important;
           min-height: min(600px, 85vh) !important;
           max-height: 92vh !important;
+        }
+        @media (max-width: 768px) {
+          .ses-hub-modal {
+            width: 96vw !important;
+            max-width: 96vw !important;
+            height: 92vh !important;
+            min-height: 0 !important;
+            max-height: 92vh !important;
+            border-radius: 14px !important;
+          }
+          .ses-hub-header {
+            position: relative !important;
+            padding: 12px 14px !important;
+            flex-direction: column !important;
+            align-items: stretch !important;
+            gap: 8px !important;
+          }
+          .ses-hub-header-left {
+            width: 100% !important;
+            padding-right: 40px !important;
+            box-sizing: border-box !important;
+          }
+          .ses-hub-title-row {
+            gap: 6px !important;
+          }
+          .ses-hub-title-row h2 {
+            font-size: 16px !important;
+          }
+          .ses-hub-meta-row {
+            gap: 4px 8px !important;
+            margin-top: 6px !important;
+            font-size: 11px !important;
+            line-height: 1.35 !important;
+          }
+          .ses-hub-meta-dot {
+            display: none !important;
+          }
+          .ses-hub-meta-row > span {
+            background: #F1F5F9;
+            padding: 2px 7px;
+            border-radius: 6px;
+            white-space: nowrap;
+            max-width: 100%;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .ses-hub-header-right {
+            position: static !important;
+            justify-content: space-between !important;
+            width: 100% !important;
+            gap: 8px !important;
+          }
+          .ses-hub-header-right select {
+            flex: 1 !important;
+            min-width: 0 !important;
+            font-size: 12px !important;
+            padding: 6px 10px !important;
+          }
+          .ses-hub-header-right .ses-modal-close {
+            position: absolute !important;
+            top: 10px !important;
+            right: 10px !important;
+            width: 30px !important;
+            height: 30px !important;
+            font-size: 13px !important;
+          }
+          .ses-hub-tabs {
+            padding: 6px 10px !important;
+            gap: 4px !important;
+            overflow-x: auto !important;
+            -webkit-overflow-scrolling: touch;
+            flex-wrap: nowrap !important;
+          }
+          .ses-hub-tabs .ses-modal-tab {
+            padding: 6px 10px !important;
+            font-size: 11.5px !important;
+            white-space: nowrap !important;
+            flex-shrink: 0 !important;
+          }
+          .ses-hub-body {
+            padding: 10px !important;
+          }
+          .ses-hub-table-wrap {
+            border: none !important;
+            background: transparent !important;
+            overflow-x: visible !important;
+          }
+          .ses-hub-students-table {
+            min-width: 0 !important;
+            width: 100% !important;
+            display: block !important;
+          }
+          .ses-hub-students-table thead {
+            display: none !important;
+          }
+          .ses-hub-students-table tbody {
+            display: flex !important;
+            flex-direction: column !important;
+            gap: 8px !important;
+          }
+          .ses-hub-student-row {
+            display: flex !important;
+            flex-wrap: wrap !important;
+            align-items: center !important;
+            gap: 6px !important;
+            padding: 10px !important;
+            background: #FFFFFF !important;
+            border: 1px solid #E2E8F0 !important;
+            border-radius: 10px !important;
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+          }
+          .ses-hub-td-idx {
+            display: none !important;
+          }
+          .ses-hub-td-name {
+            padding: 0 !important;
+            flex: 1 1 100% !important;
+            min-width: 0 !important;
+          }
+          .ses-hub-td-level,
+          .ses-hub-td-status {
+            padding: 0 !important;
+            flex: 0 0 auto !important;
+          }
+          .ses-hub-td-level span,
+          .ses-hub-td-status span {
+            font-size: 10px !important;
+            padding: 2px 7px !important;
+          }
+          .ses-hub-td-actions {
+            padding: 6px 0 0 0 !important;
+            border-top: 1px solid #F1F5F9 !important;
+            flex: 1 1 100% !important;
+            width: 100% !important;
+            text-align: left !important;
+            white-space: normal !important;
+          }
+          .ses-hub-actions-row {
+            justify-content: flex-start !important;
+            gap: 6px !important;
+            flex-wrap: wrap !important;
+            width: 100% !important;
+          }
+          .ses-hub-actions-row > a,
+          .ses-hub-actions-row > button {
+            flex: 1 1 auto !important;
+            justify-content: center !important;
+            padding: 6px 8px !important;
+            font-size: 11px !important;
+            text-align: center !important;
+          }
+          .ses-hub-footer {
+            padding: 10px 12px !important;
+            flex-direction: column !important;
+            align-items: stretch !important;
+            gap: 8px !important;
+            border-radius: 0 0 14px 14px !important;
+          }
+          .ses-hub-footer-left {
+            width: 100% !important;
+            justify-content: space-between !important;
+            gap: 6px !important;
+          }
+          .ses-hub-eval-pill {
+            width: 100% !important;
+            justify-content: center !important;
+            font-size: 11px !important;
+            padding: 4px 8px !important;
+            box-sizing: border-box !important;
+            white-space: nowrap !important;
+          }
+          .ses-hub-footer-left > div {
+            width: 100% !important;
+            display: grid !important;
+            grid-template-columns: 1fr 1fr !important;
+            gap: 6px !important;
+          }
+          .ses-hub-footer-left > div > button {
+            width: 100% !important;
+            justify-content: center !important;
+            padding: 7px 8px !important;
+            font-size: 11.5px !important;
+            white-space: nowrap !important;
+          }
+          .ses-hub-footer-right {
+            width: 100% !important;
+            display: grid !important;
+            grid-template-columns: 1fr 1.4fr !important;
+            gap: 6px !important;
+          }
+          .ses-hub-footer-right > button {
+            width: 100% !important;
+            justify-content: center !important;
+            padding: 8px 10px !important;
+            font-size: 12px !important;
+            white-space: nowrap !important;
+          }
+          .ses-hub-level-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+            gap: 6px !important;
+          }
+          .ses-hub-level-grid > button {
+            padding: 8px 10px !important;
+            font-size: 11.5px !important;
+            justify-content: flex-start !important;
+            white-space: normal !important;
+            line-height: 1.2 !important;
+            min-height: 36px !important;
+          }
+          .ses-hub-level-grid > button:last-child {
+            grid-column: 1 / -1 !important;
+            justify-content: center !important;
+          }
         }
         .ses-modal-header {
           display: flex; justify-content: space-between; align-items: center; padding: 20px 28px;

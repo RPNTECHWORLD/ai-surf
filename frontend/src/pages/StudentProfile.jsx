@@ -124,11 +124,6 @@ const isSessionCompleted = (s) => {
   if (st === 'completed' || st === 'finished' || st === 'attended') return true;
   const att = String(s.attendance || '').toLowerCase().trim();
   if (att === 'present' || att === 'completed') return true;
-  if (s.date) {
-    const todayISO = getTodayYYYYMMDD();
-    const sessionISO = normalizeToYYYYMMDD(s.date);
-    if (sessionISO && sessionISO < todayISO) return true;
-  }
   return false;
 };
 
@@ -223,7 +218,7 @@ const StudentProfile = () => {
       .then((data) => {
         if (Array.isArray(data?.bookings)) setStudentPublicBookings(data.bookings);
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [id, student?.id]);
 
   // Guard against invalid or undefined student IDs (e.g. /students/undefined)
@@ -1217,7 +1212,7 @@ const StudentProfile = () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ app_base_url: window.location.origin })
-    }).catch(() => {});
+    }).catch(() => { });
   }, [student?.id, student?.email, student?.first_login_mail_sent, currentUser, id]);
 
   const toggleHeatExpand = (heatId) => {
@@ -1590,7 +1585,7 @@ const StudentProfile = () => {
         const parsed = JSON.parse(url);
         if (Array.isArray(parsed)) return parsed.some(v => isRealUploadedVideo(v));
         if (parsed && typeof parsed === 'object') return isRealUploadedVideo(parsed.url || parsed.video_url || parsed.video);
-      } catch (e) {}
+      } catch (e) { }
     }
     const u = url.toLowerCase();
     if (u === 'none' || u === 'null' || u === 'undefined' || u === '#' || u === '[]' || u === '{}') return false;
@@ -1630,7 +1625,7 @@ const StudentProfile = () => {
           if (Array.isArray(parsed)) {
             return parseSessionVideoList(parsed);
           }
-        } catch (e) {}
+        } catch (e) { }
       }
       if (trimmed.includes('|||')) {
         return trimmed.split('|||').map(t => t.trim()).filter(Boolean).map((u, i) => ({ url: u, title: `Wave Clip #${i + 1}` }));
@@ -2168,110 +2163,110 @@ const StudentProfile = () => {
                   </span>
                 </div>
                 <div className="sp-hero-coach-actions" style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                {currentUser?.role === 'coach' ? (
-                  <div style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    fontSize: '12px',
-                    color: isAssignedToCurrentCoach ? '#0D9488' : '#475569',
-                    background: isAssignedToCurrentCoach ? '#F0FDFA' : '#F1F5F9',
-                    border: isAssignedToCurrentCoach ? '1.5px solid #99F6E4' : '1px solid #E2E8F0',
-                    padding: '4px 12px',
-                    borderRadius: '20px',
-                    fontWeight: 600
-                  }}>
-                    <span>🏄‍♂️</span>
-                    {isAssignedToCurrentCoach ? (
-                      <span style={{ color: '#0F766E', fontWeight: 700 }}>Your Student</span>
-                    ) : (
-                      <>
-                        <span>Assigned Coach:</span>
-                        <span style={{ color: '#0F172A', fontWeight: 700 }}>
-                          {(assignedCoachName && assignedCoachName !== 'Not Assigned Yet') ? assignedCoachName : 'Unassigned'}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={handleAssignToMe}
-                          style={{
-                            background: '#0D9488',
-                            color: '#FFFFFF',
-                            border: 'none',
-                            borderRadius: '10px',
-                            padding: '2px 8px',
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                            marginLeft: '4px'
-                          }}
-                        >
-                          Assign to Me
-                        </button>
-                      </>
-                    )}
-                  </div>
-                ) : (
-                  <div
-                    className="sp-coach-pill"
-                    style={{
+                  {currentUser?.role === 'coach' ? (
+                    <div style={{
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: '6px',
                       fontSize: '12px',
-                      color: '#0F766E',
-                      background: '#CCFBF1',
-                      border: '1px solid #99F6E4',
+                      color: isAssignedToCurrentCoach ? '#0D9488' : '#475569',
+                      background: isAssignedToCurrentCoach ? '#F0FDFA' : '#F1F5F9',
+                      border: isAssignedToCurrentCoach ? '1.5px solid #99F6E4' : '1px solid #E2E8F0',
                       padding: '4px 12px',
                       borderRadius: '20px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      transition: 'all 0.15s ease',
-                      flexWrap: 'wrap',
-                      justifyContent: 'center'
-                    }}
-                    onClick={() => {
-                      handleOpenCoachModal(assignedCoaches[0]?.name || assignedCoachName, assignedCoaches[0]?.id || assignedCoachId);
-                    }}
-                    title="Click to view coach profile & submit a review"
-                  >
-                    <span style={{ whiteSpace: 'nowrap' }}>🏄‍♂️ Coach:</span>
-                    <span style={{ color: '#0F172A', fontWeight: 800, textDecoration: 'underline', whiteSpace: 'nowrap' }}>
-                      {assignedCoaches[0]?.name || assignedCoachName}
-                    </span>
-                    {(assignedCoaches.length > 0 || (assignedCoachName && assignedCoachName !== 'Not Assigned Yet')) && (
-                      <span style={{ fontSize: '11px', color: '#0D9488', fontWeight: 800, whiteSpace: 'nowrap' }}>★ Review</span>
-                    )}
-                  </div>
-                )}
-                {isStudentSelf && (
-                  <button
-                    type="button"
-                    className="sp-password-btn"
-                    onClick={() => {
-                      setPassError('');
-                      setPassSuccess('');
-                      setShowPasswordModal(true);
-                    }}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      fontSize: '12px',
-                      color: student.has_password ? '#475569' : '#B45309',
-                      background: student.has_password ? '#F1F5F9' : '#FEF3C7',
-                      border: student.has_password ? '1px solid #CBD5E1' : '1.5px solid #F59E0B',
-                      padding: '4px 12px',
-                      borderRadius: '20px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      boxShadow: student.has_password ? 'none' : '0 2px 8px rgba(245, 158, 11, 0.25)'
-                    }}
-                    title={student.has_password ? 'Change Password' : 'Action Required: Set Your Permanent Password'}
-                  >
-                    <span>{student.has_password ? '🔑' : '🔐'}</span>
-                    <span>{student.has_password ? 'Change Password' : 'Set Permanent Password'}</span>
-                  </button>
-                )}
+                      fontWeight: 600
+                    }}>
+                      <span>🏄‍♂️</span>
+                      {isAssignedToCurrentCoach ? (
+                        <span style={{ color: '#0F766E', fontWeight: 700 }}>Your Student</span>
+                      ) : (
+                        <>
+                          <span>Assigned Coach:</span>
+                          <span style={{ color: '#0F172A', fontWeight: 700 }}>
+                            {(assignedCoachName && assignedCoachName !== 'Not Assigned Yet') ? assignedCoachName : 'Unassigned'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleAssignToMe}
+                            style={{
+                              background: '#0D9488',
+                              color: '#FFFFFF',
+                              border: 'none',
+                              borderRadius: '10px',
+                              padding: '2px 8px',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              marginLeft: '4px'
+                            }}
+                          >
+                            Assign to Me
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      className="sp-coach-pill"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        fontSize: '12px',
+                        color: '#0F766E',
+                        background: '#CCFBF1',
+                        border: '1px solid #99F6E4',
+                        padding: '4px 12px',
+                        borderRadius: '20px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        transition: 'all 0.15s ease',
+                        flexWrap: 'wrap',
+                        justifyContent: 'center'
+                      }}
+                      onClick={() => {
+                        handleOpenCoachModal(assignedCoaches[0]?.name || assignedCoachName, assignedCoaches[0]?.id || assignedCoachId);
+                      }}
+                      title="Click to view coach profile & submit a review"
+                    >
+                      <span style={{ whiteSpace: 'nowrap' }}>🏄‍♂️ Coach:</span>
+                      <span style={{ color: '#0F172A', fontWeight: 800, textDecoration: 'underline', whiteSpace: 'nowrap' }}>
+                        {assignedCoaches[0]?.name || assignedCoachName}
+                      </span>
+                      {(assignedCoaches.length > 0 || (assignedCoachName && assignedCoachName !== 'Not Assigned Yet')) && (
+                        <span style={{ fontSize: '11px', color: '#0D9488', fontWeight: 800, whiteSpace: 'nowrap' }}>★ Review</span>
+                      )}
+                    </div>
+                  )}
+                  {isStudentSelf && (
+                    <button
+                      type="button"
+                      className="sp-password-btn"
+                      onClick={() => {
+                        setPassError('');
+                        setPassSuccess('');
+                        setShowPasswordModal(true);
+                      }}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        fontSize: '12px',
+                        color: student.has_password ? '#475569' : '#B45309',
+                        background: student.has_password ? '#F1F5F9' : '#FEF3C7',
+                        border: student.has_password ? '1px solid #CBD5E1' : '1.5px solid #F59E0B',
+                        padding: '4px 12px',
+                        borderRadius: '20px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        boxShadow: student.has_password ? 'none' : '0 2px 8px rgba(245, 158, 11, 0.25)'
+                      }}
+                      title={student.has_password ? 'Change Password' : 'Action Required: Set Your Permanent Password'}
+                    >
+                      <span>{student.has_password ? '🔑' : '🔐'}</span>
+                      <span>{student.has_password ? 'Change Password' : 'Set Permanent Password'}</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -2876,7 +2871,7 @@ const StudentProfile = () => {
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                   {completedSessions.slice(0, 5).map((session, sIdx) => {
-                    const coachName = session.instructor || student.instructor || 'Surf Coach';
+                    const coachName = dedupeCoachNames(session.instructor || student.instructor) || 'Surf Coach';
                     const coachId = session.instructor_id || student.instructor_id || null;
                     const sessionTitle = session.title || session.group_name || session.location || 'Surf Training Session';
                     const remarksData = getCoachRemarksData(session);
