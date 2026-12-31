@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import Sidebar from '../components/Sidebar';
 import { formatBookingDateIST, formatBookingTimeIST, parseBookingAdvanceInfo } from '../utils/bookingFormat';
+import { getCurrencySymbol, convertFromInr, useInrRates } from '../utils/currencies';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -28,6 +29,47 @@ export default function BookingsPage() {
   const navigate = useNavigate();
 
   const [schoolName, setSchoolName] = useState(() => getActiveSchoolName());
+  const [workspaceCurrency, setWorkspaceCurrency] = useState(() => {
+    try {
+      return localStorage.getItem(`athnex_workspace_currency_${getActiveSchoolName()}`) || 'INR';
+    } catch {
+      return 'INR';
+    }
+  });
+  const fxRates = useInrRates();
+  const sym = getCurrencySymbol(workspaceCurrency);
+  const toCurr = (inrAmt) => convertFromInr(Number(inrAmt || 0), workspaceCurrency, fxRates);
+
+  useEffect(() => {
+    if (!schoolName) return;
+    try {
+      const savedCurr = localStorage.getItem(`athnex_workspace_currency_${schoolName}`);
+      if (savedCurr) setWorkspaceCurrency(savedCurr);
+    } catch {}
+    let sid = null;
+    try {
+      const activeSch = JSON.parse(sessionStorage.getItem('activeSchool') || 'null');
+      sid = activeSch?.id || null;
+      if (!sid) {
+        const u = JSON.parse(sessionStorage.getItem('user') || localStorage.getItem('user') || 'null');
+        sid = u?.school_id || null;
+      }
+    } catch {}
+    const qp = new URLSearchParams();
+    if (sid) qp.set('school_id', String(sid));
+    if (schoolName) qp.set('school_name', schoolName);
+    fetch(`${API}/api/school/payment-config?${qp.toString()}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.currency) {
+          setWorkspaceCurrency(data.currency);
+          try {
+            localStorage.setItem(`athnex_workspace_currency_${schoolName}`, data.currency);
+          } catch {}
+        }
+      })
+      .catch(() => {});
+  }, [schoolName]);
   const [schoolSlots, setSchoolSlots] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -224,14 +266,16 @@ export default function BookingsPage() {
     showToast(actionLabel);
   };
 
-  const handleAdminReschedule = (e) => {
+  const handleAdminReschedule = async (e) => {
     e.preventDefault();
     if (!activeBooking) return;
     const targetItem = bookingItems.find((i) => i.id === selectedItemId) || bookingItems[0];
     if (!targetItem) return;
 
-    const formattedNewDate = rescheduleDate
-      ? new Date(`${rescheduleDate}T00:00:00`).toLocaleDateString('en-GB', {
+    const newDateVal = rescheduleDate || activeBooking.date;
+    const newTimeVal = rescheduleTime || activeBooking.timeSlot;
+    const formattedNewDate = newDateVal
+      ? new Date(`${newDateVal}T00:00:00`).toLocaleDateString('en-GB', {
           weekday: 'long',
           day: 'numeric',
           month: 'long',
@@ -241,7 +285,23 @@ export default function BookingsPage() {
 
     const nowLabel = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
     const todayLabel = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-    const logText = `${todayLabel} · ${nowLabel}  Rescheduled ${targetItem.name} to ${formattedNewDate}${rescheduleTime ? ` (${rescheduleTime})` : ''}`;
+    const logText = `${todayLabel} · ${nowLabel}  Rescheduled ${targetItem.name} to ${formattedNewDate}${newTimeVal ? ` (${newTimeVal})` : ''}`;
+
+    try {
+      const res = await fetch(`${API}/api/school/bookings/${encodeURIComponent(activeBooking.ref)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          date: newDateVal,
+          time: newTimeVal,
+          activity_note: logText,
+        }),
+      });
+      if (!res.ok) throw new Error('Reschedule failed');
+    } catch {
+      showToast('Could not save reschedule to server. Please try again.');
+      return;
+    }
 
     const nextList = bookings.map((b) => {
       if (b.ref !== activeBooking.ref) return b;
@@ -249,15 +309,15 @@ export default function BookingsPage() {
       if (targetItem.id === 'primary') {
         return {
           ...b,
-          date: rescheduleDate || b.date,
+          date: newDateVal,
           dateLabel: formattedNewDate,
-          timeSlot: rescheduleTime || b.timeSlot,
+          timeSlot: newTimeVal,
           activity: [logText, ...prevActivity],
         };
       }
       const nextExtras = (b.extras || []).map((ex, idx) =>
         idx === targetItem.extraIndex
-          ? { ...ex, date: rescheduleDate || ex.date, dateLabel: formattedNewDate, timeLabel: rescheduleTime || ex.timeLabel }
+          ? { ...ex, date: newDateVal, dateLabel: formattedNewDate, timeLabel: newTimeVal }
           : ex
       );
       return { ...b, extras: nextExtras, activity: [logText, ...prevActivity] };
@@ -275,7 +335,7 @@ export default function BookingsPage() {
 
     const nowLabel = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
     const todayLabel = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-    const logText = `${todayLabel} · ${nowLabel}  Cancelled & refunded ${targetItem.name} (₹${targetItem.price.toFixed(2)})`;
+    const logText = `${todayLabel} · ${nowLabel}  Cancelled & refunded ${targetItem.name} (${sym}${toCurr(targetItem.price).toFixed(2)})`;
 
     const nextList = bookings.map((b) => {
       if (b.ref !== activeBooking.ref) return b;
@@ -406,7 +466,7 @@ export default function BookingsPage() {
             const createdShort = formatBookingDateIST(activeBooking.createdAt, false) || 'Today';
 
             const defaultActivity = [
-              `${createdShort} · ${createdTime}  Payment of ₹${totalPaid.toFixed(2)} succeeded`,
+              `${createdShort} · ${createdTime}  Payment of ${sym}${toCurr(totalPaid).toFixed(2)} succeeded`,
               `${createdShort} · ${createdTime}  ${activeBooking.serviceName} confirmed`,
               `${createdShort} · ${createdTime}  Confirmation sent to ${activeBooking.guestName}`,
             ];
@@ -436,7 +496,7 @@ export default function BookingsPage() {
                       {(activeBooking.firstName || activeBooking.guestName || 'Guest').split(' ')[0]}&apos;s ocean day.
                     </h1>
                     <div style={{ fontSize: '13.5px', fontWeight: 600, color: '#0F766E' }}>
-                      {activeBooking.ref} · {refundedAmount >= totalPaid ? 'Cancelled' : 'Confirmed'} · Paid ₹{totalPaid.toFixed(2)} · Booked {createdDate}
+                      {activeBooking.ref} · {refundedAmount >= totalPaid ? 'Cancelled' : 'Confirmed'} · Paid {sym}{toCurr(totalPaid).toFixed(2)} · Booked {createdDate}
                     </div>
                   </div>
 
@@ -492,7 +552,7 @@ export default function BookingsPage() {
                             >
                               <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                                 <div style={{ fontSize: '15.5px', fontWeight: 800, color: item.cancelled ? '#94A3B8' : '#0F172A', textDecoration: item.cancelled ? 'line-through' : 'none' }}>
-                                  {item.type} · {item.name} · ₹{item.price.toFixed(2)}
+                                  {item.type} · {item.name} · {sym}{toCurr(item.price).toFixed(2)}
                                 </div>
                                 <div style={{ fontSize: '13px', color: '#64748B' }}>
                                   {item.timeLabel} · {item.details}
@@ -536,9 +596,38 @@ export default function BookingsPage() {
                     <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '24px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
                       <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>Activity</h2>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '13px', color: '#475569', lineHeight: 1.55 }}>
-                        {activityLog.map((line, i) => (
-                          <div key={i} style={{ fontFamily: 'inherit' }}>{line}</div>
-                        ))}
+                        {(() => {
+                          const rawCreated = activeBooking.createdAt ? new Date(String(activeBooking.createdAt).endsWith('Z') || /[+-]\d{2}:?\d{2}$/.test(String(activeBooking.createdAt)) ? activeBooking.createdAt : `${activeBooking.createdAt}Z`).getTime() : 0;
+                          const createdMinuteTs = Number.isNaN(rawCreated) ? 0 : Math.floor(rawCreated / 60000) * 60000;
+                          const rawBackend = Array.isArray(activeBooking.activity) ? activeBooking.activity : [];
+                          const entries = [
+                            ...rawBackend.map((line, i) => {
+                              const txt = typeof line === 'string' ? line : (line?.text || String(line || ''));
+                              const m = txt.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(?::(\d{2}))?\s+([\s\S]*)$/);
+                              if (!m) {
+                                return { ts: createdMinuteTs, idx: i, text: txt };
+                              }
+                              const isoUtc = `${m[1]}T${m[2]}:${m[3] || '00'}Z`;
+                              const parsedTs = Date.parse(isoUtc);
+                              const dStr = formatBookingDateIST(isoUtc, false);
+                              const tStr = formatBookingTimeIST(isoUtc);
+                              return {
+                                ts: Number.isNaN(parsedTs) ? createdMinuteTs : Math.floor(parsedTs / 60000) * 60000,
+                                idx: i,
+                                text: dStr && tStr ? `${dStr} · ${tStr}  ${m[4]}` : txt,
+                              };
+                            }),
+                            ...defaultActivity.map((txt, j) => ({
+                              ts: createdMinuteTs,
+                              idx: rawBackend.length + j,
+                              text: txt,
+                            })),
+                          ];
+                          entries.sort((a, b) => (a.ts - b.ts) || (a.idx - b.idx));
+                          return entries.map((entry, i) => (
+                            <div key={i} style={{ fontFamily: 'inherit' }}>{entry.text}</div>
+                          ));
+                        })()}
                       </div>
                     </section>
                   </div>
@@ -552,25 +641,25 @@ export default function BookingsPage() {
                       </h2>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', color: '#E2E8F0' }}>
                         <span>Customer paid</span>
-                        <strong>₹{totalPaid.toFixed(2)}</strong>
+                        <strong>{sym}{toCurr(totalPaid).toFixed(2)}</strong>
                       </div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', color: '#E2E8F0' }}>
                         <span>Refunded</span>
-                        <strong>₹{refundedAmount.toFixed(2)}</strong>
+                        <strong>{sym}{toCurr(refundedAmount).toFixed(2)}</strong>
                       </div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', color: '#E2E8F0' }}>
                         <span>Processing fees</span>
-                        <strong>₹{processingFee.toFixed(2)}</strong>
+                        <strong>{sym}{toCurr(processingFee).toFixed(2)}</strong>
                       </div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '15px', color: '#FFFFFF', paddingTop: '4px', borderTop: '1px solid rgba(255,255,255,0.14)' }}>
                         <strong>Net income</strong>
-                        <strong>₹{netIncome.toFixed(2)}</strong>
+                        <strong>{sym}{toCurr(netIncome).toFixed(2)}</strong>
                       </div>
                       <div style={{ fontSize: '12px', color: '#CBD5E1', lineHeight: 1.5, paddingTop: '4px' }}>
                         <div style={{ marginBottom: '4px' }}>
                           {advInfo.balanceDue > 0 ? (
                             <span style={{ display: 'inline-block', padding: '2px 8px', borderRadius: '999px', background: '#FEF3C7', color: '#92400E', fontSize: '11px', fontWeight: 800 }}>
-                              Advance Paid · Balance Due ₹{advInfo.balanceDue.toFixed(2)}
+                              Advance Paid · Balance Due {sym}{toCurr(advInfo.balanceDue).toFixed(2)}
                             </span>
                           ) : (
                             <span style={{ display: 'inline-block', padding: '2px 8px', borderRadius: '999px', background: '#ECFDF5', color: '#047857', fontSize: '11px', fontWeight: 800 }}>
@@ -682,7 +771,7 @@ export default function BookingsPage() {
                             style={{ padding: '9px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF' }}
                           >
                             {bookingItems.filter((i) => !i.cancelled).map((it) => (
-                              <option key={it.id} value={it.id}>{it.type} · {it.name} (₹{it.price.toFixed(2)})</option>
+                              <option key={it.id} value={it.id}>{it.type} · {it.name} ({sym}{toCurr(it.price).toFixed(2)})</option>
                             ))}
                           </select>
                           <button
@@ -758,7 +847,7 @@ export default function BookingsPage() {
               {[
                 { label: 'Total Bookings', value: bookings.length, icon: '📋', bg: '#F0FDFA', color: '#0F766E', border: '#99F6E4' },
                 { label: 'Confirmed', value: confirmedCount, icon: '✅', bg: '#ECFDF5', color: '#059669', border: '#A7F3D0' },
-                { label: 'Paid Revenue', value: `₹${totalPaidSum.toLocaleString('en-IN')}`, icon: '💰', bg: '#F0F9FF', color: '#0284C7', border: '#BAE6FD' },
+                { label: 'Paid Revenue', value: `${sym}${toCurr(totalPaidSum).toLocaleString('en-IN', { minimumFractionDigits: workspaceCurrency === 'INR' ? 0 : 2, maximumFractionDigits: 2 })}`, icon: '💰', bg: '#F0F9FF', color: '#0284C7', border: '#BAE6FD' },
                 { label: 'Checked In', value: checkedInCount, icon: '🏄', bg: '#FAF5FF', color: '#7C3AED', border: '#DDD6FE' },
               ].map((kpi) => (
                 <div key={kpi.label} style={{ background: '#FFFFFF', border: '1.5px solid #E2E8F0', borderRadius: '16px', padding: '18px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)' }}>
@@ -877,23 +966,23 @@ export default function BookingsPage() {
                               </div>
                             </td>
                             <td style={{ padding: '15px 20px' }}>
-                              <div style={{ fontWeight: 700, color: '#0F172A' }}>{b.serviceName}</div>
+                              <div style={{ fontWeight: 700, color: '#0F172A' }}>{String(b.serviceName || '').replace(/(\d{4})-(\d{2})-(\d{2})/g, '$3-$2-$1')}</div>
                               <div style={{ fontSize: '12px', color: '#64748B' }}>
                                 {b.serviceType || 'Session'} · {b.quantity} {Number(b.quantity) === 1 ? 'person' : 'people'}
                                 {Array.isArray(b.extras) && b.extras.length > 0 ? ` + ${b.extras.length} extra(s)` : ''}
                               </div>
                             </td>
                             <td style={{ padding: '15px 20px', color: '#475569' }}>
-                              <div style={{ fontWeight: 600, color: '#0F172A' }}>{b.dateLabel || b.date}</div>
+                              <div style={{ fontWeight: 600, color: '#0F172A', whiteSpace: 'nowrap' }}>{String(b.dateLabel || b.date || '').replace(/(\d{4})-(\d{2})-(\d{2})/g, '$3-$2-$1')}</div>
                               <div style={{ fontSize: '12px', color: '#64748B' }}>{b.timeSlot || 'Scheduled'}</div>
                             </td>
                             <td style={{ padding: '15px 20px', fontWeight: 800, fontSize: '14.5px', color: '#0F172A' }}>
-                              <div>₹{Number(b.total || 0).toFixed(2)}</div>
+                              <div>{sym}{toCurr(b.total).toFixed(2)}</div>
                               {(() => {
                                 const adv = parseBookingAdvanceInfo(b.notes);
                                 return adv.balanceDue > 0 ? (
                                   <div style={{ fontSize: '11px', fontWeight: 700, color: '#B45309', marginTop: '2px' }}>
-                                    Advance · Due ₹{adv.balanceDue.toFixed(2)}
+                                    Advance · Due {sym}{toCurr(adv.balanceDue).toFixed(2)}
                                   </div>
                                 ) : (
                                   <div style={{ fontSize: '11px', fontWeight: 700, color: '#059669', marginTop: '2px' }}>
@@ -904,6 +993,9 @@ export default function BookingsPage() {
                             </td>
                             <td style={{ padding: '15px 20px' }}>
                               <span style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                whiteSpace: 'nowrap',
                                 padding: '5px 11px',
                                 borderRadius: '999px',
                                 fontSize: '11.5px',
@@ -921,7 +1013,7 @@ export default function BookingsPage() {
                                   e.stopPropagation();
                                   navigate(`/bookings/${b.ref}`);
                                 }}
-                                style={{ padding: '8px 14px', borderRadius: '9px', border: '1.5px solid #CBD5E1', background: '#FFFFFF', color: '#0F172A', fontSize: '12.5px', fontWeight: 700, cursor: 'pointer' }}
+                                style={{ padding: '8px 14px', borderRadius: '9px', border: '1.5px solid #CBD5E1', background: '#FFFFFF', color: '#0F172A', fontSize: '12.5px', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
                               >
                                 View details →
                               </button>

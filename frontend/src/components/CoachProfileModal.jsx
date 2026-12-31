@@ -294,7 +294,9 @@ export default function CoachProfileModal({ isOpen, onClose, coachId, coachName,
                     <span style={{ color: '#FDE047' }}>★</span> {avgRating} ({reviews.length} {reviews.length === 1 ? 'review' : 'reviews'})
                   </span>
                   {coach?.experience && (
-                    <span style={{ opacity: 0.85 }}>• {coach.experience} Exp</span>
+                    <span style={{ opacity: 0.85 }}>
+                      • {/[a-z]/i.test(String(coach.experience)) ? coach.experience : `${coach.experience} yrs`} Exp
+                    </span>
                   )}
                 </div>
               </div>

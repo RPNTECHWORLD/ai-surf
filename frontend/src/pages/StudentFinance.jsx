@@ -48,7 +48,8 @@ const parseAdvanceInfo = (notes) => {
     balanceDue: Number.isNaN(balanceDue) ? 0 : balanceDue,
     totalAmount: Number.isNaN(totalAmount) ? 0 : totalAmount,
     advancePaid: Number.isNaN(advancePaid) ? 0 : advancePaid,
-    isBalanceUpiPending: /Balance UPI Pending/i.test(txt),
+    isBalanceUpiPending: /Balance (UPI|Cash) Pending/i.test(txt),
+    isBalanceCashPending: /Balance Cash Pending/i.test(txt),
   };
 };
 
@@ -78,6 +79,45 @@ const loadInstamojoScript = () =>
     document.body.appendChild(script);
   });
 
+const parseCutoffHours = (cutoffText) => {
+  const s = String(cutoffText || '').toLowerCase();
+  const m = s.match(/(\d+(?:\.\d+)?)\s*(min|minute|minutes|hr|hrs|hour|hours|day|days)/);
+  if (!m) return 2;
+  const val = parseFloat(m[1]);
+  if (Number.isNaN(val) || val < 0) return 2;
+  if (m[2].startsWith('min')) return val / 60;
+  if (m[2].startsWith('day')) return val * 24;
+  return val;
+};
+
+const getBookingStartTimestamp = (dateRaw, timeRaw) => {
+  const dStr = String(dateRaw || '').trim();
+  let y, mo, d;
+  const isoMatch = dStr.match(/(\d{4})-(\d{2})-(\d{2})/);
+  const dmyMatch = dStr.match(/(\d{2})-(\d{2})-(\d{4})/);
+  if (isoMatch) {
+    y = Number(isoMatch[1]); mo = Number(isoMatch[2]); d = Number(isoMatch[3]);
+  } else if (dmyMatch) {
+    d = Number(dmyMatch[1]); mo = Number(dmyMatch[2]); y = Number(dmyMatch[3]);
+  } else {
+    return null;
+  }
+
+  let hours = 6;
+  let minutes = 30;
+  const tStr = String(timeRaw || '').trim();
+  const tMatch = tStr.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+  if (tMatch) {
+    hours = Number(tMatch[1]);
+    minutes = Number(tMatch[2]);
+    const med = tMatch[3] ? tMatch[3].toUpperCase() : '';
+    if (med === 'PM' && hours < 12) hours += 12;
+    if (med === 'AM' && hours === 12) hours = 0;
+  }
+  const dt = new Date(y, mo - 1, d, hours, minutes, 0, 0);
+  return Number.isNaN(dt.getTime()) ? null : dt.getTime();
+};
+
 const statusBadgeStyle = (status) => {
   const s = (status || '').toLowerCase();
   if (s === 'confirmed' || s === 'paid') {
@@ -102,6 +142,44 @@ const formatLabel = (val) => {
   return String(val).replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 };
 
+const downloadBookingReceipt = (b, advInfo, currentUser) => {
+  const ref = b.ref || b.booking_ref || 'BOOKING';
+  const peopleCount = b.people || 1;
+  const studentName = b.guestName || b.guest_name || currentUser?.name || currentUser?.full_name || 'Student';
+  const studentEmail = b.guestEmail || b.guest_email || currentUser?.email || '';
+  const balanceDue = advInfo?.balanceDue > 0 ? advInfo.balanceDue : 0;
+
+  const receiptText = [
+    `ATHNEXLIVE BOOKING RECEIPT`,
+    `==========================`,
+    `Booking Reference: ${ref}`,
+    `Academy: ${b.school_name || 'Surf School'}`,
+    `Date: ${b.date || b.date_str || 'Not set'}`,
+    `Time Slot: ${b.time || b.time_str || 'Flexible'}`,
+    `Student: ${studentName}${studentEmail ? ` (${studentEmail})` : ''}`,
+    `Service: ${b.serviceType || b.service_type || 'Session'} - ${b.serviceName || b.service_name || 'Surf Booking'} (${peopleCount}x)`,
+    `Payment Method: ${formatLabel(b.paymentMethod)}`,
+    b.upi_utr ? `UTR / Ref: ${b.upi_utr}` : null,
+    `Payment Status: ${formatLabel(b.payment_status)}`,
+    `Booking Status: ${formatLabel(b.status)}`,
+    `Amount Paid: ${formatCurrency(b.amount, b.currency)}`,
+    `Balance Due: ${formatCurrency(balanceDue, b.currency)}`,
+    b.notes ? `Details: ${b.notes}` : null,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const blob = new Blob([receiptText], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `Receipt-${ref}.txt`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+};
+
 export default function StudentFinance() {
   const [user, setUser] = useState(getStoredUser);
   const [studentId, setStudentId] = useState(user?.student_id || null);
@@ -119,11 +197,30 @@ export default function StudentFinance() {
   const [cancelReason, setCancelReason] = useState('');
   const [submittingRef, setSubmittingRef] = useState('');
   const [balancePayConfig, setBalancePayConfig] = useState(null);
+  const [balancePayMethod, setBalancePayMethod] = useState('upi'); // 'upi' | 'cash'
   const [balanceUpiUtr, setBalanceUpiUtr] = useState('');
 
   const showToast = (msg, type = 'success') => {
     setToast({ msg, type });
     setTimeout(() => setToast(null), 3800);
+  };
+
+  const handleDownloadReceipt = (booking) => {
+    const rRef = booking.ref || booking.booking_ref || 'RECEIPT';
+    const rGuest = booking.guestName || booking.guest_name || booking.student_name || user?.name || user?.full_name || 'Guest';
+    const rCurrency = (booking.currency || 'INR').toUpperCase();
+    const totalPaid = Number(booking.amount ?? booking.total ?? 0);
+    const refundedAmount = Number(booking.refundAmount ?? booking.refund_amount ?? 0);
+    const processingFee = Number((totalPaid * 0.03).toFixed(2));
+    const netIncome = Math.max(0, totalPaid - refundedAmount - processingFee);
+    const receiptText = `RECEIPT ${rRef}\nGuest: ${rGuest}\nTotal Paid: ${rCurrency} ${totalPaid.toFixed(2)}\nRefunded: ${rCurrency} ${refundedAmount.toFixed(2)}\nNet Income: ${rCurrency} ${netIncome.toFixed(2)}`;
+    const blob = new Blob([receiptText], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Payment-${rRef}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const loadBookings = useCallback(async () => {
@@ -313,19 +410,15 @@ export default function StudentFinance() {
       const cfgRes = await fetch(`${API}/api/public/payment-config?${cfgParams.toString()}`);
       const cfg = cfgRes.ok ? await cfgRes.json() : null;
 
-      if (!cfg || !cfg.configured || cfg.mode === 'none' || cfg.mode === 'cash') {
-        showToast(
-          (cfg?.cash_enabled || cfg?.mode === 'cash')
-            ? 'Please pay the remaining balance in cash at the school desk.'
-            : 'School payment gateway is not configured yet. Please pay at the school desk.',
-          (cfg?.cash_enabled || cfg?.mode === 'cash') ? 'success' : 'error'
-        );
+      if (!cfg || !cfg.configured || cfg.mode === 'none') {
+        showToast('School payment gateway is not configured yet. Please pay at the school desk.', 'error');
         setSubmittingRef('');
         return;
       }
 
-      if (cfg.mode === 'upi_manual') {
+      if (cfg.mode === 'upi_manual' || cfg.mode === 'cash') {
         setBalancePayConfig(cfg);
+        setBalancePayMethod(cfg.mode === 'upi_manual' ? 'upi' : 'cash');
         setBalanceUpiUtr('');
         setActivePanel({ ref, mode: 'pay_balance' });
         setSubmittingRef('');
@@ -471,6 +564,34 @@ export default function StudentFinance() {
     }
   };
 
+  const handleSubmitBalanceCash = async (e, b, balanceDue) => {
+    e.preventDefault();
+    const ref = b.ref || b.booking_ref;
+    setSubmittingRef(ref);
+    try {
+      const res = await fetch(`${API}/api/public/bookings/${encodeURIComponent(ref)}/pay-balance`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          payment_method: 'cash',
+          amount: balanceDue,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.detail || 'Could not submit Cash at school request.');
+      if (data?.booking) {
+        setBookings((prev) => prev.map((item) => ((item.ref || item.booking_ref) === ref ? data.booking : item)));
+      }
+      setActivePanel(null);
+      setBalanceUpiUtr('');
+      showToast('Cash at school balance request submitted! Awaiting school approval.');
+    } catch (err) {
+      showToast(err.message || 'Failed to submit Cash at school request.', 'error');
+    } finally {
+      setSubmittingRef('');
+    }
+  };
+
   const handleSubmitBalanceUpi = async (e, b, balanceDue) => {
     e.preventDefault();
     const ref = b.ref || b.booking_ref;
@@ -600,19 +721,52 @@ export default function StudentFinance() {
             <div style={{ fontSize: '12px', color: '#64748B', marginTop: '2px' }}>Confirmed &amp; paid bookings</div>
           </div>
 
-          <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '14px', padding: '18px 20px' }}>
+          <div
+            onClick={() => setFilterTab('paid')}
+            style={{
+              background: '#FFFFFF',
+              border: filterTab === 'paid' ? '1.5px solid #0F766E' : '1px solid #E2E8F0',
+              borderRadius: '14px',
+              padding: '18px 20px',
+              cursor: 'pointer',
+              transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
+              boxShadow: filterTab === 'paid' ? '0 0 0 3px rgba(15, 118, 110, 0.1)' : 'none',
+            }}
+          >
             <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Active Bookings</div>
             <div style={{ fontSize: '26px', fontWeight: 800, color: '#0F172A', marginTop: '6px' }}>{summary.activeCount}</div>
             <div style={{ fontSize: '12px', color: '#64748B', marginTop: '2px' }}>Upcoming confirmed sessions</div>
           </div>
 
-          <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '14px', padding: '18px 20px' }}>
+          <div
+            onClick={() => setFilterTab('pending')}
+            style={{
+              background: '#FFFFFF',
+              border: filterTab === 'pending' ? '1.5px solid #B45309' : '1px solid #E2E8F0',
+              borderRadius: '14px',
+              padding: '18px 20px',
+              cursor: 'pointer',
+              transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
+              boxShadow: filterTab === 'pending' ? '0 0 0 3px rgba(180, 83, 9, 0.1)' : 'none',
+            }}
+          >
             <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Pending Verification</div>
             <div style={{ fontSize: '26px', fontWeight: 800, color: '#B45309', marginTop: '6px' }}>{summary.pendingCount}</div>
             <div style={{ fontSize: '12px', color: '#64748B', marginTop: '2px' }}>{formatCurrency(summary.pendingAmount)} awaiting approval</div>
           </div>
 
-          <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '14px', padding: '18px 20px' }}>
+          <div
+            onClick={() => setFilterTab('cancelled')}
+            style={{
+              background: '#FFFFFF',
+              border: filterTab === 'cancelled' ? '1.5px solid #B91C1C' : '1px solid #E2E8F0',
+              borderRadius: '14px',
+              padding: '18px 20px',
+              cursor: 'pointer',
+              transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
+              boxShadow: filterTab === 'cancelled' ? '0 0 0 3px rgba(185, 28, 28, 0.1)' : 'none',
+            }}
+          >
             <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Cancelled / Refunds</div>
             <div style={{ fontSize: '26px', fontWeight: 800, color: '#B91C1C', marginTop: '6px' }}>{summary.cancelledCount}</div>
             <div style={{ fontSize: '12px', color: '#64748B', marginTop: '2px' }}>Eligible refunds: {formatCurrency(summary.totalRefund)}</div>
@@ -679,6 +833,30 @@ export default function StudentFinance() {
               const isPayingBalance = activePanel?.ref === ref && activePanel?.mode === 'pay_balance';
               const advInfo = parseAdvanceInfo(b.notes);
               const hasBalanceDue = !isCancelled && advInfo.balanceDue > 0;
+              const matchedSchool = schools.find(
+                (sc) => (b.school_id && String(sc.id) === String(b.school_id)) ||
+                  (b.school_name && String(sc.name || '').trim().toLowerCase() === String(b.school_name).trim().toLowerCase())
+              );
+              const svcList = Array.isArray(matchedSchool?.services)
+                ? matchedSchool.services
+                : (() => {
+                    try {
+                      const raw = matchedSchool?.services_json || matchedSchool?.booking_services_json;
+                      const parsed = raw ? JSON.parse(raw) : [];
+                      return Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.services) ? parsed.services : []);
+                    } catch {
+                      return [];
+                    }
+                  })();
+              const bSvcName = String(b.serviceName || b.service_name || '').toLowerCase();
+              const matchedSvc = svcList.find((sv) => {
+                const svName = String(sv?.name || sv?.title || '').trim().toLowerCase();
+                return svName && bSvcName.includes(svName);
+              });
+              const cutoffLabel = matchedSvc?.bookingCutoff || matchedSvc?.booking_cutoff || '2 hours before start';
+              const cutoffHours = parseCutoffHours(cutoffLabel);
+              const sessionStartTs = getBookingStartTimestamp(b.date || b.date_str, b.time || b.time_str);
+              const isPastCutoff = !isCancelled && sessionStartTs !== null && Date.now() >= sessionStartTs - cutoffHours * 3600000;
 
               return (
                 <div
@@ -704,9 +882,14 @@ export default function StudentFinance() {
                         <span style={{ fontSize: '11px', fontWeight: 700, padding: '3px 9px', borderRadius: '999px', background: bkBadge.bg, color: bkBadge.color, border: `1px solid ${bkBadge.border}` }}>
                           Status: {formatLabel(b.status)}
                         </span>
+                        {!isCancelled && advInfo.isBalanceUpiPending && (
+                          <span style={{ fontSize: '11px', fontWeight: 700, padding: '3px 9px', borderRadius: '999px', background: '#FFFBEB', color: '#B45309', border: '1px solid #FDE68A' }}>
+                            Balance: Pending Verification
+                          </span>
+                        )}
                       </div>
                       <h3 style={{ margin: '0 0 4px', fontSize: '18px', fontWeight: 800, color: '#0F172A' }}>
-                        {b.serviceType || b.service_type || 'Session'} · {b.serviceName || b.service_name || 'Surf Booking'}
+                        {b.serviceType || b.service_type || 'Session'} · {String(b.serviceName || b.service_name || 'Surf Booking').replace(/(\d{4})-(\d{2})-(\d{2})/g, '$3-$2-$1')}
                       </h3>
                       <div style={{ fontSize: '13px', color: '#64748B' }}>
                         {b.school_name || 'Surf School'} · {formatLabel(b.paymentMethod)}
@@ -740,7 +923,7 @@ export default function StudentFinance() {
                     <div style={{ display: 'flex', gap: '20px', flexWrap: 'wrap', fontSize: '13.5px' }}>
                       <div>
                         <span style={{ color: '#64748B', fontWeight: 600 }}>Date: </span>
-                        <strong style={{ color: '#0F172A' }}>{b.date || b.date_str || 'Not set'}</strong>
+                        <strong style={{ color: '#0F172A' }}>{String(b.date || b.date_str || 'Not set').replace(/(\d{4})-(\d{2})-(\d{2})/g, '$3-$2-$1')}</strong>
                       </div>
                       <div>
                         <span style={{ color: '#64748B', fontWeight: 600 }}>Time Slot: </span>
@@ -748,67 +931,101 @@ export default function StudentFinance() {
                       </div>
                     </div>
 
-                    {!isCancelled && (
-                      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                        {hasBalanceDue && (
+                    <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadReceipt(b)}
+                        style={{
+                          padding: '8px 14px',
+                          borderRadius: '8px',
+                          border: '1px solid #CBD5E1',
+                          background: '#FFFFFF',
+                          color: '#0F172A',
+                          fontSize: '12.5px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Download Receipt
+                      </button>
+                      {!isCancelled && (
+                        <>
+                          {hasBalanceDue && (
+                            <button
+                              type="button"
+                              disabled={submittingRef === ref}
+                              onClick={() => handlePayBalanceNow(b, advInfo.balanceDue)}
+                              style={{
+                                padding: '8px 16px',
+                                borderRadius: '8px',
+                                border: 'none',
+                                background: '#0F766E',
+                                color: '#FFFFFF',
+                                fontSize: '12.5px',
+                                fontWeight: 700,
+                                cursor: submittingRef === ref ? 'wait' : 'pointer',
+                                boxShadow: '0 2px 6px rgba(15, 118, 110, 0.25)',
+                              }}
+                            >
+                              {submittingRef === ref ? 'Processing...' : `Pay Now (${formatCurrency(advInfo.balanceDue, b.currency)})`}
+                            </button>
+                          )}
                           <button
                             type="button"
-                            disabled={submittingRef === ref}
-                            onClick={() => handlePayBalanceNow(b, advInfo.balanceDue)}
+                            disabled={isPastCutoff}
+                            title={isPastCutoff ? `Slot change closed (${cutoffLabel})` : 'Change date or time slot'}
+                            onClick={() => {
+                              if (isPastCutoff) return;
+                              openReschedulePanel(b);
+                            }}
                             style={{
-                              padding: '8px 16px',
+                              padding: '8px 14px',
                               borderRadius: '8px',
-                              border: 'none',
-                              background: '#0F766E',
-                              color: '#FFFFFF',
+                              border: isPastCutoff ? '1px solid #CBD5E1' : '1px solid #0F766E',
+                              background: isPastCutoff ? '#F1F5F9' : (isRescheduling ? '#0F766E' : '#FFFFFF'),
+                              color: isPastCutoff ? '#94A3B8' : (isRescheduling ? '#FFFFFF' : '#0F766E'),
                               fontSize: '12.5px',
                               fontWeight: 700,
-                              cursor: submittingRef === ref ? 'wait' : 'pointer',
-                              boxShadow: '0 2px 6px rgba(15, 118, 110, 0.25)',
+                              cursor: isPastCutoff ? 'not-allowed' : 'pointer',
                             }}
                           >
-                            {submittingRef === ref ? 'Processing...' : `Pay Now (${formatCurrency(advInfo.balanceDue, b.currency)})`}
+                            Change Date / Slot
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => openReschedulePanel(b)}
-                          style={{
-                            padding: '8px 14px',
-                            borderRadius: '8px',
-                            border: '1px solid #0F766E',
-                            background: isRescheduling ? '#0F766E' : '#FFFFFF',
-                            color: isRescheduling ? '#FFFFFF' : '#0F766E',
-                            fontSize: '12.5px',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          Change Date / Slot
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openCancelPanel(b)}
-                          style={{
-                            padding: '8px 14px',
-                            borderRadius: '8px',
-                            border: '1px solid #FECACA',
-                            background: isCancelling ? '#B91C1C' : '#FEF2F2',
-                            color: isCancelling ? '#FFFFFF' : '#B91C1C',
-                            fontSize: '12.5px',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          Cancel Booking
-                        </button>
-                      </div>
-                    )}
+                          <button
+                            type="button"
+                            onClick={() => openCancelPanel(b)}
+                            style={{
+                              padding: '8px 14px',
+                              borderRadius: '8px',
+                              border: '1px solid #FECACA',
+                              background: isCancelling ? '#B91C1C' : '#FEF2F2',
+                              color: isCancelling ? '#FFFFFF' : '#B91C1C',
+                              fontSize: '12.5px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Cancel Booking
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
 
                   {b.notes && (
                     <div style={{ marginTop: '10px', fontSize: '12.5px', color: '#475569' }}>
-                      <strong>Details:</strong> {b.notes}
+                      <strong>Details:</strong> {String(b.notes).replace(/(\d{4})-(\d{2})-(\d{2})/g, '$3-$2-$1')}
+                    </div>
+                  )}
+
+                  {!isCancelled && advInfo.isBalanceUpiPending && (
+                    <div style={{ marginTop: '10px', padding: '10px 14px', borderRadius: '8px', background: '#FFFBEB', border: '1px solid #FDE68A', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', fontSize: '13px', color: '#92400E', fontWeight: 700 }}>
+                      <span>
+                        Balance payment submitted via UPI — awaiting school verification.
+                      </span>
+                      <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#B45309', background: '#FEF3C7', border: '1px solid #FDE68A', padding: '3px 10px', borderRadius: '999px' }}>
+                        Pending Approval
+                      </span>
                     </div>
                   )}
 
@@ -830,7 +1047,11 @@ export default function StudentFinance() {
 
                   {isPayingBalance && balancePayConfig && (
                     <form
-                      onSubmit={(e) => handleSubmitBalanceUpi(e, b, advInfo.balanceDue)}
+                      onSubmit={(e) =>
+                        balancePayMethod === 'cash'
+                          ? handleSubmitBalanceCash(e, b, advInfo.balanceDue)
+                          : handleSubmitBalanceUpi(e, b, advInfo.balanceDue)
+                      }
                       style={{
                         marginTop: '14px',
                         padding: '16px',
@@ -842,41 +1063,64 @@ export default function StudentFinance() {
                         gap: '12px',
                       }}
                     >
-                      <div style={{ fontSize: '14px', fontWeight: 800, color: '#92400E' }}>
-                        Pay Remaining Balance via UPI ({formatCurrency(advInfo.balanceDue, b.currency)})
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
-                        {(balancePayConfig.upi_qr_url || balancePayConfig.upi_id) && (
-                          <img
-                            src={
-                              balancePayConfig.upi_qr_url ||
-                              `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(`upi://pay?pa=${balancePayConfig.upi_id}&pn=${b.school_name || 'Surf School'}&am=${advInfo.balanceDue.toFixed(2)}&cu=${b.currency || 'INR'}`)}`
-                            }
-                            alt="School UPI QR"
-                            style={{ width: '120px', height: '120px', borderRadius: '10px', border: '1px solid #FDE68A', background: '#FFFFFF', objectFit: 'contain' }}
-                          />
-                        )}
-                        <div style={{ flex: 1, minWidth: '200px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                          {balancePayConfig.upi_id && (
-                            <div style={{ fontSize: '13px', color: '#0F172A' }}>
-                              UPI ID: <strong style={{ color: '#0F766E' }}>{balancePayConfig.upi_id}</strong>
-                            </div>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                        <div style={{ fontSize: '14px', fontWeight: 800, color: '#92400E' }}>
+                          {balancePayMethod === 'cash'
+                            ? `Pay Remaining Balance in Cash at School (${formatCurrency(advInfo.balanceDue, b.currency)})`
+                            : `Pay Remaining Balance via UPI (${formatCurrency(advInfo.balanceDue, b.currency)})`}
+                        </div>
+                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                          {balancePayConfig.mode === 'upi_manual' && (
+                            <button
+                              type="button"
+                              onClick={() => setBalancePayMethod('upi')}
+                              style={{
+                                padding: '5px 12px',
+                                borderRadius: '999px',
+                                border: balancePayMethod === 'upi' ? '1.5px solid #0F766E' : '1px solid #CBD5E1',
+                                background: balancePayMethod === 'upi' ? '#ECFDF5' : '#FFFFFF',
+                                color: balancePayMethod === 'upi' ? '#0F766E' : '#475569',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              UPI QR
+                            </button>
                           )}
-                          <input
-                            type="text"
-                            value={balanceUpiUtr}
-                            onChange={(e) => setBalanceUpiUtr(e.target.value)}
-                            placeholder="Enter 12-digit UPI UTR / Reference ID"
-                            required
-                            style={{ padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '13px' }}
-                          />
+                          {(balancePayConfig.cash_enabled || balancePayConfig.mode === 'cash') && (
+                            <button
+                              type="button"
+                              onClick={() => setBalancePayMethod('cash')}
+                              style={{
+                                padding: '5px 12px',
+                                borderRadius: '999px',
+                                border: balancePayMethod === 'cash' ? '1.5px solid #0F766E' : '1px solid #CBD5E1',
+                                background: balancePayMethod === 'cash' ? '#ECFDF5' : '#FFFFFF',
+                                color: balancePayMethod === 'cash' ? '#0F766E' : '#475569',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              💵 Cash at School
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {balancePayMethod === 'cash' ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                          <div style={{ fontSize: '13px', color: '#475569', lineHeight: 1.5 }}>
+                            Please pay the remaining balance of <strong>{formatCurrency(advInfo.balanceDue, b.currency)}</strong> in cash at the school desk. Your request will be sent to the school for approval.
+                          </div>
                           <div style={{ display: 'flex', gap: '8px' }}>
                             <button
                               type="submit"
                               disabled={submittingRef === ref}
                               style={{ padding: '8px 16px', borderRadius: '8px', border: 'none', background: '#0F766E', color: '#FFFFFF', fontSize: '12.5px', fontWeight: 700, cursor: 'pointer' }}
                             >
-                              {submittingRef === ref ? 'Submitting...' : 'Submit Balance UPI →'}
+                              {submittingRef === ref ? 'Submitting...' : 'Submit Cash at School →'}
                             </button>
                             <button
                               type="button"
@@ -887,7 +1131,51 @@ export default function StudentFinance() {
                             </button>
                           </div>
                         </div>
-                      </div>
+                      ) : (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
+                          {(balancePayConfig.upi_qr_url || balancePayConfig.upi_id) && (
+                            <img
+                              src={
+                                balancePayConfig.upi_qr_url ||
+                                `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(`upi://pay?pa=${balancePayConfig.upi_id}&pn=${b.school_name || 'Surf School'}&am=${advInfo.balanceDue.toFixed(2)}&cu=${b.currency || 'INR'}`)}`
+                              }
+                              alt="School UPI QR"
+                              style={{ width: '120px', height: '120px', borderRadius: '10px', border: '1px solid #FDE68A', background: '#FFFFFF', objectFit: 'contain' }}
+                            />
+                          )}
+                          <div style={{ flex: 1, minWidth: '200px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            {balancePayConfig.upi_id && (
+                              <div style={{ fontSize: '13px', color: '#0F172A' }}>
+                                UPI ID: <strong style={{ color: '#0F766E' }}>{balancePayConfig.upi_id}</strong>
+                              </div>
+                            )}
+                            <input
+                              type="text"
+                              value={balanceUpiUtr}
+                              onChange={(e) => setBalanceUpiUtr(e.target.value)}
+                              placeholder="Enter 12-digit UPI UTR / Reference ID"
+                              required
+                              style={{ padding: '9px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', fontSize: '13px' }}
+                            />
+                            <div style={{ display: 'flex', gap: '8px' }}>
+                              <button
+                                type="submit"
+                                disabled={submittingRef === ref}
+                                style={{ padding: '8px 16px', borderRadius: '8px', border: 'none', background: '#0F766E', color: '#FFFFFF', fontSize: '12.5px', fontWeight: 700, cursor: 'pointer' }}
+                              >
+                                {submittingRef === ref ? 'Submitting...' : 'Submit Balance UPI →'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setActivePanel(null)}
+                                style={{ padding: '8px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#475569', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer' }}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </form>
                   )}
 
@@ -1067,18 +1355,6 @@ export default function StudentFinance() {
                     </div>
                   )}
 
-                  {/* Activity Log */}
-                  {Array.isArray(b.activity) && b.activity.length > 0 && (
-                    <div style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px dashed #E2E8F0', fontSize: '12px', color: '#64748B' }}>
-                      <strong style={{ color: '#475569' }}>History: </strong>
-                      {b.activity.map((act, idx) => (
-                        <span key={idx}>
-                          {idx > 0 ? ' → ' : ''}
-                          {act.text || act}
-                        </span>
-                      ))}
-                    </div>
-                  )}
                 </div>
               );
             })}

@@ -528,6 +528,8 @@ const StudentsManagement = () => {
   const [allSessions, setAllSessions] = useState([]);
   const [expandedGuestStudentId, setExpandedGuestStudentId] = useState(null);
   const [editingStudentDates, setEditingStudentDates] = useState(null);
+  const [editStudentSearch, setEditStudentSearch] = useState('');
+  const [showEditStudentList, setShowEditStudentList] = useState(false);
   const [savingDates, setSavingDates] = useState(false);
   const [editingStudentTime, setEditingStudentTime] = useState(null);
   const [savingTime, setSavingTime] = useState(false);
@@ -588,7 +590,8 @@ const StudentsManagement = () => {
         body: JSON.stringify({
           start_date: editingStudentDates.start_date || '',
           end_date: editingStudentDates.end_date || '',
-          course_duration: editingStudentDates.course_duration || undefined
+          course_duration: editingStudentDates.course_duration || undefined,
+          ...(editingStudentDates.session_time ? { session_time: editingStudentDates.session_time } : {})
         })
       });
       if (res.ok) {
@@ -598,7 +601,8 @@ const StudentsManagement = () => {
               ...s,
               start_date: editingStudentDates.start_date,
               end_date: editingStudentDates.end_date,
-              course_duration: editingStudentDates.course_duration || s.course_duration
+              course_duration: editingStudentDates.course_duration || s.course_duration,
+              session_time: editingStudentDates.session_time || s.session_time
             }
             : s
         ));
@@ -652,7 +656,7 @@ const StudentsManagement = () => {
             setPendingUpiBookings(data.bookings.filter(b => b.payment_status === 'pending_verification'));
           }
         })
-        .catch(() => {});
+        .catch(() => { });
     }
   };
 
@@ -2337,7 +2341,7 @@ const StudentsManagement = () => {
         try {
           await fetch(`${API}/api/school/bookings/${encodeURIComponent(targetReq.booking_ref)}/approve-upi`, { method: 'POST' });
           setPendingUpiBookings(prev => prev.filter(b => (b.booking_ref || b.ref) !== targetReq.booking_ref));
-        } catch (e) {}
+        } catch (e) { }
       }
 
       if (existingStudent) {
@@ -2813,7 +2817,7 @@ const StudentsManagement = () => {
                 }}
                 title="Review pending student registration requests"
               >
-                <span>📩 Pending Requests</span>
+                <span>📩 Booking Request</span>
                 {allPendingRequests.length > 0 && (
                   <span style={{ background: '#EF4444', color: '#FFF', borderRadius: '10px', padding: '2px 8px', fontSize: '11px', fontWeight: 800 }}>
                     {allPendingRequests.length}
@@ -2822,6 +2826,40 @@ const StudentsManagement = () => {
               </button>
             )}
 
+
+            {canEditStudentDatesAndTime && students.length > 0 && (
+              <button
+                type="button"
+                className="sm-btn-secondary"
+                onClick={() => {
+                  setEditStudentSearch('');
+                  setShowEditStudentList(false);
+                  setEditingStudentDates({
+                    id: '',
+                    name: '',
+                    course_duration: '',
+                    start_date: '',
+                    end_date: '',
+                    session_time: '',
+                    fromHeader: true,
+                  });
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  background: '#F0FDFA',
+                  color: '#0F766E',
+                  border: '1.5px solid #99F6E4',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+                title="Reschedule a student's training date or time slot"
+              >
+                <span>🗓️</span>
+                <span>Change Date / Slot</span>
+              </button>
+            )}
 
             {canCreateInviteLink && (
               <button
@@ -4047,7 +4085,8 @@ const StudentsManagement = () => {
                               name: s.name,
                               course_duration: s.course_duration || '',
                               start_date: s.start_date || '',
-                              end_date: s.end_date || currentEnd || ''
+                              end_date: s.end_date || currentEnd || '',
+                              session_time: s.session_time || ''
                             });
                           }
                         }}
@@ -4378,7 +4417,8 @@ const StudentsManagement = () => {
                               e.stopPropagation();
                               setEditingStudentDates({
                                 id: s.id, name: s.name, course_duration: s.course_duration || '',
-                                start_date: s.start_date || '', end_date: s.end_date || calculatedEndDate || ''
+                                start_date: s.start_date || '', end_date: s.end_date || calculatedEndDate || '',
+                                session_time: s.session_time || ''
                               });
                             }}
                             style={{ fontSize: '11px', color: '#334155', fontWeight: 600, background: '#F8FAFC', border: '1px solid #E2E8F0', padding: '3px 7px', borderRadius: '6px' }}
@@ -4434,7 +4474,7 @@ const StudentsManagement = () => {
                                     link: inviteUrl
                                   });
                                 }
-                              } catch (err) {}
+                              } catch (err) { }
                             }}
                             style={{
                               height: '30px', padding: '0 10px', borderRadius: '7px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer',
@@ -4478,10 +4518,10 @@ const StudentsManagement = () => {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#0F172A', fontFamily: 'Outfit, sans-serif', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span>🗓️ Edit Dates</span>
+                  <span>🗓️ Edit Dates &amp; Slot</span>
                 </h3>
                 <p style={{ margin: '4px 0 0 0', fontSize: '12.5px', color: '#64748B' }}>
-                  Student: <strong style={{ color: '#0F172A' }}>{editingStudentDates.name}</strong>
+                  Student: <strong style={{ color: '#0F172A' }}>{editingStudentDates.name || 'Select a student below'}</strong>
                 </p>
               </div>
               <button
@@ -4499,6 +4539,95 @@ const StudentsManagement = () => {
             </div>
 
             <form onSubmit={handleSaveStudentDates} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              {editingStudentDates.fromHeader && (
+                <div style={{ position: 'relative' }}>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                    Select Student
+                  </label>
+                  <input
+                    type="text"
+                    value={showEditStudentList ? editStudentSearch : (editingStudentDates.name || '')}
+                    placeholder="Type student name, email, or phone..."
+                    onFocus={() => {
+                      setEditStudentSearch('');
+                      setShowEditStudentList(true);
+                    }}
+                    onChange={(e) => {
+                      setEditStudentSearch(e.target.value);
+                      setShowEditStudentList(true);
+                    }}
+                    onBlur={() => setTimeout(() => setShowEditStudentList(false), 150)}
+                    style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1.5px solid #CBD5E1', fontSize: '13.5px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                  />
+                  {showEditStudentList && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        left: 0,
+                        right: 0,
+                        top: '100%',
+                        marginTop: '4px',
+                        maxHeight: '190px',
+                        overflowY: 'auto',
+                        background: '#FFFFFF',
+                        border: '1px solid #CBD5E1',
+                        borderRadius: '10px',
+                        boxShadow: '0 10px 25px rgba(15, 23, 42, 0.14)',
+                        zIndex: 50,
+                      }}
+                    >
+                      {students
+                        .filter((st) => {
+                          const q = editStudentSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          return (
+                            String(st.name || '').toLowerCase().includes(q) ||
+                            String(st.email || '').toLowerCase().includes(q) ||
+                            String(st.phone || st.whatsapp_number || '').toLowerCase().includes(q)
+                          );
+                        })
+                        .map((st) => (
+                          <button
+                            key={st.id}
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              setEditingStudentDates({
+                                id: st.id,
+                                name: st.name,
+                                course_duration: st.course_duration || '',
+                                start_date: st.start_date || '',
+                                end_date: st.end_date || getStudentEndDate(st) || '',
+                                session_time: st.session_time || '',
+                                fromHeader: true,
+                              });
+                              setEditStudentSearch(st.name || '');
+                              setShowEditStudentList(false);
+                            }}
+                            style={{
+                              width: '100%',
+                              textAlign: 'left',
+                              padding: '9px 12px',
+                              border: 'none',
+                              borderBottom: '1px solid #F1F5F9',
+                              background: String(st.id) === String(editingStudentDates.id) ? '#F0FDFA' : '#FFFFFF',
+                              cursor: 'pointer',
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: '8px',
+                              fontSize: '13px',
+                              color: '#0F172A',
+                            }}
+                          >
+                            <span style={{ fontWeight: 700 }}>{st.name}</span>
+                            <span style={{ fontSize: '11.5px', color: '#64748B' }}>{st.start_date || st.email || ''}</span>
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              )}
               <div>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
                   Start Date
@@ -4555,6 +4684,37 @@ const StudentsManagement = () => {
                 />
               </div>
 
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                  Change Slot / Time
+                </label>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                  {((configuredSlots && configuredSlots.length > 0) ? configuredSlots : ((modalSchoolSlots && modalSchoolSlots.length > 0) ? modalSchoolSlots : DEFAULT_SLOTS)).map((slot, sIdx) => {
+                    const label = typeof slot === 'string' ? slot : formatSlotDisplayTime(slot);
+                    const isActive = (editingStudentDates.session_time || '').trim().toLowerCase() === label.trim().toLowerCase();
+                    return (
+                      <button
+                        key={slot.id ?? `${label}-${sIdx}`}
+                        type="button"
+                        onClick={() => setEditingStudentDates(prev => ({ ...prev, session_time: label }))}
+                        style={{
+                          padding: '7px 12px',
+                          borderRadius: '8px',
+                          border: isActive ? '1.5px solid #0D9488' : '1px solid #CBD5E1',
+                          background: isActive ? '#0D9488' : '#FFFFFF',
+                          color: isActive ? '#FFFFFF' : '#334155',
+                          fontSize: '12.5px',
+                          fontWeight: 700,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '10px' }}>
                 <button
                   type="button"
@@ -4568,7 +4728,7 @@ const StudentsManagement = () => {
                   disabled={savingDates}
                   style={{ padding: '9px 18px', borderRadius: '8px', border: 'none', background: '#0D9488', color: '#FFFFFF', fontSize: '13px', fontWeight: 800, cursor: savingDates ? 'not-allowed' : 'pointer', opacity: savingDates ? 0.7 : 1 }}
                 >
-                  {savingDates ? 'Saving...' : '💾 Save Dates'}
+                  {savingDates ? 'Saving...' : '💾 Save Dates & Slot'}
                 </button>
               </div>
             </form>
@@ -4732,7 +4892,7 @@ const StudentsManagement = () => {
                       e.stopPropagation();
                       try {
                         if (typeof e.target.showPicker === 'function') e.target.showPicker();
-                      } catch (err) {}
+                      } catch (err) { }
                     }}
                     style={{
                       border: 'none',
@@ -4864,7 +5024,7 @@ const StudentsManagement = () => {
                                 setAddEmailError(d.message || 'This email already exists.');
                               }
                             }
-                          } catch (_) {}
+                          } catch (_) { }
                         }}
                         required
                       />
@@ -5119,7 +5279,7 @@ const StudentsManagement = () => {
                             e.stopPropagation();
                             try {
                               if (typeof e.target.showPicker === 'function') e.target.showPicker();
-                            } catch (err) {}
+                            } catch (err) { }
                           }}
                           style={{
                             border: 'none',
@@ -7043,7 +7203,7 @@ const StudentsManagement = () => {
                             e.stopPropagation();
                             try {
                               if (typeof e.target.showPicker === 'function') e.target.showPicker();
-                            } catch (err) {}
+                            } catch (err) { }
                           }}
                           style={{
                             border: 'none',

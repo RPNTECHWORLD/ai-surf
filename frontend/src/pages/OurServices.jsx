@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import Sidebar from '../components/Sidebar';
 import { computePosterCoachAnalytics } from '../utils/posterAnalytics';
+import { CURRENCY_OPTIONS, convertFromInr, useInrRates } from '../utils/currencies';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -596,6 +597,7 @@ const OurServices = () => {
     minAge: '12',
     collectExperienceAndEmergency: true,
     allowFlexibleDates: false,
+    isPopular: false,
     allowAdvancePayment: false,
     advanceType: 'percent',
     advanceValue: '30',
@@ -603,6 +605,7 @@ const OurServices = () => {
     availability: '',
     capacity: '8',
     scheduleDays: 'Mon – Sun',
+    selectedTimeSlots: [],
     visibility: 'Public',
     description: '',
     servingStarts: '08:00',
@@ -647,6 +650,14 @@ const OurServices = () => {
   const [copiedBookingLink, setCopiedBookingLink] = useState(false);
   const [showBookingPreviewModal, setShowBookingPreviewModal] = useState(false);
   const [stayBookings, setStayBookings] = useState([]);
+
+  const isStayRelatedBooking = (b) => {
+    if (!b) return false;
+    if (String(b.serviceType || b.service_type || '').toLowerCase() === 'stay') return true;
+    if (Array.isArray(b.extras) && b.extras.some(ex => String(ex?.type || ex?.serviceType || '').toLowerCase() === 'stay')) return true;
+    const combined = `${b.serviceName || b.service_name || ''} ${b.notes || ''}`;
+    return /\broom\s+\w+/i.test(combined) || /\bprivate room\b|\bdorm\b|\bcottage\b/i.test(combined);
+  };
 
   // Current User & School Info
   const [user, setUser] = useState(() => {
@@ -702,6 +713,21 @@ const OurServices = () => {
   const [schoolAdvanceValue, setSchoolAdvanceValue] = useState('30');
   const [savingAdvance, setSavingAdvance] = useState(false);
   const [serviceAdvanceDraft, setServiceAdvanceDraft] = useState({});
+  const [workspaceCurrency, setWorkspaceCurrency] = useState(() => {
+    try {
+      return localStorage.getItem(`athnex_workspace_currency_${schoolName}`) || 'INR';
+    } catch {
+      return 'INR';
+    }
+  });
+  const activeCurrency = CURRENCY_OPTIONS.find((c) => c.code === workspaceCurrency) || CURRENCY_OPTIONS[0];
+  const currencyCode = activeCurrency.code;
+  const sym = activeCurrency.symbol;
+  const fxRates = useInrRates();
+  const fmtPrice = (inrAmt) => convertFromInr(Number(inrAmt || 0), currencyCode, fxRates).toLocaleString('en-IN', {
+    minimumFractionDigits: currencyCode === 'INR' ? 0 : (Math.abs(convertFromInr(Number(inrAmt || 0), currencyCode, fxRates) - Math.round(convertFromInr(Number(inrAmt || 0), currencyCode, fxRates))) > 0.001 ? 2 : 0),
+    maximumFractionDigits: currencyCode === 'INR' ? 0 : 2,
+  });
 
   const openAdvanceModal = () => {
     const draft = {};
@@ -719,6 +745,10 @@ const OurServices = () => {
 
   useEffect(() => {
     if (!schoolName && !schoolId) return;
+    try {
+      const savedCurr = localStorage.getItem(`athnex_workspace_currency_${schoolName}`);
+      if (savedCurr) setWorkspaceCurrency(savedCurr);
+    } catch { }
     const qp = new URLSearchParams();
     if (schoolId) qp.set('school_id', String(schoolId));
     if (schoolName) qp.set('school_name', schoolName);
@@ -729,8 +759,61 @@ const OurServices = () => {
         setSchoolAdvanceEnabled(Boolean(data.allow_advance_payment));
         setSchoolAdvanceType(data.advance_type || 'percent');
         setSchoolAdvanceValue(String(data.advance_value ?? 30));
+        if (data.currency) {
+          setWorkspaceCurrency(data.currency);
+          try {
+            localStorage.setItem(`athnex_workspace_currency_${schoolName}`, data.currency);
+          } catch { }
+        }
       })
-      .catch(() => {});
+      .catch(() => { });
+  }, [schoolId, schoolName]);
+
+  // Load Configured Session Time Slots from Configure Sessions (/api/session-slots)
+  const [configuredSessionSlots, setConfiguredSessionSlots] = useState([]);
+  const [loadingSessionSlots, setLoadingSessionSlots] = useState(false);
+
+  useEffect(() => {
+    if (!schoolName && !schoolId) return;
+    let active = true;
+    const fetchSlots = () => {
+      const qp = new URLSearchParams();
+      if (schoolId) qp.set('school_id', String(schoolId));
+      if (schoolName) qp.set('school_name', schoolName);
+      setLoadingSessionSlots(true);
+      fetch(`${API}/api/session-slots?${qp.toString()}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!active) return;
+          if (data && data.status === 'success' && Array.isArray(data.slots)) {
+            setConfiguredSessionSlots(data.slots.filter((s) => s.active !== false));
+          } else if (Array.isArray(data?.slots)) {
+            setConfiguredSessionSlots(data.slots.filter((s) => s.active !== false));
+          } else {
+            setConfiguredSessionSlots([]);
+          }
+        })
+        .catch(() => {
+          if (active) setConfiguredSessionSlots([]);
+        })
+        .finally(() => {
+          if (active) setLoadingSessionSlots(false);
+        });
+    };
+
+    fetchSlots();
+    const handleSlotsUpdated = (e) => {
+      if (Array.isArray(e?.detail)) {
+        setConfiguredSessionSlots(e.detail.filter((s) => s.active !== false));
+      } else {
+        fetchSlots();
+      }
+    };
+    window.addEventListener('session_slots_updated', handleSlotsUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener('session_slots_updated', handleSlotsUpdated);
+    };
   }, [schoolId, schoolName]);
 
   const handleSaveSchoolAdvance = async () => {
@@ -843,7 +926,7 @@ const OurServices = () => {
               setCertConfig(loadedCachedCfg);
               setSavedCertSnapshot(getCertSnapshot(loadedCachedCfg));
             }
-          } catch (e) {}
+          } catch (e) { }
         }
 
         const res = await fetch(`${API}/api/schools/poster?school=${encodeURIComponent(schoolName)}${schoolId ? `&school_id=${schoolId}` : ''}`);
@@ -857,7 +940,7 @@ const OurServices = () => {
           if (Array.isArray(data.services)) {
             setCatalogueServices(data.services);
             if (schoolName) {
-              try { localStorage.setItem(`athnex_services_${schoolName}`, JSON.stringify(data.services)); } catch (e) {}
+              try { localStorage.setItem(`athnex_services_${schoolName}`, JSON.stringify(data.services)); } catch (e) { }
             }
           }
           if (data.booking_page && typeof data.booking_page === 'object' && Object.keys(data.booking_page).length > 0) {
@@ -866,7 +949,7 @@ const OurServices = () => {
               ...data.booking_page,
             }));
             if (schoolName) {
-              try { localStorage.setItem(`athnex_booking_page_${schoolName}`, JSON.stringify(data.booking_page)); } catch (e) {}
+              try { localStorage.setItem(`athnex_booking_page_${schoolName}`, JSON.stringify(data.booking_page)); } catch (e) { }
             }
           }
           if (data.certificate && typeof data.certificate === 'object' && Object.keys(data.certificate).length > 0) {
@@ -909,7 +992,7 @@ const OurServices = () => {
               setPosterAnalytics(computePosterCoachAnalytics(sessData));
             }
           })
-          .catch(() => {});
+          .catch(() => { });
       } catch (err) {
         console.warn('Failed to load school poster/certificate', err);
       } finally {
@@ -1447,7 +1530,7 @@ const OurServices = () => {
       if (res.ok) {
         setCatalogueServices(updatedList);
         if (schoolName) {
-          try { localStorage.setItem(`athnex_services_${schoolName}`, JSON.stringify(updatedList)); } catch (e) {}
+          try { localStorage.setItem(`athnex_services_${schoolName}`, JSON.stringify(updatedList)); } catch (e) { }
         }
         setFeedback({ text: successMsg, type: 'success' });
         setTimeout(() => setFeedback({ text: '', type: '' }), 3500);
@@ -1484,6 +1567,7 @@ const OurServices = () => {
       minAge: '12',
       collectExperienceAndEmergency: true,
       allowFlexibleDates: false,
+      isPopular: false,
       allowAdvancePayment: false,
       advanceType: 'percent',
       advanceValue: '30',
@@ -1491,6 +1575,7 @@ const OurServices = () => {
       availability: '',
       capacity: '8',
       scheduleDays: 'Mon – Sun',
+      selectedTimeSlots: [],
       visibility: 'Public',
       description: '',
       servingStarts: '08:00',
@@ -1540,6 +1625,7 @@ const OurServices = () => {
       minAge: svc.minAge !== undefined && svc.minAge !== null ? String(svc.minAge) : '12',
       collectExperienceAndEmergency: svc.collectExperienceAndEmergency !== undefined ? Boolean(svc.collectExperienceAndEmergency) : true,
       allowFlexibleDates: Boolean(svc.allowFlexibleDates),
+      isPopular: Boolean(svc.isPopular || svc.is_popular),
       allowAdvancePayment: Boolean(svc.allowAdvancePayment),
       advanceType: svc.advanceType || 'percent',
       advanceValue: svc.advanceValue !== undefined && svc.advanceValue !== null ? String(svc.advanceValue) : '30',
@@ -1547,6 +1633,7 @@ const OurServices = () => {
       availability: svc.availability || '',
       capacity: svc.capacity !== undefined && svc.capacity !== null ? String(svc.capacity) : '8',
       scheduleDays: svc.scheduleDays || 'Mon – Sun',
+      selectedTimeSlots: Array.isArray(svc.selectedTimeSlots) ? svc.selectedTimeSlots : [],
       visibility: svc.visibility || 'Public',
       description: svc.description || '',
       servingStarts: svc.servingStarts || '08:00',
@@ -1592,15 +1679,15 @@ const OurServices = () => {
     const finalVisibility = overrideVisibility || serviceForm.visibility || 'Public';
     const cleanDayPricing = serviceForm.category === 'Session'
       ? (Array.isArray(serviceForm.dayPricing) ? serviceForm.dayPricing : [])
-          .map(d => ({ days: Number(d.days), price: Number(d.price) }))
-          .filter(d => d.days > 0 && d.price >= 0 && !Number.isNaN(d.days) && !Number.isNaN(d.price))
-          .sort((a, b) => a.days - b.days)
+        .map(d => ({ days: Number(d.days), price: Number(d.price) }))
+        .filter(d => d.days > 0 && d.price >= 0 && !Number.isNaN(d.days) && !Number.isNaN(d.price))
+        .sort((a, b) => a.days - b.days)
       : [];
     const selectedDisplayTier = cleanDayPricing.find(d => String(d.days) === String(serviceForm.displayPriceDays));
     const cleanPrice = serviceForm.category === 'Session' && cleanDayPricing.length > 0
       ? (serviceForm.displayPriceDays === 'CUSTOM' && serviceForm.price !== ''
-          ? Number(serviceForm.price)
-          : (selectedDisplayTier ? selectedDisplayTier.price : cleanDayPricing[0].price))
+        ? Number(serviceForm.price)
+        : (selectedDisplayTier ? selectedDisplayTier.price : cleanDayPricing[0].price))
       : (serviceForm.price === '' ? 0 : Number(serviceForm.price));
     const isMealCat = serviceForm.category === 'Meals';
     const isRentalCat = serviceForm.category === 'Rental';
@@ -1652,6 +1739,7 @@ const OurServices = () => {
       minAge: (serviceForm.minAge || '').trim(),
       collectExperienceAndEmergency: Boolean(serviceForm.collectExperienceAndEmergency),
       allowFlexibleDates: Boolean(serviceForm.allowFlexibleDates),
+      isPopular: Boolean(serviceForm.isPopular),
       allowAdvancePayment: Boolean(serviceForm.allowAdvancePayment),
       advanceType: serviceForm.advanceType || 'percent',
       advanceValue: (serviceForm.advanceValue || '30').trim(),
@@ -1659,6 +1747,7 @@ const OurServices = () => {
       availability: computedAvailability,
       capacity: (serviceForm.capacity || '').trim(),
       scheduleDays: (serviceForm.scheduleDays || '').trim(),
+      selectedTimeSlots: Array.isArray(serviceForm.selectedTimeSlots) ? serviceForm.selectedTimeSlots : [],
       visibility: finalVisibility,
       status: finalVisibility === 'Draft' ? 'Draft' : 'Published',
       description: (serviceForm.description || '').trim(),
@@ -1719,7 +1808,7 @@ const OurServices = () => {
       try {
         const raw = localStorage.getItem(`athnex_booking_page_${schoolName}`);
         if (raw) saved = JSON.parse(raw);
-      } catch (e) {}
+      } catch (e) { }
     }
     setBookingPage(prev => ({
       ...prev,
@@ -1775,7 +1864,7 @@ const OurServices = () => {
     if (schoolName) {
       try {
         localStorage.setItem(`athnex_booking_page_${schoolName}`, JSON.stringify(nextCfg));
-      } catch (e) {}
+      } catch (e) { }
     }
     const finalHeroUrl = (posterUrl || '').trim() || '/surf-milestone-bg.jpg';
     let saveOk = false;
@@ -1795,7 +1884,7 @@ const OurServices = () => {
       }
       if (schoolName) localStorage.setItem(`athnex_poster_${schoolName}`, finalHeroUrl);
       window.dispatchEvent(new CustomEvent('athnex_poster_updated', { detail: finalHeroUrl }));
-    } catch (e) {}
+    } catch (e) { }
     setSavingBookingPage(false);
     const msg = saveOk
       ? (publishNow ? '✓ Booking page published & saved! Live link is updated.' : '✓ Booking page saved as Draft.')
@@ -2112,12 +2201,12 @@ const OurServices = () => {
                 // Sample at 50% X and 28% Y (clean background region right above "kim")
                 const px = ctx.getImageData(Math.round(cvs.width * 0.5), Math.round(cvs.height * 0.28), 1, 1).data;
                 sampledColor = `#${((1 << 24) + (px[0] << 16) + (px[1] << 8) + px[2]).toString(16).slice(1)}`;
-              } catch (e) {}
+              } catch (e) { }
               res();
             };
             img.onerror = res;
           });
-        } catch (e) {}
+        } catch (e) { }
       }
 
       // Stage 2: Align Dynamic Student Field and ensure all fields are visible
@@ -2234,7 +2323,7 @@ const OurServices = () => {
             type: 'success'
           });
         }
-      } catch (e) {}
+      } catch (e) { }
     } else {
       alert('Click on the color box or choose from the swatches below to match your certificate background color.');
     }
@@ -2624,7 +2713,7 @@ const OurServices = () => {
           ctx.drawImage(alImg, alX, alY, alW, alH);
           ctx.restore();
         }
-      } catch (e) {}
+      } catch (e) { }
 
       canvas.toBlob((blob) => {
         if (!blob) {
@@ -2683,7 +2772,7 @@ const OurServices = () => {
           <div style={{ minWidth: 0, flex: '1 1 260px' }}>
             <div className="os-title-row" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
               <span style={{ fontSize: '28px', flexShrink: 0 }}>🏄</span>
-              <h1 
+              <h1
                 onClick={() => navigateToServiceTab('menu')}
                 title="Return to Services Menu"
                 style={{ margin: 0, fontSize: '26px', fontWeight: 900, color: '#0F172A', letterSpacing: '-0.02em', cursor: 'pointer' }}
@@ -2776,7 +2865,7 @@ const OurServices = () => {
                   }}
                 >
                   💳 {schoolAdvanceEnabled
-                    ? `Advance: ${schoolAdvanceType === 'fixed' ? `₹${schoolAdvanceValue}` : `${schoolAdvanceValue}%`}`
+                    ? `Advance: ${schoolAdvanceType === 'fixed' ? `${sym}${schoolAdvanceValue}` : `${schoolAdvanceValue}%`}`
                     : 'Advance Payment'}
                 </button>
                 <button
@@ -2927,7 +3016,20 @@ const OurServices = () => {
                       </span>
                     </div>
 
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignContent: 'flex-start',
+                        gap: '6px',
+                        maxHeight: '64px',
+                        overflowY: 'auto',
+                        paddingRight: '4px',
+                        scrollbarWidth: 'thin',
+                        scrollbarColor: '#5EEAD4 transparent'
+                      }}
+                    >
                       {Object.entries(certConfig.courses || defaultCourseCertificates).map(([cKey, cData]) => {
                         const cDays = cData.days || (cKey.match(/\d+/) ? parseInt(cKey.match(/\d+/)[0], 10) : 3);
                         return (
@@ -3127,7 +3229,7 @@ const OurServices = () => {
                     Services Catalogue
                   </h3>
                   <p style={{ margin: '0 0 16px 0', fontSize: '12.5px', color: '#64748B', lineHeight: 1.5 }}>
-                    Manage all your school offerings — sessions, rentals, meals, and add-ons — with INR pricing, availability, and visibility.
+                    Manage all your school offerings — sessions, rentals, meals, and add-ons — with {currencyCode} pricing, availability, and visibility.
                   </p>
 
                   <div
@@ -3171,7 +3273,7 @@ const OurServices = () => {
                     </div>
 
                     <div style={{ fontSize: '11px', color: '#0D9488', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '5px', marginTop: '2px', fontWeight: 600 }}>
-                      <span>✓ INR Pricing</span>
+                      <span>✓ {currencyCode} Pricing</span>
                       <span>•</span>
                       <span>✓ Public / Unlisted / Draft</span>
                       <span>•</span>
@@ -3330,7 +3432,7 @@ const OurServices = () => {
                 try {
                   const bkList = JSON.parse(localStorage.getItem(`athnex_public_bookings_${schoolName}`) || '[]');
                   if (Array.isArray(bkList)) {
-                    stayBkCount = bkList.filter(b => String(b.serviceType || '').toLowerCase() === 'stay').length;
+                    stayBkCount = bkList.filter(isStayRelatedBooking).length;
                   }
                 } catch {
                   stayBkCount = 0;
@@ -3345,10 +3447,10 @@ const OurServices = () => {
                           .then(r => r.ok ? r.json() : null)
                           .then(data => {
                             if (Array.isArray(data?.bookings)) {
-                              setStayBookings(data.bookings.filter(b => String(b.serviceType || b.service_type || '').toLowerCase() === 'stay' && (!b.payment_status || b.payment_status === 'paid')));
+                              setStayBookings(data.bookings.filter(b => isStayRelatedBooking(b) && (!b.payment_status || b.payment_status === 'paid')));
                             }
                           })
-                          .catch(() => {});
+                          .catch(() => { });
                       }
                     }}
                     style={{
@@ -3433,10 +3535,10 @@ const OurServices = () => {
                             .then(r => r.ok ? r.json() : null)
                             .then(data => {
                               if (Array.isArray(data?.bookings)) {
-                                setStayBookings(data.bookings.filter(b => String(b.serviceType || b.service_type || '').toLowerCase() === 'stay' && (!b.payment_status || b.payment_status === 'paid')));
+                                setStayBookings(data.bookings.filter(b => isStayRelatedBooking(b) && (!b.payment_status || b.payment_status === 'paid')));
                               }
                             })
-                            .catch(() => {});
+                            .catch(() => { });
                         }
                       }}
                       style={{
@@ -3474,13 +3576,11 @@ const OurServices = () => {
           const allStayRooms = stayServices.flatMap(s =>
             (Array.isArray(s.stayRooms) ? s.stayRooms : []).map((r, idx) => ({ ...r, svcId: s.id, svcName: s.name, svcPrice: s.price, idx }))
           );
-          const availRoomCount = allStayRooms.filter(r => r.available !== false).length;
-
           let localStayBookings = [];
           try {
             const rawBk = JSON.parse(localStorage.getItem(`athnex_public_bookings_${schoolName}`) || '[]');
             if (Array.isArray(rawBk)) {
-              localStayBookings = rawBk.filter(b => String(b.serviceType || '').toLowerCase() === 'stay');
+              localStayBookings = rawBk.filter(isStayRelatedBooking);
             }
           } catch {
             localStayBookings = [];
@@ -3497,10 +3597,56 @@ const OurServices = () => {
               quantity: b.people || 1,
               total: Number(b.amount || 0),
               status: b.status || 'confirmed',
-              checkedIn: Boolean(b.checkedIn),
+              checkedIn: Boolean(b.checkedIn || b.primaryCheckedIn),
+              notes: b.notes || '',
             })),
             ...localStayBookings.filter(b => !dbRefs.has(b.ref)),
           ];
+
+          const getMatchedStayBooking = (svc, rm) => {
+            const svcNameLc = String(svc?.name || '').trim().toLowerCase();
+            const rmNameLc = String(rm?.name || '').trim().toLowerCase();
+            const svcPriceNum = Number(svc?.price || 0);
+            const roomsInSvc = Array.isArray(svc?.stayRooms) ? svc.stayRooms : [];
+            const activeBookings = mergedStayBookings.filter(
+              (b) => String(b.status || '').toLowerCase() !== 'cancelled' && !b.primaryCancelled
+            );
+            // First try exact room name match in serviceName or notes
+            if (rmNameLc) {
+              const exactMatch = activeBookings.find((b) => {
+                const hay = `${b.serviceName || ''} ${b.notes || ''}`.toLowerCase();
+                return hay.includes(rmNameLc);
+              });
+              if (exactMatch) return exactMatch;
+            }
+            // Fallback: booking has no specific room name, match by service name + price (when listing has 1 room)
+            if (roomsInSvc.length === 1 && svcNameLc) {
+              const fallback = activeBookings.find((b) => {
+                const hay = `${b.serviceName || ''} ${b.notes || ''}`.toLowerCase();
+                const mentionsAnyRoom = allStayRooms.some((ar) => {
+                  const n = String(ar.name || '').trim().toLowerCase();
+                  return n && hay.includes(n);
+                });
+                if (mentionsAnyRoom) return false;
+                if (!hay.includes(svcNameLc)) return false;
+                const sameNameListings = stayServices.filter(
+                  (ss) => String(ss.name || '').trim().toLowerCase() === svcNameLc
+                );
+                if (sameNameListings.length > 1 && svcPriceNum > 0) {
+                  return Math.abs(Number(b.total || 0) - svcPriceNum) < 1;
+                }
+                return true;
+              });
+              if (fallback) return fallback;
+            }
+            return null;
+          };
+
+          const availRoomCount = allStayRooms.filter((r) => {
+            if (r.available === false) return false;
+            const parentSvc = stayServices.find((ss) => ss.id === r.svcId);
+            return !getMatchedStayBooking(parentSvc, r);
+          }).length;
 
           const handleQuickToggleRoom = async (svcId, roomIdx) => {
             const nextList = catalogueServices.map(s => {
@@ -3602,14 +3748,14 @@ const OurServices = () => {
                     </button>
                   </div>
                 ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))', gap: '14px' }}>
                     {stayServices.map(svc => (
-                      <div key={svc.id} style={{ border: '1px solid #FBCFE8', borderRadius: '14px', padding: '16px', background: '#FFFDFD', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                      <div key={svc.id} style={{ border: '1px solid #FBCFE8', borderRadius: '14px', padding: '14px 16px', background: '#FFFDFD', display: 'flex', flexDirection: 'column', gap: '12px' }}>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
                           <div>
                             <div style={{ fontSize: '15px', fontWeight: 800, color: '#0F172A' }}>{svc.name}</div>
                             <div style={{ fontSize: '12px', color: '#64748B' }}>
-                              ₹{Number(svc.price || 0).toLocaleString('en-IN')} / {svc.unit || 'night'} • {svc.durationOrTime || 'Check-in / Check-out'} • {svc.roomAmenities || ''}
+                              {sym}{fmtPrice(svc.price)} / {svc.unit || 'night'} • {svc.durationOrTime || 'Check-in / Check-out'} • {svc.roomAmenities || ''}
                             </div>
                           </div>
                           <button
@@ -3617,13 +3763,15 @@ const OurServices = () => {
                             onClick={() => openEditServiceModal(svc)}
                             style={{ padding: '7px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#0F172A', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
                           >
-                            Edit / Add Rooms →
+                            Edit →
                           </button>
                         </div>
 
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '10px' }}>
                           {(svc.stayRooms || []).map((rm, rIdx) => {
-                            const isAvail = rm.available !== false;
+                            const matchedBk = getMatchedStayBooking(svc, rm);
+                            const isCheckedInBk = Boolean(matchedBk?.checkedIn);
+                            const isAvail = rm.available !== false && !matchedBk;
                             return (
                               <div
                                 key={rm.id || rIdx}
@@ -3660,7 +3808,7 @@ const OurServices = () => {
                                     whiteSpace: 'nowrap',
                                   }}
                                 >
-                                  {isAvail ? '✓ Available' : '✕ Booked'}
+                                  {isAvail ? '✓ Available' : isCheckedInBk ? '✕ Checked In' : '✕ Booked'}
                                 </button>
                               </div>
                             );
@@ -3711,13 +3859,17 @@ const OurServices = () => {
                               <div style={{ fontWeight: 700 }}>{bk.guestName}</div>
                               <div style={{ fontSize: '11.5px', color: '#64748B' }}>{bk.guestPhone || bk.guestEmail}</div>
                             </td>
-                            <td style={{ padding: '12px 16px', fontWeight: 600 }}>{bk.serviceName}</td>
-                            <td style={{ padding: '12px 16px' }}>{bk.date}</td>
+                            <td style={{ padding: '12px 16px', fontWeight: 600 }}>{String(bk.serviceName || '').replace(/(\d{4})-(\d{2})-(\d{2})/g, '$3-$2-$1')}</td>
+                            <td style={{ padding: '12px 16px', whiteSpace: 'nowrap' }}>{String(bk.date || '').replace(/(\d{4})-(\d{2})-(\d{2})/g, '$3-$2-$1')}</td>
                             <td style={{ padding: '12px 16px' }}>{bk.quantity}</td>
-                            <td style={{ padding: '12px 16px', fontWeight: 700 }}>₹{Number(bk.total || 0).toLocaleString('en-IN')}</td>
+                            <td style={{ padding: '12px 16px', fontWeight: 700 }}>{sym}{fmtPrice(bk.total)}</td>
                             <td style={{ padding: '12px 16px' }}>
-                              <span style={{ padding: '4px 10px', borderRadius: '999px', fontSize: '11.5px', fontWeight: 700, background: bk.status === 'cancelled' ? '#FEE2E2' : '#DCFCE7', color: bk.status === 'cancelled' ? '#B91C1C' : '#166534' }}>
-                                {bk.checkedIn ? 'Checked In' : bk.status}
+                              <span style={{ display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap', padding: '4px 10px', borderRadius: '999px', fontSize: '11.5px', fontWeight: 700, background: (bk.primaryCancelled || bk.status === 'cancelled') ? '#FEE2E2' : '#DCFCE7', color: (bk.primaryCancelled || bk.status === 'cancelled') ? '#B91C1C' : '#166534' }}>
+                                {(bk.primaryCancelled || bk.status === 'cancelled')
+                                  ? 'Cancelled'
+                                  : (bk.primaryCheckedIn || bk.checkedIn)
+                                    ? 'Checked In'
+                                    : (bk.status ? String(bk.status).replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : 'Confirmed')}
                               </span>
                             </td>
                           </tr>
@@ -4949,34 +5101,79 @@ const OurServices = () => {
                                 </div>
                               </div>
                             ) : (
-                            /* Image Upload Box */
-                            <div style={{ marginBottom: '14px', background: '#FFFFFF', borderRadius: '10px', padding: '14px', border: '1.5px dashed #CBD5E1' }}>
-                              <div style={{ fontSize: '12px', fontWeight: 800, color: '#0F172A', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                <span>{activeFieldKey === 'school_logo' ? '🏫' : '✍️'}</span>
-                                <span>{activeFieldKey === 'school_logo' ? 'Official Academy / School Logo' : 'Official Coach Handwritten Signature'}</span>
-                              </div>
+                              /* Image Upload Box */
+                              <div style={{ marginBottom: '14px', background: '#FFFFFF', borderRadius: '10px', padding: '14px', border: '1.5px dashed #CBD5E1' }}>
+                                <div style={{ fontSize: '12px', fontWeight: 800, color: '#0F172A', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                  <span>{activeFieldKey === 'school_logo' ? '🏫' : '✍️'}</span>
+                                  <span>{activeFieldKey === 'school_logo' ? 'Official Academy / School Logo' : 'Official Coach Handwritten Signature'}</span>
+                                </div>
 
-                              {currentActiveField.image_url ? (
-                                <div>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', background: '#F8FAFC', padding: '10px', borderRadius: '8px', border: '1px solid #E2E8F0', marginBottom: '10px' }}>
-                                    <div style={{ width: '80px', height: '60px', background: '#FFFFFF', borderRadius: '6px', border: '1px solid #E2E8F0', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-                                      <img
-                                        src={currentActiveField.image_url}
-                                        alt="Preview"
-                                        style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
-                                      />
+                                {currentActiveField.image_url ? (
+                                  <div>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', background: '#F8FAFC', padding: '10px', borderRadius: '8px', border: '1px solid #E2E8F0', marginBottom: '10px' }}>
+                                      <div style={{ width: '80px', height: '60px', background: '#FFFFFF', borderRadius: '6px', border: '1px solid #E2E8F0', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+                                        <img
+                                          src={currentActiveField.image_url}
+                                          alt="Preview"
+                                          style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
+                                        />
+                                      </div>
+                                      <div style={{ flex: 1, minWidth: 0 }}>
+                                        <div style={{ fontSize: '12px', fontWeight: 700, color: '#065F46' }}>
+                                          ✓ Photo Uploaded & Placed
+                                        </div>
+                                        <div style={{ fontSize: '10.5px', color: '#64748B', marginTop: '2px' }}>
+                                          Drag directly on the canvas to reposition!
+                                        </div>
+                                      </div>
                                     </div>
-                                    <div style={{ flex: 1, minWidth: 0 }}>
-                                      <div style={{ fontSize: '12px', fontWeight: 700, color: '#065F46' }}>
-                                        ✓ Photo Uploaded & Placed
-                                      </div>
-                                      <div style={{ fontSize: '10.5px', color: '#64748B', marginTop: '2px' }}>
-                                        Drag directly on the canvas to reposition!
-                                      </div>
+
+                                    <div style={{ display: 'flex', gap: '8px' }}>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (activeFieldKey === 'school_logo') logoFileInputRef.current?.click();
+                                          else sigFileInputRef.current?.click();
+                                        }}
+                                        style={{
+                                          flex: 1,
+                                          padding: '7px 12px',
+                                          background: '#F0FDFA',
+                                          color: '#0D9488',
+                                          border: '1.5px solid #99F6E4',
+                                          borderRadius: '7px',
+                                          fontSize: '11.5px',
+                                          fontWeight: 750,
+                                          cursor: 'pointer'
+                                        }}
+                                      >
+                                        🔄 Change Photo
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemoveImageField(activeFieldKey)}
+                                        style={{
+                                          padding: '7px 12px',
+                                          background: '#FEF2F2',
+                                          color: '#DC2626',
+                                          border: '1px solid #FECACA',
+                                          borderRadius: '7px',
+                                          fontSize: '11.5px',
+                                          fontWeight: 750,
+                                          cursor: 'pointer'
+                                        }}
+                                      >
+                                        🗑️ Remove Photo
+                                      </button>
                                     </div>
                                   </div>
-
-                                  <div style={{ display: 'flex', gap: '8px' }}>
+                                ) : (
+                                  <div style={{ textAlign: 'center', padding: '12px 10px' }}>
+                                    <p style={{ margin: '0 0 10px', fontSize: '11.5px', color: '#64748B' }}>
+                                      {activeFieldKey === 'school_logo'
+                                        ? 'Upload your school logo (transparent PNG or JPG).'
+                                        : 'Upload your coach handwritten signature or ink stamp.'}
+                                    </p>
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -4984,67 +5181,22 @@ const OurServices = () => {
                                         else sigFileInputRef.current?.click();
                                       }}
                                       style={{
-                                        flex: 1,
-                                        padding: '7px 12px',
-                                        background: '#F0FDFA',
-                                        color: '#0D9488',
-                                        border: '1.5px solid #99F6E4',
-                                        borderRadius: '7px',
-                                        fontSize: '11.5px',
-                                        fontWeight: 750,
-                                        cursor: 'pointer'
+                                        padding: '8px 18px',
+                                        background: '#0D9488',
+                                        color: '#FFFFFF',
+                                        border: 'none',
+                                        borderRadius: '8px',
+                                        fontSize: '12px',
+                                        fontWeight: 800,
+                                        cursor: 'pointer',
+                                        boxShadow: '0 2px 8px rgba(13, 148, 136, 0.3)'
                                       }}
                                     >
-                                      🔄 Change Photo
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleRemoveImageField(activeFieldKey)}
-                                      style={{
-                                        padding: '7px 12px',
-                                        background: '#FEF2F2',
-                                        color: '#DC2626',
-                                        border: '1px solid #FECACA',
-                                        borderRadius: '7px',
-                                        fontSize: '11.5px',
-                                        fontWeight: 750,
-                                        cursor: 'pointer'
-                                      }}
-                                    >
-                                      🗑️ Remove Photo
+                                      {activeFieldKey === 'school_logo' ? '📁 Choose Logo Image' : '📁 Choose Signature Photo'}
                                     </button>
                                   </div>
-                                </div>
-                              ) : (
-                                <div style={{ textAlign: 'center', padding: '12px 10px' }}>
-                                  <p style={{ margin: '0 0 10px', fontSize: '11.5px', color: '#64748B' }}>
-                                    {activeFieldKey === 'school_logo'
-                                      ? 'Upload your school logo (transparent PNG or JPG).'
-                                      : 'Upload your coach handwritten signature or ink stamp.'}
-                                  </p>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (activeFieldKey === 'school_logo') logoFileInputRef.current?.click();
-                                      else sigFileInputRef.current?.click();
-                                    }}
-                                    style={{
-                                      padding: '8px 18px',
-                                      background: '#0D9488',
-                                      color: '#FFFFFF',
-                                      border: 'none',
-                                      borderRadius: '8px',
-                                      fontSize: '12px',
-                                      fontWeight: 800,
-                                      cursor: 'pointer',
-                                      boxShadow: '0 2px 8px rgba(13, 148, 136, 0.3)'
-                                    }}
-                                  >
-                                    {activeFieldKey === 'school_logo' ? '📁 Choose Logo Image' : '📁 Choose Signature Photo'}
-                                  </button>
-                                </div>
-                              )}
-                            </div>
+                                )}
+                              </div>
                             )}
 
                             {/* Image Width Slider */}
@@ -6016,611 +6168,618 @@ const OurServices = () => {
             </div>
 
             <div className="os-poster-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 420px), 1fr))', gap: '24px', alignItems: 'flex-start' }}>
-            {/* Left Control Card */}
-            <div style={{ background: '#FFFFFF', borderRadius: '16px', padding: '24px', border: '1px solid #E2E8F0', boxShadow: '0 4px 16px rgba(0,0,0,0.04)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '14px' }}>
-                <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: '#F0FDFA', color: '#0D9488', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '18px' }}>
-                  🖼️
-                </div>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0F172A' }}>
-                    Official Background Photo
-                  </h3>
-                  <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#64748B' }}>
-                    Branded default image used on all student milestone share cards.
-                  </p>
-                </div>
-              </div>
-
-              {/* Upload Controls */}
-              <div style={{ background: '#F8FAFC', border: '1.5px dashed #CBD5E1', borderRadius: '12px', padding: '20px', textAlign: 'center', marginBottom: '20px' }}>
-                <input
-                  type="file"
-                  ref={fileInputRef}
-                  accept="image/*"
-                  style={{ display: 'none' }}
-                  onChange={handlePhotoUpload}
-                />
-
-                <div style={{ fontSize: '32px', marginBottom: '8px' }}>🌊</div>
-                <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A', marginBottom: '4px' }}>
-                  Upload Custom Academy Surf Photo
-                </div>
-                <div style={{ fontSize: '12px', color: '#64748B', maxWidth: '320px', margin: '0 auto 14px auto' }}>
-                  Recommended: High-resolution action photo (portrait or landscape, min 1200px width).
-                </div>
-
-                <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={uploading}
-                    style={{
-                      background: '#0D9488',
-                      color: '#FFFFFF',
-                      border: 'none',
-                      borderRadius: '8px',
-                      padding: '8px 16px',
-                      fontSize: '12.5px',
-                      fontWeight: 700,
-                      cursor: uploading ? 'not-allowed' : 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px'
-                    }}
-                  >
-                    {uploading ? '⏳ Uploading...' : '📁 Choose File'}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleSaveChanges(posterUrl)}
-                    disabled={saving || uploading}
-                    style={{
-                      background: 'linear-gradient(135deg, #0D9488 0%, #059669 100%)',
-                      color: '#FFFFFF',
-                      border: 'none',
-                      borderRadius: '8px',
-                      padding: '8px 16px',
-                      fontSize: '12.5px',
-                      fontWeight: 800,
-                      cursor: saving || uploading ? 'not-allowed' : 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      boxShadow: '0 2px 8px rgba(13, 148, 136, 0.25)'
-                    }}
-                  >
-                    {saving ? '⏳ Saving...' : '💾 Save as Default'}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPosterUrl('/surf-milestone-bg.jpg');
-                      handleSaveChanges('/surf-milestone-bg.jpg');
-                    }}
-                    style={{
-                      background: '#FFFFFF',
-                      color: '#64748B',
-                      border: '1px solid #CBD5E1',
-                      borderRadius: '8px',
-                      padding: '8px 14px',
-                      fontSize: '12.5px',
-                      fontWeight: 600,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    ↺ Reset to Default
-                  </button>
-                </div>
-              </div>
-
-              {/* Quick Presets */}
-              <div>
-                <label style={{ fontSize: '12.5px', fontWeight: 800, color: '#334155', display: 'block', marginBottom: '10px' }}>
-                  Or Choose from HD Surf Action Presets:
-                </label>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {posterPresets.map((preset, idx) => {
-                    const isSelected = posterUrl === preset.url;
-                    return (
-                      <div
-                        key={idx}
-                        onClick={() => {
-                          setPosterUrl(preset.url);
-                          handleSaveChanges(preset.url);
-                        }}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '12px',
-                          padding: '10px 14px',
-                          borderRadius: '10px',
-                          border: isSelected ? '2px solid #0D9488' : '1px solid #E2E8F0',
-                          background: isSelected ? '#F0FDFA' : '#FFFFFF',
-                          cursor: 'pointer',
-                          transition: 'all 0.15s ease'
-                        }}
-                      >
-                        <div style={{
-                          width: '48px',
-                          height: '48px',
-                          borderRadius: '8px',
-                          backgroundImage: `url(${preset.url})`,
-                          backgroundSize: 'cover',
-                          backgroundPosition: 'center',
-                          flexShrink: 0,
-                          border: '1px solid rgba(0,0,0,0.1)'
-                        }} />
-                        <div style={{ flex: 1 }}>
-                          <div style={{ fontSize: '13px', fontWeight: 800, color: isSelected ? '#0D9488' : '#0F172A' }}>
-                            {isSelected ? '✓ ' : ''}{preset.label}
-                          </div>
-                          <div style={{ fontSize: '11.5px', color: '#64748B', marginTop: '2px' }}>
-                            {preset.desc}
-                          </div>
-                        </div>
-                        {isSelected && (
-                          <span style={{ fontSize: '11px', fontWeight: 800, color: '#0D9488', background: '#CCFBF1', padding: '3px 8px', borderRadius: '6px' }}>
-                            ACTIVE
-                          </span>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            {/* Right Live Preview Card */}
-            <div style={{ background: '#FFFFFF', borderRadius: '16px', padding: '24px', border: '1px solid #E2E8F0', boxShadow: '0 4px 16px rgba(0,0,0,0.04)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
-                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0F172A', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span>👁️</span> Live Milestone Poster Preview
-                </h3>
-                <span style={{ fontSize: '11.5px', color: '#64748B', fontWeight: 600 }}>4:5 Mobile Story Card</span>
-              </div>
-
-              {/* Story Card Mockup */}
-              <div style={{
-                position: 'relative',
-                width: '100%',
-                maxWidth: '380px',
-                height: '475px',
-                margin: '0 auto',
-                borderRadius: '20px',
-                backgroundImage: `linear-gradient(180deg, rgba(15, 23, 42, 0.4) 0%, rgba(15, 23, 42, 0.95) 100%), url(${posterUrl || '/surf-milestone-bg.jpg'})`,
-                backgroundSize: 'cover',
-                backgroundPosition: 'center',
-                boxShadow: '0 20px 45px rgba(0, 0, 0, 0.25)',
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between',
-                padding: '20px',
-                boxSizing: 'border-box',
-                border: '2px solid rgba(255, 255, 255, 0.2)',
-                overflow: 'hidden'
-              }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px' }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'flex-start' }}>
-                    <span style={{ background: 'rgba(255, 255, 255, 0.15)', backdropFilter: 'blur(8px)', color: '#A7F3D0', fontSize: '9px', fontWeight: 850, padding: '3px 9px', borderRadius: '999px', border: '1px solid rgba(167, 243, 208, 0.3)' }}>
-                      THE COACH'S CUT
-                    </span>
-                    <span style={{ background: 'linear-gradient(135deg, #34D399 0%, #059669 100%)', color: '#022C22', fontSize: '9px', fontWeight: 900, padding: '3px 9px', borderRadius: '999px' }}>
-                      ✓ SESSION COMPLETE
-                    </span>
+              {/* Left Control Card */}
+              <div style={{ background: '#FFFFFF', borderRadius: '16px', padding: '24px', border: '1px solid #E2E8F0', boxShadow: '0 4px 16px rgba(0,0,0,0.04)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '14px' }}>
+                  <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: '#F0FDFA', color: '#0D9488', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '18px' }}>
+                    🖼️
                   </div>
-
-                  {/* Athnexlive Logo in Top Right Corner */}
-                  <div style={{
-                    background: 'rgba(255, 255, 255, 0.95)',
-                    padding: '4px 9px',
-                    borderRadius: '8px',
-                    boxShadow: '0 2px 8px rgba(0,0,0,0.22)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    border: '1px solid rgba(255,255,255,0.7)',
-                    backdropFilter: 'blur(4px)'
-                  }}>
-                    <img
-                      src="/athnexlive-logo.png"
-                      alt="Athnexlive"
-                      style={{ height: '18px', width: 'auto', display: 'block', objectFit: 'contain' }}
-                    />
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0F172A' }}>
+                      Official Background Photo
+                    </h3>
+                    <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#64748B' }}>
+                      Branded default image used on all student milestone share cards.
+                    </p>
                   </div>
                 </div>
 
-                <div>
-                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#A7F3D0', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
-                    {schoolName}
-                  </div>
-                  <div style={{ fontSize: '24px', fontWeight: 950, color: '#FFFFFF', letterSpacing: '-0.02em', margin: '4px 0 2px' }}>
-                    {posterAnalytics.studentName}
-                  </div>
-                  <div style={{ fontSize: '12px', color: '#CBD5E1' }}>
-                    {posterAnalytics.level} • {posterAnalytics.dateLabel}
-                  </div>
-
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', margin: '14px 0' }}>
-                    <div style={{ background: 'rgba(255,255,255,0.08)', backdropFilter: 'blur(6px)', borderRadius: '10px', padding: '8px 4px', textAlign: 'center', border: '1px solid rgba(255,255,255,0.12)' }}>
-                      <div style={{ fontSize: '18px', fontWeight: 900, color: '#FCD34D' }}>
-                        ⭐ {posterAnalytics.avgScore !== null ? `${posterAnalytics.avgScore}/10` : '--/10'}
-                      </div>
-                      <div style={{ fontSize: '8px', fontWeight: 800, color: '#FCD34D', marginTop: '2px' }}>
-                        {posterAnalytics.ratedCount > 0 ? `COACH AVG (${posterAnalytics.ratedCount})` : 'COACH SCORE'}
-                      </div>
-                    </div>
-                    <div style={{ background: 'rgba(255,255,255,0.08)', backdropFilter: 'blur(6px)', borderRadius: '10px', padding: '8px 4px', textAlign: 'center', border: '1px solid rgba(255,255,255,0.12)' }}>
-                      <div style={{ fontSize: '18px', fontWeight: 900, color: '#FFFFFF' }}>
-                        ⚡ {posterAnalytics.avgPopUp !== null ? `${posterAnalytics.avgPopUp}/10` : '--/10'}
-                      </div>
-                      <div style={{ fontSize: '8px', fontWeight: 800, color: '#A7F3D0', marginTop: '2px' }}>POP-UP SPEED</div>
-                    </div>
-                    <div style={{ background: 'rgba(255,255,255,0.08)', backdropFilter: 'blur(6px)', borderRadius: '10px', padding: '8px 4px', textAlign: 'center', border: '1px solid rgba(255,255,255,0.12)' }}>
-                      <div style={{ fontSize: '18px', fontWeight: 900, color: '#FFFFFF' }}>
-                        🌊 {posterAnalytics.avgWaves !== null ? posterAnalytics.avgWaves : '--'}
-                      </div>
-                      <div style={{ fontSize: '8px', fontWeight: 800, color: '#A7F3D0', marginTop: '2px' }}>AVG WAVES</div>
-                    </div>
-                  </div>
-
-                  <div style={{ background: 'rgba(2, 44, 34, 0.75)', backdropFilter: 'blur(6px)', borderLeft: '3px solid #34D399', borderRadius: '8px', padding: '8px 12px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <div style={{ fontSize: '8.5px', fontWeight: 800, color: '#34D399', textTransform: 'uppercase' }}>COACH VERDICT</div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <div style={{
-                          width: '18px',
-                          height: '18px',
-                          borderRadius: '50%',
-                          background: '#047857',
-                          border: '1.5px solid #34D399',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          fontSize: '9px',
-                          fontWeight: 800,
-                          color: '#FFFFFF',
-                          overflow: 'hidden',
-                          flexShrink: 0
-                        }}>
-                          {posterAnalytics.coachInitial}
-                        </div>
-                        <span style={{ fontSize: '9px', fontWeight: 700, color: '#FCD34D' }}>{posterAnalytics.coachName}</span>
-                      </div>
-                    </div>
-                    <div style={{ fontSize: '10.5px', color: '#E2E8F0', fontStyle: 'italic', marginTop: '4px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      "{posterAnalytics.verdict}"
-                    </div>
-                  </div>
-                </div>
-
-                <div style={{ textAlign: 'center', fontSize: '9.5px', color: '#94A3B8', borderTop: '1px solid rgba(255,255,255,0.15)', paddingTop: '8px' }}>
-                  athnexlive.com
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ══ ADD COURSE DURATION CERTIFICATE MODAL ══ */}
-      {showAddCourseModal && (
-        <div
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            background: 'rgba(15, 23, 42, 0.75)',
-            backdropFilter: 'blur(5px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 10000,
-            padding: '16px'
-          }}
-          onClick={(e) => { if (e.target === e.currentTarget) setShowAddCourseModal(false); }}
-        >
-          <div
-            style={{
-              background: '#FFFFFF',
-              borderRadius: '20px',
-              padding: '26px 28px',
-              width: '500px',
-              maxWidth: '100%',
-              boxShadow: '0 25px 60px rgba(0,0,0,0.25)',
-              fontFamily: "'Outfit', 'Plus Jakarta Sans', sans-serif"
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '18px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <div style={{ width: '42px', height: '42px', borderRadius: '12px', background: '#F0FDFA', color: '#0D9488', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '20px' }}>
-                  ➕
-                </div>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#0F172A' }}>
-                    Add Course Certificate (Any Days)
-                  </h3>
-                  <p style={{ margin: '3px 0 0', fontSize: '12px', color: '#64748B' }}>
-                    Configure a separate certificate for any course duration.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowAddCourseModal(false)}
-                style={{ background: 'none', border: 'none', fontSize: '18px', color: '#94A3B8', cursor: 'pointer' }}
-              >
-                ✕
-              </button>
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', marginBottom: '22px' }}>
-              {/* Days input */}
-              <div>
-                <label style={{ fontSize: '12px', fontWeight: 800, color: '#334155', display: 'block', marginBottom: '6px' }}>
-                  Course Duration (Number of Days):
-                </label>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                {/* Upload Controls */}
+                <div style={{ background: '#F8FAFC', border: '1.5px dashed #CBD5E1', borderRadius: '12px', padding: '20px', textAlign: 'center', marginBottom: '20px' }}>
                   <input
-                    type="number"
-                    min="1"
-                    max="365"
-                    value={newCourseDays}
-                    onChange={(e) => {
-                      const val = Math.max(1, parseInt(e.target.value, 10) || 1);
-                      setNewCourseDays(val);
-                      setNewCourseTitle(`${val}-Day Surf Training Course`);
-                    }}
-                    style={{
-                      width: '100px',
-                      padding: '10px 14px',
-                      borderRadius: '8px',
-                      border: '1.5px solid #CBD5E1',
-                      fontSize: '15px',
-                      fontWeight: 800,
-                      color: '#0F172A'
-                    }}
+                    type="file"
+                    ref={fileInputRef}
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    onChange={handlePhotoUpload}
                   />
-                  <span style={{ fontSize: '13px', color: '#64748B', fontWeight: 600 }}>
-                    Days Course ({newCourseDays} completed sessions to unlock)
-                  </span>
-                </div>
 
-                {/* Quick Presets */}
-                <div style={{ display: 'flex', gap: '6px', marginTop: '10px', flexWrap: 'wrap' }}>
-                  {[1, 2, 3, 5, 7, 10, 14, 21, 30].map(d => (
+                  <div style={{ fontSize: '32px', marginBottom: '8px' }}>🌊</div>
+                  <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A', marginBottom: '4px' }}>
+                    Upload Custom Academy Surf Photo
+                  </div>
+                  <div style={{ fontSize: '12px', color: '#64748B', maxWidth: '320px', margin: '0 auto 14px auto' }}>
+                    Recommended: High-resolution action photo (portrait or landscape, min 1200px width).
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' }}>
                     <button
-                      key={d}
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={uploading}
+                      style={{
+                        background: '#0D9488',
+                        color: '#FFFFFF',
+                        border: 'none',
+                        borderRadius: '8px',
+                        padding: '8px 16px',
+                        fontSize: '12.5px',
+                        fontWeight: 700,
+                        cursor: uploading ? 'not-allowed' : 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px'
+                      }}
+                    >
+                      {uploading ? '⏳ Uploading...' : '📁 Choose File'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleSaveChanges(posterUrl)}
+                      disabled={saving || uploading}
+                      style={{
+                        background: 'linear-gradient(135deg, #0D9488 0%, #059669 100%)',
+                        color: '#FFFFFF',
+                        border: 'none',
+                        borderRadius: '8px',
+                        padding: '8px 16px',
+                        fontSize: '12.5px',
+                        fontWeight: 800,
+                        cursor: saving || uploading ? 'not-allowed' : 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        boxShadow: '0 2px 8px rgba(13, 148, 136, 0.25)'
+                      }}
+                    >
+                      {saving ? '⏳ Saving...' : '💾 Save as Default'}
+                    </button>
+
+                    <button
                       type="button"
                       onClick={() => {
-                        setNewCourseDays(d);
-                        setNewCourseTitle(`${d}-Day Surf Training Course`);
+                        setPosterUrl('/surf-milestone-bg.jpg');
+                        handleSaveChanges('/surf-milestone-bg.jpg');
                       }}
                       style={{
-                        background: newCourseDays === d ? '#0D9488' : '#F1F5F9',
-                        color: newCourseDays === d ? '#FFFFFF' : '#475569',
-                        border: 'none',
-                        borderRadius: '6px',
-                        padding: '4px 10px',
-                        fontSize: '11px',
-                        fontWeight: 750,
+                        background: '#FFFFFF',
+                        color: '#64748B',
+                        border: '1px solid #CBD5E1',
+                        borderRadius: '8px',
+                        padding: '8px 14px',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
                         cursor: 'pointer'
                       }}
                     >
-                      {d} {d === 1 ? 'Day' : 'Days'}
+                      ↺ Reset to Default
                     </button>
-                  ))}
+                  </div>
                 </div>
-              </div>
 
-              {/* Course Title */}
-              <div>
-                <label style={{ fontSize: '12px', fontWeight: 800, color: '#334155', display: 'block', marginBottom: '6px' }}>
-                  Course / Program Title:
-                </label>
-                <input
-                  type="text"
-                  value={newCourseTitle}
-                  onChange={(e) => setNewCourseTitle(e.target.value)}
-                  placeholder="e.g. 7-Day Advanced Ocean Masterclass"
-                  style={{
-                    width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: '8px',
-                    border: '1.5px solid #CBD5E1',
-                    fontSize: '13.5px',
-                    boxSizing: 'border-box'
-                  }}
-                />
-              </div>
-
-              {/* Copy Initial Design From */}
-              <div>
-                <label style={{ fontSize: '12px', fontWeight: 800, color: '#334155', display: 'block', marginBottom: '6px' }}>
-                  Initial Template Design & Coordinates:
-                </label>
-                <select
-                  value={newCourseCopyFrom}
-                  onChange={(e) => setNewCourseCopyFrom(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: '8px',
-                    border: '1.5px solid #CBD5E1',
-                    fontSize: '13px',
-                    background: '#FFFFFF',
-                    boxSizing: 'border-box'
-                  }}
-                >
-                  <option value="">Use Official Athnex Default Certificate</option>
-                  {Object.entries(certConfig.courses || defaultCourseCertificates).map(([cKey, cData]) => (
-                    <option key={cKey} value={cKey}>
-                      Copy design from {cData.courseName || cKey}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                onClick={() => setShowAddCourseModal(false)}
-                style={{
-                  background: '#F1F5F9',
-                  color: '#475569',
-                  border: 'none',
-                  borderRadius: '10px',
-                  padding: '10px 18px',
-                  fontSize: '13px',
-                  fontWeight: 700,
-                  cursor: 'pointer'
-                }}
-              >
-                Cancel
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleAddCourseCertificate(newCourseDays, newCourseTitle, newCourseCopyFrom)}
-                style={{
-                  background: 'linear-gradient(135deg, #0D9488 0%, #059669 100%)',
-                  color: '#FFFFFF',
-                  border: 'none',
-                  borderRadius: '10px',
-                  padding: '10px 22px',
-                  fontSize: '13px',
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  boxShadow: '0 4px 14px rgba(13, 148, 136, 0.35)'
-                }}
-              >
-                <span>➕</span> Create Certificate
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ══ COPY DESIGN ACROSS COURSES MODAL ══ */}
-      {showCopyModal && (
-        <div
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            background: 'rgba(15, 23, 42, 0.75)',
-            backdropFilter: 'blur(5px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 10000,
-            padding: '16px'
-          }}
-          onClick={(e) => { if (e.target === e.currentTarget) setShowCopyModal(false); }}
-        >
-          <div
-            style={{
-              background: '#FFFFFF',
-              borderRadius: '20px',
-              padding: '24px 28px',
-              width: '460px',
-              maxWidth: '100%',
-              boxShadow: '0 25px 60px rgba(0,0,0,0.25)',
-              fontFamily: "'Outfit', 'Plus Jakarta Sans', sans-serif"
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <div style={{ width: '40px', height: '40px', borderRadius: '10px', background: '#F0FDFA', color: '#0D9488', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '18px' }}>
-                  📋
-                </div>
+                {/* Quick Presets */}
                 <div>
-                  <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: '#0F172A' }}>
-                    Copy Design to Other Course
-                  </h3>
-                  <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#64748B' }}>
-                    Replicate current layout & background to another course certificate.
-                  </p>
+                  <label style={{ fontSize: '12.5px', fontWeight: 800, color: '#334155', display: 'block', marginBottom: '10px' }}>
+                    Or Choose from HD Surf Action Presets:
+                  </label>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {posterPresets.map((preset, idx) => {
+                      const isSelected = posterUrl === preset.url;
+                      return (
+                        <div
+                          key={idx}
+                          onClick={() => {
+                            setPosterUrl(preset.url);
+                            handleSaveChanges(preset.url);
+                          }}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '12px',
+                            padding: '10px 14px',
+                            borderRadius: '10px',
+                            border: isSelected ? '2px solid #0D9488' : '1px solid #E2E8F0',
+                            background: isSelected ? '#F0FDFA' : '#FFFFFF',
+                            cursor: 'pointer',
+                            transition: 'all 0.15s ease'
+                          }}
+                        >
+                          <div style={{
+                            width: '48px',
+                            height: '48px',
+                            borderRadius: '8px',
+                            backgroundImage: `url(${preset.url})`,
+                            backgroundSize: 'cover',
+                            backgroundPosition: 'center',
+                            flexShrink: 0,
+                            border: '1px solid rgba(0,0,0,0.1)'
+                          }} />
+                          <div style={{ flex: 1 }}>
+                            <div style={{ fontSize: '13px', fontWeight: 800, color: isSelected ? '#0D9488' : '#0F172A' }}>
+                              {isSelected ? '✓ ' : ''}{preset.label}
+                            </div>
+                            <div style={{ fontSize: '11.5px', color: '#64748B', marginTop: '2px' }}>
+                              {preset.desc}
+                            </div>
+                          </div>
+                          {isSelected && (
+                            <span style={{ fontSize: '11px', fontWeight: 800, color: '#0D9488', background: '#CCFBF1', padding: '3px 8px', borderRadius: '6px' }}>
+                              ACTIVE
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowCopyModal(false)}
-                style={{ background: 'none', border: 'none', fontSize: '18px', color: '#94A3B8', cursor: 'pointer' }}
-              >
-                ✕
-              </button>
-            </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '18px' }}>
-              <button
-                type="button"
-                onClick={() => handleCloneAcrossCourses('all')}
-                style={{
-                  padding: '12px 16px',
-                  borderRadius: '10px',
-                  border: '1.5px solid #0D9488',
-                  background: '#F0FDFA',
-                  color: '#0D9488',
-                  fontSize: '13px',
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                  textAlign: 'left',
+              {/* Right Live Preview Card */}
+              <div style={{ background: '#FFFFFF', borderRadius: '16px', padding: '24px', border: '1px solid #E2E8F0', boxShadow: '0 4px 16px rgba(0,0,0,0.04)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+                  <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0F172A', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <span>👁️</span> Live Milestone Poster Preview
+                  </h3>
+                  <span style={{ fontSize: '11.5px', color: '#64748B', fontWeight: 600 }}>4:5 Mobile Story Card</span>
+                </div>
+
+                {/* Story Card Mockup */}
+                <div style={{
+                  position: 'relative',
+                  width: '100%',
+                  maxWidth: '380px',
+                  height: '475px',
+                  margin: '0 auto',
+                  borderRadius: '20px',
+                  backgroundImage: `linear-gradient(180deg, rgba(15, 23, 42, 0.4) 0%, rgba(15, 23, 42, 0.95) 100%), url(${posterUrl || '/surf-milestone-bg.jpg'})`,
+                  backgroundSize: 'cover',
+                  backgroundPosition: 'center',
+                  boxShadow: '0 20px 45px rgba(0, 0, 0, 0.25)',
                   display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between'
-                }}
-              >
-                <span>✨ Replicate to ALL Other Courses</span>
-                <span>Copy All →</span>
-              </button>
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  padding: '20px',
+                  boxSizing: 'border-box',
+                  border: '2px solid rgba(255, 255, 255, 0.2)',
+                  overflow: 'hidden'
+                }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'flex-start' }}>
+                      <span style={{ background: 'rgba(255, 255, 255, 0.15)', backdropFilter: 'blur(8px)', color: '#A7F3D0', fontSize: '9px', fontWeight: 850, padding: '3px 9px', borderRadius: '999px', border: '1px solid rgba(167, 243, 208, 0.3)' }}>
+                        THE COACH'S CUT
+                      </span>
+                      <span style={{ background: 'linear-gradient(135deg, #34D399 0%, #059669 100%)', color: '#022C22', fontSize: '9px', fontWeight: 900, padding: '3px 9px', borderRadius: '999px' }}>
+                        ✓ SESSION COMPLETE
+                      </span>
+                    </div>
 
-              <div style={{ fontSize: '11.5px', fontWeight: 750, color: '#64748B', margin: '8px 0 2px' }}>
-                Or select specific target course:
-              </div>
-
-              {Object.entries(certConfig.courses || defaultCourseCertificates)
-                .filter(([cKey]) => cKey !== selectedCourseKey)
-                .map(([cKey, cData]) => (
-                  <button
-                    key={cKey}
-                    type="button"
-                    onClick={() => handleCloneAcrossCourses(cKey)}
-                    style={{
-                      padding: '10px 14px',
-                      borderRadius: '10px',
-                      border: '1px solid #CBD5E1',
-                      background: '#FFFFFF',
-                      color: '#0F172A',
-                      fontSize: '12.5px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      textAlign: 'left',
+                    {/* Athnexlive Logo in Top Right Corner */}
+                    <div style={{
+                      background: 'rgba(255, 255, 255, 0.95)',
+                      padding: '4px 9px',
+                      borderRadius: '8px',
+                      boxShadow: '0 2px 8px rgba(0,0,0,0.22)',
                       display: 'flex',
                       alignItems: 'center',
-                      justifyContent: 'space-between'
-                    }}
-                    onMouseOver={(e) => { e.currentTarget.style.borderColor = '#0D9488'; e.currentTarget.style.background = '#F8FAFC'; }}
-                    onMouseOut={(e) => { e.currentTarget.style.borderColor = '#CBD5E1'; e.currentTarget.style.background = '#FFFFFF'; }}
-                  >
-                    <span>{cData.courseName || `${cData.days || 3}-Day Course`}</span>
-                    <span style={{ fontSize: '11.5px', color: '#0D9488', fontWeight: 800 }}>Copy Here →</span>
-                  </button>
-                ))}
+                      justifyContent: 'center',
+                      border: '1px solid rgba(255,255,255,0.7)',
+                      backdropFilter: 'blur(4px)'
+                    }}>
+                      <img
+                        src="/athnexlive-logo.png"
+                        alt="Athnexlive"
+                        style={{ height: '18px', width: 'auto', display: 'block', objectFit: 'contain' }}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#A7F3D0', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+                      {schoolName}
+                    </div>
+                    <div style={{ fontSize: '24px', fontWeight: 950, color: '#FFFFFF', letterSpacing: '-0.02em', margin: '4px 0 2px' }}>
+                      {posterAnalytics.studentName}
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#CBD5E1' }}>
+                      {posterAnalytics.level} • {posterAnalytics.dateLabel}
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', margin: '14px 0' }}>
+                      <div style={{ background: 'rgba(255,255,255,0.08)', backdropFilter: 'blur(6px)', borderRadius: '10px', padding: '8px 4px', textAlign: 'center', border: '1px solid rgba(255,255,255,0.12)' }}>
+                        <div style={{ fontSize: '18px', fontWeight: 900, color: '#FCD34D' }}>
+                          ⭐ {posterAnalytics.avgScore !== null ? `${posterAnalytics.avgScore}/10` : '--/10'}
+                        </div>
+                        <div style={{ fontSize: '8px', fontWeight: 800, color: '#FCD34D', marginTop: '2px' }}>
+                          {posterAnalytics.ratedCount > 0 ? `COACH AVG (${posterAnalytics.ratedCount})` : 'COACH SCORE'}
+                        </div>
+                      </div>
+                      <div style={{ background: 'rgba(255,255,255,0.08)', backdropFilter: 'blur(6px)', borderRadius: '10px', padding: '8px 4px', textAlign: 'center', border: '1px solid rgba(255,255,255,0.12)' }}>
+                        <div style={{ fontSize: '18px', fontWeight: 900, color: '#FFFFFF' }}>
+                          ⚡ {posterAnalytics.avgPopUp !== null ? `${posterAnalytics.avgPopUp}/10` : '--/10'}
+                        </div>
+                        <div style={{ fontSize: '8px', fontWeight: 800, color: '#A7F3D0', marginTop: '2px' }}>POP-UP SPEED</div>
+                      </div>
+                      <div style={{ background: 'rgba(255,255,255,0.08)', backdropFilter: 'blur(6px)', borderRadius: '10px', padding: '8px 4px', textAlign: 'center', border: '1px solid rgba(255,255,255,0.12)' }}>
+                        <div style={{ fontSize: '18px', fontWeight: 900, color: '#FFFFFF' }}>
+                          🌊 {posterAnalytics.avgWaves !== null ? posterAnalytics.avgWaves : '--'}
+                        </div>
+                        <div style={{ fontSize: '8px', fontWeight: 800, color: '#A7F3D0', marginTop: '2px' }}>AVG WAVES</div>
+                      </div>
+                    </div>
+
+                    <div style={{ background: 'rgba(2, 44, 34, 0.75)', backdropFilter: 'blur(6px)', borderLeft: '3px solid #34D399', borderRadius: '8px', padding: '8px 12px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div style={{ fontSize: '8.5px', fontWeight: 800, color: '#34D399', textTransform: 'uppercase' }}>COACH VERDICT</div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <div style={{
+                            width: '18px',
+                            height: '18px',
+                            borderRadius: '50%',
+                            background: '#047857',
+                            border: '1.5px solid #34D399',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: '9px',
+                            fontWeight: 800,
+                            color: '#FFFFFF',
+                            overflow: 'hidden',
+                            flexShrink: 0
+                          }}>
+                            {posterAnalytics.coachInitial}
+                          </div>
+                          <span style={{ fontSize: '9px', fontWeight: 700, color: '#FCD34D' }}>{posterAnalytics.coachName}</span>
+                        </div>
+                      </div>
+                      <div style={{ fontSize: '10.5px', color: '#E2E8F0', fontStyle: 'italic', marginTop: '4px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        "{posterAnalytics.verdict}"
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ textAlign: 'center', fontSize: '9.5px', color: '#94A3B8', borderTop: '1px solid rgba(255,255,255,0.15)', paddingTop: '8px' }}>
+                    athnexlive.com
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+
+        {/* ══ ADD COURSE DURATION CERTIFICATE MODAL ══ */}
+        {showAddCourseModal && (
+          <div
+            style={{
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              background: 'rgba(15, 23, 42, 0.75)',
+              backdropFilter: 'blur(5px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              zIndex: 10000,
+              padding: '16px'
+            }}
+            onClick={(e) => { if (e.target === e.currentTarget) setShowAddCourseModal(false); }}
+          >
+            <div
+              style={{
+                background: '#FFFFFF',
+                borderRadius: '20px',
+                padding: '26px 28px',
+                width: '500px',
+                maxWidth: '100%',
+                boxShadow: '0 25px 60px rgba(0,0,0,0.25)',
+                fontFamily: "'Outfit', 'Plus Jakarta Sans', sans-serif"
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '18px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div style={{ width: '42px', height: '42px', borderRadius: '12px', background: '#F0FDFA', color: '#0D9488', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '20px' }}>
+                    ➕
+                  </div>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#0F172A' }}>
+                      Add Course Certificate (Any Days)
+                    </h3>
+                    <p style={{ margin: '3px 0 0', fontSize: '12px', color: '#64748B' }}>
+                      Configure a separate certificate for any course duration.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAddCourseModal(false)}
+                  style={{ background: 'none', border: 'none', fontSize: '18px', color: '#94A3B8', cursor: 'pointer' }}
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', marginBottom: '22px' }}>
+                {/* Days input */}
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 800, color: '#334155', display: 'block', marginBottom: '6px' }}>
+                    Course Duration (Number of Days):
+                  </label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <input
+                      type="number"
+                      min="1"
+                      max="365"
+                      value={newCourseDays}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (raw === '') {
+                          setNewCourseDays('');
+                          return;
+                        }
+                        const parsed = parseInt(raw, 10);
+                        if (isNaN(parsed)) return;
+                        const clamped = Math.min(365, Math.max(1, parsed));
+                        setNewCourseDays(clamped);
+                        setNewCourseTitle(`${clamped}-Day Surf Training Course`);
+                      }}
+                      style={{
+                        width: '100px',
+                        padding: '10px 14px',
+                        borderRadius: '8px',
+                        border: '1.5px solid #CBD5E1',
+                        fontSize: '15px',
+                        fontWeight: 800,
+                        color: '#0F172A'
+                      }}
+                    />
+                    <span style={{ fontSize: '13px', color: '#64748B', fontWeight: 600 }}>
+                      Days Course ({newCourseDays || '—'} completed sessions to unlock)
+                    </span>
+                  </div>
+
+                  {/* Quick Presets */}
+                  <div style={{ display: 'flex', gap: '6px', marginTop: '10px', flexWrap: 'wrap' }}>
+                    {[1, 2, 3, 5, 7, 10, 14, 21, 30].map(d => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => {
+                          setNewCourseDays(d);
+                          setNewCourseTitle(`${d}-Day Surf Training Course`);
+                        }}
+                        style={{
+                          background: newCourseDays === d ? '#0D9488' : '#F1F5F9',
+                          color: newCourseDays === d ? '#FFFFFF' : '#475569',
+                          border: 'none',
+                          borderRadius: '6px',
+                          padding: '4px 10px',
+                          fontSize: '11px',
+                          fontWeight: 750,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {d} {d === 1 ? 'Day' : 'Days'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Course Title */}
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 800, color: '#334155', display: 'block', marginBottom: '6px' }}>
+                    Course / Program Title:
+                  </label>
+                  <input
+                    type="text"
+                    value={newCourseTitle}
+                    onChange={(e) => setNewCourseTitle(e.target.value)}
+                    placeholder="e.g. 7-Day Advanced Ocean Masterclass"
+                    style={{
+                      width: '100%',
+                      padding: '10px 14px',
+                      borderRadius: '8px',
+                      border: '1.5px solid #CBD5E1',
+                      fontSize: '13.5px',
+                      boxSizing: 'border-box'
+                    }}
+                  />
+                </div>
+
+                {/* Copy Initial Design From */}
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 800, color: '#334155', display: 'block', marginBottom: '6px' }}>
+                    Initial Template Design & Coordinates:
+                  </label>
+                  <select
+                    value={newCourseCopyFrom}
+                    onChange={(e) => setNewCourseCopyFrom(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '10px 14px',
+                      borderRadius: '8px',
+                      border: '1.5px solid #CBD5E1',
+                      fontSize: '13px',
+                      background: '#FFFFFF',
+                      boxSizing: 'border-box'
+                    }}
+                  >
+                    <option value="">Use Official Athnex Default Certificate</option>
+                    {Object.entries(certConfig.courses || defaultCourseCertificates).map(([cKey, cData]) => (
+                      <option key={cKey} value={cKey}>
+                        Copy design from {cData.courseName || cKey}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowAddCourseModal(false)}
+                  style={{
+                    background: '#F1F5F9',
+                    color: '#475569',
+                    border: 'none',
+                    borderRadius: '10px',
+                    padding: '10px 18px',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleAddCourseCertificate(newCourseDays, newCourseTitle, newCourseCopyFrom)}
+                  style={{
+                    background: 'linear-gradient(135deg, #0D9488 0%, #059669 100%)',
+                    color: '#FFFFFF',
+                    border: 'none',
+                    borderRadius: '10px',
+                    padding: '10px 22px',
+                    fontSize: '13px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    boxShadow: '0 4px 14px rgba(13, 148, 136, 0.35)'
+                  }}
+                >
+                  <span>➕</span> Create Certificate
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ══ COPY DESIGN ACROSS COURSES MODAL ══ */}
+        {showCopyModal && (
+          <div
+            style={{
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              background: 'rgba(15, 23, 42, 0.75)',
+              backdropFilter: 'blur(5px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              zIndex: 10000,
+              padding: '16px'
+            }}
+            onClick={(e) => { if (e.target === e.currentTarget) setShowCopyModal(false); }}
+          >
+            <div
+              style={{
+                background: '#FFFFFF',
+                borderRadius: '20px',
+                padding: '24px 28px',
+                width: '460px',
+                maxWidth: '100%',
+                boxShadow: '0 25px 60px rgba(0,0,0,0.25)',
+                fontFamily: "'Outfit', 'Plus Jakarta Sans', sans-serif"
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <div style={{ width: '40px', height: '40px', borderRadius: '10px', background: '#F0FDFA', color: '#0D9488', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '18px' }}>
+                    📋
+                  </div>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: '#0F172A' }}>
+                      Copy Design to Other Course
+                    </h3>
+                    <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#64748B' }}>
+                      Replicate current layout & background to another course certificate.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCopyModal(false)}
+                  style={{ background: 'none', border: 'none', fontSize: '18px', color: '#94A3B8', cursor: 'pointer' }}
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '18px' }}>
+                <button
+                  type="button"
+                  onClick={() => handleCloneAcrossCourses('all')}
+                  style={{
+                    padding: '12px 16px',
+                    borderRadius: '10px',
+                    border: '1.5px solid #0D9488',
+                    background: '#F0FDFA',
+                    color: '#0D9488',
+                    fontSize: '13px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between'
+                  }}
+                >
+                  <span>✨ Replicate to ALL Other Courses</span>
+                  <span>Copy All →</span>
+                </button>
+
+                <div style={{ fontSize: '11.5px', fontWeight: 750, color: '#64748B', margin: '8px 0 2px' }}>
+                  Or select specific target course:
+                </div>
+
+                {Object.entries(certConfig.courses || defaultCourseCertificates)
+                  .filter(([cKey]) => cKey !== selectedCourseKey)
+                  .map(([cKey, cData]) => (
+                    <button
+                      key={cKey}
+                      type="button"
+                      onClick={() => handleCloneAcrossCourses(cKey)}
+                      style={{
+                        padding: '10px 14px',
+                        borderRadius: '10px',
+                        border: '1px solid #CBD5E1',
+                        background: '#FFFFFF',
+                        color: '#0F172A',
+                        fontSize: '12.5px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between'
+                      }}
+                      onMouseOver={(e) => { e.currentTarget.style.borderColor = '#0D9488'; e.currentTarget.style.background = '#F8FAFC'; }}
+                      onMouseOut={(e) => { e.currentTarget.style.borderColor = '#CBD5E1'; e.currentTarget.style.background = '#FFFFFF'; }}
+                    >
+                      <span>{cData.courseName || `${cData.days || 3}-Day Course`}</span>
+                      <span style={{ fontSize: '11.5px', color: '#0D9488', fontWeight: 800 }}>Copy Here →</span>
+                    </button>
+                  ))}
+              </div>
+            </div>
+          </div>
+        )}
         {/* ══════════════════════════════════════════════════════════════════════
             TAB 3: SERVICES CATALOGUE (Sessions, Rentals, Meals, Add-ons)
         ══════════════════════════════════════════════════════════════════════ */}
@@ -6779,7 +6938,7 @@ const OurServices = () => {
                       <thead>
                         <tr style={{ background: '#F8FAFC', borderBottom: '1px solid #E2E8F0', fontSize: '11px', fontWeight: 800, color: '#64748B', textTransform: 'uppercase' }}>
                           <th style={{ padding: '13px 22px' }}>Service / Type</th>
-                          <th style={{ padding: '13px 16px' }}>Price · INR</th>
+                          <th style={{ padding: '13px 16px' }}>Price · {currencyCode}</th>
                           <th style={{ padding: '13px 16px' }}>Availability</th>
                           <th style={{ padding: '13px 16px' }}>Visibility</th>
                           <th style={{ padding: '13px 22px', textAlign: 'right' }}>Action</th>
@@ -6813,7 +6972,7 @@ const OurServices = () => {
                                 )}
                               </td>
                               <td style={{ padding: '14px 16px', fontSize: '13.5px', fontWeight: 700, color: '#0F172A', whiteSpace: 'nowrap' }}>
-                                ₹{Number(svc.price || 0).toLocaleString('en-IN')} / {svc.unit || 'person'}
+                                {sym}{fmtPrice(svc.price)} / {svc.unit || 'person'}
                               </td>
                               <td style={{ padding: '14px 16px', fontSize: '13px', color: '#334155' }}>
                                 {svc.availability || (isDraft ? 'Not scheduled' : 'Available')}
@@ -7009,7 +7168,7 @@ const OurServices = () => {
                         <option value="Stay">Stay</option>
                       </select>
                       <div style={{ fontSize: '11.5px', color: '#0D9488', marginTop: '5px', fontWeight: 600 }}>
-                        Choose a label: Session · Rental · Meals · Add-ons · Stay · Prices use INR (₹).
+                        Choose a label: Session · Rental · Meals · Add-ons · Stay · Prices use {currencyCode} ({sym}).
                       </div>
                     </div>
 
@@ -7019,7 +7178,13 @@ const OurServices = () => {
                         type="text"
                         required
                         value={serviceForm.name}
-                        onChange={(e) => setServiceForm(prev => ({ ...prev, name: e.target.value }))}
+                        onChange={(e) => {
+                          const nextName = e.target.value;
+                          setServiceForm(prev => ({ ...prev, name: nextName }));
+                          if (nextName.trim() && feedback?.type === 'error' && feedback?.text?.toLowerCase().includes('service name')) {
+                            setFeedback({ text: '', type: '' });
+                          }
+                        }}
                         placeholder={
                           serviceForm.category === 'Meals'
                             ? 'e.g., Breakfast, Lunch, Dinner'
@@ -7107,7 +7272,7 @@ const OurServices = () => {
                       {serviceForm.category !== 'Session' && (
                         <div>
                           <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
-                            {serviceForm.category === 'Meals' ? 'Price per person / meal · INR (₹)' : 'Price · INR (₹)'}
+                            {serviceForm.category === 'Meals' ? `Price per person / meal · ${currencyCode} (${sym})` : `Price · ${currencyCode} (${sym})`}
                           </label>
                           <input
                             type="number"
@@ -7263,8 +7428,8 @@ const OurServices = () => {
                                   ? String(serviceForm.displayPriceDays) === String(tier.days)
                                   : idx === 0);
                               return (
-                                <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1fr 1.1fr auto auto', gap: '8px', alignItems: 'center' }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#FFFFFF', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '0 10px' }}>
+                                <div key={idx} style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+                                  <div style={{ flex: '1 1 135px', minWidth: '125px', display: 'flex', alignItems: 'center', gap: '6px', background: '#FFFFFF', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '0 10px', boxSizing: 'border-box' }}>
                                     <input
                                       type="number"
                                       min="1"
@@ -7279,14 +7444,14 @@ const OurServices = () => {
                                         }));
                                       }}
                                       placeholder="3"
-                                      style={{ width: '100%', padding: '8px 0', border: 'none', outline: 'none', fontSize: '13px', fontWeight: 700, color: '#0F172A' }}
+                                      style={{ width: '100%', minWidth: '36px', padding: '8px 0', border: 'none', outline: 'none', fontSize: '13px', fontWeight: 700, color: '#0F172A' }}
                                     />
                                     <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748B', whiteSpace: 'nowrap' }}>
                                       {Number(tier.days) === 1 ? 'Day / Session' : 'Days / Session'}
                                     </span>
                                   </div>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#FFFFFF', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '0 10px' }}>
-                                    <span style={{ fontSize: '13px', fontWeight: 700, color: '#0F766E' }}>₹</span>
+                                  <div style={{ flex: '1 1 145px', minWidth: '135px', display: 'flex', alignItems: 'center', gap: '6px', background: '#FFFFFF', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '0 10px', boxSizing: 'border-box' }}>
+                                    <span style={{ fontSize: '13px', fontWeight: 700, color: '#0F766E' }}>{sym}</span>
                                     <input
                                       type="number"
                                       min="0"
@@ -7313,7 +7478,7 @@ const OurServices = () => {
                                         });
                                       }}
                                       placeholder="Amount per person"
-                                      style={{ width: '100%', padding: '8px 0', border: 'none', outline: 'none', fontSize: '13px', fontWeight: 700, color: '#0F172A' }}
+                                      style={{ width: '100%', minWidth: '60px', padding: '8px 0', border: 'none', outline: 'none', fontSize: '13px', fontWeight: 700, color: '#0F172A' }}
                                     />
                                   </div>
                                   <button
@@ -7661,46 +7826,89 @@ const OurServices = () => {
                     )}
 
                     {serviceForm.category === 'Session' && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', padding: '10px 14px', background: '#F8FAFC', borderRadius: '10px', border: '1px solid #E2E8F0', alignItems: 'center' }}>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 600, color: '#0F172A', cursor: 'pointer' }}>
-                        <input
-                          type="checkbox"
-                          checked={serviceForm.equipmentIncluded}
-                          onChange={(e) => setServiceForm(prev => ({ ...prev, equipmentIncluded: e.target.checked }))}
-                          style={{ accentColor: '#0D9488' }}
-                        />
-                        Equipment included
-                      </label>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 600, color: '#0F172A' }}>
-                        Minimum age:
-                        <input
-                          type="number"
-                          min="0"
-                          value={serviceForm.minAge}
-                          onChange={(e) => setServiceForm(prev => ({ ...prev, minAge: e.target.value }))}
-                          style={{ width: '56px', padding: '4px 6px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px' }}
-                        />
-                      </label>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 600, color: '#0F172A', cursor: 'pointer' }}>
-                        <input
-                          type="checkbox"
-                          checked={serviceForm.collectExperienceAndEmergency}
-                          onChange={(e) => setServiceForm(prev => ({ ...prev, collectExperienceAndEmergency: e.target.checked }))}
-                          style={{ accentColor: '#0D9488' }}
-                        />
-                        Collect experience level & emergency contact
-                      </label>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 600, color: '#0F172A', cursor: 'pointer' }}>
-                        <input
-                          type="checkbox"
-                          checked={Boolean(serviceForm.allowFlexibleDates)}
-                          onChange={(e) => setServiceForm(prev => ({ ...prev, allowFlexibleDates: e.target.checked }))}
-                          style={{ accentColor: '#0D9488' }}
-                        />
-                        Allow Flexible Dates (Customers can pick multiple custom dates)
-                      </label>
-                    </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', padding: '10px 14px', background: '#F8FAFC', borderRadius: '10px', border: '1px solid #E2E8F0', alignItems: 'center' }}>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 600, color: '#0F172A', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={serviceForm.equipmentIncluded}
+                            onChange={(e) => setServiceForm(prev => ({ ...prev, equipmentIncluded: e.target.checked }))}
+                            style={{ accentColor: '#0D9488' }}
+                          />
+                          Equipment included
+                        </label>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 600, color: '#0F172A' }}>
+                          Minimum age:
+                          <input
+                            type="number"
+                            min="0"
+                            value={serviceForm.minAge}
+                            onChange={(e) => setServiceForm(prev => ({ ...prev, minAge: e.target.value }))}
+                            style={{ width: '56px', padding: '4px 6px', borderRadius: '6px', border: '1px solid #CBD5E1', fontSize: '12px' }}
+                          />
+                        </label>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 600, color: '#0F172A', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={serviceForm.collectExperienceAndEmergency}
+                            onChange={(e) => setServiceForm(prev => ({ ...prev, collectExperienceAndEmergency: e.target.checked }))}
+                            style={{ accentColor: '#0D9488' }}
+                          />
+                          Collect experience level & emergency contact
+                        </label>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 600, color: '#0F172A', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(serviceForm.allowFlexibleDates)}
+                            onChange={(e) => setServiceForm(prev => ({ ...prev, allowFlexibleDates: e.target.checked }))}
+                            style={{ accentColor: '#0D9488' }}
+                          />
+                          Allow Flexible Dates (Customers can pick multiple custom dates)
+                        </label>
+                      </div>
                     )}
+
+                    {/* Highlight as Popular Toggle (available for all service types) */}
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '12px',
+                        flexWrap: 'wrap',
+                        padding: '12px 14px',
+                        borderRadius: '12px',
+                        border: serviceForm.isPopular ? '1.5px solid #F59E0B' : '1px solid #E2E8F0',
+                        background: serviceForm.isPopular ? '#FFFBEB' : '#F8FAFC',
+                        transition: 'all 0.15s ease',
+                      }}
+                    >
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                        <span style={{ fontSize: '13px', fontWeight: 800, color: serviceForm.isPopular ? '#B45309' : '#0F172A' }}>
+                          ★ Highlight as Popular
+                        </span>
+                        <span style={{ fontSize: '11.5px', color: '#64748B', fontWeight: 500 }}>
+                          Enable to highlight this service with a Popular badge on the public booking page.
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setServiceForm(prev => ({ ...prev, isPopular: !prev.isPopular }))}
+                        style={{
+                          padding: '7px 14px',
+                          borderRadius: '999px',
+                          border: serviceForm.isPopular ? '1px solid #D97706' : '1px solid #CBD5E1',
+                          background: serviceForm.isPopular ? '#F59E0B' : '#FFFFFF',
+                          color: serviceForm.isPopular ? '#FFFFFF' : '#475569',
+                          fontSize: '12px',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                          transition: 'all 0.15s ease',
+                        }}
+                      >
+                        {serviceForm.isPopular ? '★ Popular Enabled' : 'Enable Popular'}
+                      </button>
+                    </div>
                   </>
                 )}
 
@@ -7736,7 +7944,7 @@ const OurServices = () => {
                     </div>
 
                     <div>
-                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Operating Days / Windows</label>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Operating Days / slot time</label>
                       <input
                         type="text"
                         value={serviceForm.scheduleDays}
@@ -7745,6 +7953,158 @@ const OurServices = () => {
                         style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
                       />
                     </div>
+
+                    {serviceForm.category === 'Session' && (
+                      <div
+                        style={{
+                          padding: '14px 16px',
+                          borderRadius: '12px',
+                          border: '1.5px solid #99F6E4',
+                          background: 'linear-gradient(135deg, #F0FDFA 0%, #E6FFFA 100%)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '10px'
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#0F766E' }}>
+                              🕒 Choose Time Slots
+                            </span>
+                            <span
+                              style={{
+                                fontSize: '10.5px',
+                                fontWeight: 800,
+                                color: '#0F766E',
+                                background: '#CCFBF1',
+                                border: '1px solid #99F6E4',
+                                padding: '2px 8px',
+                                borderRadius: '999px'
+                              }}
+                            >
+                              {loadingSessionSlots
+                                ? 'Loading...'
+                                : `${(serviceForm.selectedTimeSlots || []).length} Selected`}
+                            </span>
+                          </div>
+                          {(serviceForm.selectedTimeSlots || []).length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const baseDays = (serviceForm.scheduleDays || 'Mon – Sun').split('·')[0].trim() || 'Mon – Sun';
+                                setServiceForm((prev) => ({
+                                  ...prev,
+                                  selectedTimeSlots: [],
+                                  scheduleDays: baseDays
+                                }));
+                              }}
+                              style={{
+                                background: '#FFFFFF',
+                                color: '#64748B',
+                                border: '1px solid #CBD5E1',
+                                borderRadius: '7px',
+                                padding: '3px 9px',
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+
+                        {loadingSessionSlots ? (
+                          <div style={{ fontSize: '12px', color: '#0F766E', fontWeight: 600 }}>
+                            Loading time slots...
+                          </div>
+                        ) : configuredSessionSlots.length === 0 ? (
+                          <div style={{ fontSize: '12px', color: '#64748B', fontWeight: 600 }}>
+                            No active session time slots available.
+                          </div>
+                        ) : (
+                          <div
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))',
+                              gap: '8px',
+                              maxHeight: '150px',
+                              overflowY: 'auto',
+                              paddingRight: '2px',
+                              scrollbarWidth: 'thin',
+                              scrollbarColor: '#5EEAD4 transparent'
+                            }}
+                          >
+                            {configuredSessionSlots.map((slot, idx) => {
+                              const slotTime = slot.time || slot.startTime || `Slot ${idx + 1}`;
+                              const slotDuration = slot.duration ? `${slot.duration} min` : '';
+                              const slotCap = slot.maxStudents ?? slot.capacity ?? null;
+                              const slotDaysArr = Array.isArray(slot.days) ? slot.days : [];
+                              const slotDaysLabel = slotDaysArr.length === 7
+                                ? 'Mon – Sun'
+                                : (slotDaysArr.length > 0 ? slotDaysArr.join(', ') : 'All days');
+                              const isSelected = (serviceForm.selectedTimeSlots || []).includes(slotTime);
+                              return (
+                                <button
+                                  type="button"
+                                  key={slot.id ?? `${slotTime}-${idx}`}
+                                  onClick={() => {
+                                    setServiceForm((prev) => {
+                                      const current = Array.isArray(prev.selectedTimeSlots) ? prev.selectedTimeSlots : [];
+                                      const next = current.includes(slotTime)
+                                        ? current.filter((t) => t !== slotTime)
+                                        : [...current, slotTime];
+                                      const orderedTimes = configuredSessionSlots
+                                        .map((s) => s.time || s.startTime)
+                                        .filter((t) => t && next.includes(t));
+                                      const finalTimes = orderedTimes.length > 0 ? orderedTimes : next;
+                                      const baseDays = (prev.scheduleDays || 'Mon – Sun').split('·')[0].trim() || 'Mon – Sun';
+                                      return {
+                                        ...prev,
+                                        selectedTimeSlots: finalTimes,
+                                        scheduleDays: finalTimes.length > 0 ? `${baseDays} · ${finalTimes.join(', ')}` : baseDays
+                                      };
+                                    });
+                                  }}
+                                  style={{
+                                    textAlign: 'left',
+                                    background: isSelected ? '#CCFBF1' : '#FFFFFF',
+                                    border: isSelected ? '2px solid #0D9488' : '1.5px solid #CBD5E1',
+                                    borderRadius: '10px',
+                                    padding: '9px 11px',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: '3px',
+                                    cursor: 'pointer',
+                                    transition: 'all 0.15s ease',
+                                    boxShadow: isSelected ? '0 2px 8px rgba(13, 148, 136, 0.16)' : 'none'
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                                    <span style={{ fontSize: '13px', fontWeight: 800, color: isSelected ? '#0F766E' : '#0F172A', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                                      {isSelected && (
+                                        <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '16px', height: '16px', borderRadius: '999px', background: '#0D9488', color: '#FFFFFF', fontSize: '10px', fontWeight: 900 }}>
+                                          ✓
+                                        </span>
+                                      )}
+                                      {slotTime}
+                                    </span>
+                                    {slotDuration && (
+                                      <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#0F766E', background: isSelected ? '#FFFFFF' : '#F0FDFA', padding: '2px 6px', borderRadius: '6px', border: '1px solid #CCFBF1' }}>
+                                        {slotDuration}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div style={{ fontSize: '11px', color: isSelected ? '#0F766E' : '#475569', fontWeight: 600 }}>
+                                    {slotDaysLabel}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     <div>
                       <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Cover Photo (1:1 Square, Optional)</label>
@@ -7789,7 +8149,7 @@ const OurServices = () => {
                                       return;
                                     }
                                   }
-                                } catch {}
+                                } catch { }
                                 const reader = new FileReader();
                                 reader.onload = () => {
                                   if (typeof reader.result === 'string') {
@@ -7894,7 +8254,7 @@ const OurServices = () => {
                     </div>
 
                     <div style={{ padding: '14px', borderRadius: '12px', background: '#F8FAFC', border: '1px solid #E2E8F0', fontSize: '12.5px', color: '#334155', lineHeight: 1.6 }}>
-                      <strong>Summary:</strong> {serviceForm.name || 'Untitled Service'} ({serviceForm.category}) • ₹{Number(serviceForm.price || 0).toLocaleString('en-IN')} / {serviceForm.unit} • {serviceForm.availability || 'Available'} • Capacity: {serviceForm.capacity || '8'}
+                      <strong>Summary:</strong> {serviceForm.name || 'Untitled Service'} ({serviceForm.category}) • {sym}{fmtPrice(serviceForm.price)} / {serviceForm.unit} • {serviceForm.availability || 'Available'} • Capacity: {serviceForm.capacity || '8'}
                     </div>
                   </>
                 )}
@@ -7953,9 +8313,16 @@ const OurServices = () => {
               {/* Right Column: Live Customer Preview + Different Service Rules */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                 {/* Customer Preview Card */}
-                <div style={{ background: '#0F172A', borderRadius: '18px', padding: '18px', color: '#FFFFFF', boxShadow: '0 12px 28px rgba(15, 23, 42, 0.18)' }}>
-                  <div style={{ fontSize: '10.5px', fontWeight: 800, letterSpacing: '0.08em', color: '#5EEAD4', textTransform: 'uppercase', marginBottom: '12px' }}>
-                    {(serviceForm.category || 'SESSION').toUpperCase()} · CUSTOMER PREVIEW
+                <div style={{ background: '#0F172A', borderRadius: '18px', padding: '18px', color: '#FFFFFF', border: serviceForm.isPopular ? '2px solid #F59E0B' : '2px solid transparent', boxShadow: serviceForm.isPopular ? '0 12px 30px rgba(245, 158, 11, 0.25)' : '0 12px 28px rgba(15, 23, 42, 0.18)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '12px' }}>
+                    <div style={{ fontSize: '10.5px', fontWeight: 800, letterSpacing: '0.08em', color: '#5EEAD4', textTransform: 'uppercase' }}>
+                      {(serviceForm.category || 'SESSION').toUpperCase()} · CUSTOMER PREVIEW
+                    </div>
+                    {serviceForm.isPopular && (
+                      <span style={{ fontSize: '10px', fontWeight: 800, padding: '3px 8px', borderRadius: '999px', background: '#F59E0B', color: '#FFFFFF', letterSpacing: '0.04em' }}>
+                        ★ POPULAR
+                      </span>
+                    )}
                   </div>
                   <div
                     style={{
@@ -7987,9 +8354,9 @@ const OurServices = () => {
                     {(() => {
                       const validTiers = serviceForm.category === 'Session' && Array.isArray(serviceForm.dayPricing)
                         ? serviceForm.dayPricing
-                            .map(d => ({ days: Number(d.days), price: Number(d.price) }))
-                            .filter(d => d.days > 0 && d.price >= 0 && !Number.isNaN(d.days) && !Number.isNaN(d.price))
-                            .sort((a, b) => a.days - b.days)
+                          .map(d => ({ days: Number(d.days), price: Number(d.price) }))
+                          .filter(d => d.days > 0 && d.price >= 0 && !Number.isNaN(d.days) && !Number.isNaN(d.price))
+                          .sort((a, b) => a.days - b.days)
                         : [];
                       const chosenTier = validTiers.find(d => String(d.days) === String(serviceForm.displayPriceDays));
                       const displayAmt = serviceForm.displayPriceDays === 'CUSTOM' && serviceForm.price !== ''
@@ -7997,14 +8364,14 @@ const OurServices = () => {
                         : chosenTier
                           ? chosenTier.price
                           : (validTiers.length > 0 ? validTiers[0].price : Number(serviceForm.price || 0));
-                      return `From ₹${displayAmt.toLocaleString('en-IN')} / ${serviceForm.unit || 'person'}`;
+                      return `From ${sym}${fmtPrice(displayAmt)} / ${serviceForm.unit || 'person'}`;
                     })()}
                   </div>
                   {(serviceForm.suitableFor || serviceForm.cancellation) && (
                     <div style={{ fontSize: '11.5px', color: '#94A3B8', marginTop: '10px', paddingTop: '10px', borderTop: '1px solid rgba(255,255,255,0.1)' }}>
                       {serviceForm.suitableFor ? `Suitable for: ${serviceForm.suitableFor}` : ''}
                       {serviceForm.suitableFor && serviceForm.cancellation ? ' • ' : ''}
-                      {serviceForm.cancellation || ''}
+                      {serviceForm.cancellation ? `Cancellation: ${serviceForm.cancellation}` : ''}
                     </div>
                   )}
                 </div>
@@ -8052,7 +8419,7 @@ const OurServices = () => {
           const handleCopyBookingUrl = () => {
             const fullUrl = `${window.location.origin}/book/${cleanSlug}`;
             if (navigator.clipboard) {
-              navigator.clipboard.writeText(fullUrl).catch(() => {});
+              navigator.clipboard.writeText(fullUrl).catch(() => { });
             }
             setCopiedBookingLink(true);
             setTimeout(() => setCopiedBookingLink(false), 2500);
@@ -8367,7 +8734,7 @@ const OurServices = () => {
                                       return;
                                     }
                                   }
-                                } catch {}
+                                } catch { }
                                 const reader = new FileReader();
                                 reader.onload = () => {
                                   if (typeof reader.result === 'string') setPosterUrl(reader.result);
@@ -8439,7 +8806,7 @@ const OurServices = () => {
                       Ready to accept bookings
                     </h3>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', fontSize: '13px', color: '#334155' }}>
-                      <div>✓ Workspace currency · <strong>INR (₹)</strong> · Set for {schoolName}</div>
+                      <div>✓ Workspace currency · <strong>{currencyCode} ({sym})</strong> · Set for {schoolName}</div>
                       <div>✓ Catalogue services · <strong>{publicServices.length} ready</strong> for customer view</div>
                       <div>✓ Direct booking link · <strong>{shareUrl}</strong></div>
                       <div>✓ Instant preview & unpublish anytime without losing bookings</div>
@@ -8506,153 +8873,153 @@ const OurServices = () => {
 
                 {/* Right Column: Shareable Link + Live Booking Page Preview */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '18px', position: 'sticky', top: '20px' }}>
-                <div style={{ background: '#0F172A', borderRadius: '18px', padding: '24px', color: '#FFFFFF', boxShadow: '0 12px 28px rgba(15, 23, 42, 0.2)', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                  <h3 style={{ margin: 0, fontSize: '21px', fontWeight: 800, lineHeight: 1.25 }}>
-                    All roads lead to your next booking.
-                  </h3>
-                  <div style={{ fontSize: '10.5px', fontWeight: 800, letterSpacing: '0.08em', color: '#5EEAD4', textTransform: 'uppercase' }}>
-                    Shareable Link
-                  </div>
-                  <div style={{ background: '#FFFFFF', color: '#0F172A', borderRadius: '12px', padding: '12px 14px', fontSize: '13.5px', fontWeight: 700, wordBreak: 'break-all' }}>
-                    {shareUrl}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleCopyBookingUrl}
-                    style={{
-                      width: '100%',
-                      padding: '11px 16px',
-                      borderRadius: '10px',
-                      border: 'none',
-                      background: copiedBookingLink ? '#059669' : '#0D9488',
-                      color: '#FFFFFF',
-                      fontWeight: 800,
-                      fontSize: '13.5px',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    {copiedBookingLink ? '✓ Page Link Copied!' : '📋 Copy page link'}
-                  </button>
-                  <p style={{ margin: 0, fontSize: '12.5px', color: '#CBD5E1', lineHeight: 1.55 }}>
-                    Share it on Instagram, WhatsApp, your website, or in an email. Customers can view your services without creating an account.
-                  </p>
-                  <div style={{ paddingTop: '10px', borderTop: '1px solid rgba(255,255,255,0.12)', fontSize: '12px', color: '#94A3B8' }}>
-                    <div style={{ marginBottom: '4px' }}>Share a specific service:</div>
-                    <div style={{ color: '#5EEAD4', fontWeight: 600, wordBreak: 'break-all' }}>
-                      {shareUrl}/{firstSvcSlug}
+                  <div style={{ background: '#0F172A', borderRadius: '18px', padding: '24px', color: '#FFFFFF', boxShadow: '0 12px 28px rgba(15, 23, 42, 0.2)', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                    <h3 style={{ margin: 0, fontSize: '21px', fontWeight: 800, lineHeight: 1.25 }}>
+                      All roads lead to your next booking.
+                    </h3>
+                    <div style={{ fontSize: '10.5px', fontWeight: 800, letterSpacing: '0.08em', color: '#5EEAD4', textTransform: 'uppercase' }}>
+                      Shareable Link
+                    </div>
+                    <div style={{ background: '#FFFFFF', color: '#0F172A', borderRadius: '12px', padding: '12px 14px', fontSize: '13.5px', fontWeight: 700, wordBreak: 'break-all' }}>
+                      {shareUrl}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleCopyBookingUrl}
+                      style={{
+                        width: '100%',
+                        padding: '11px 16px',
+                        borderRadius: '10px',
+                        border: 'none',
+                        background: copiedBookingLink ? '#059669' : '#0D9488',
+                        color: '#FFFFFF',
+                        fontWeight: 800,
+                        fontSize: '13.5px',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {copiedBookingLink ? '✓ Page Link Copied!' : '📋 Copy page link'}
+                    </button>
+                    <p style={{ margin: 0, fontSize: '12.5px', color: '#CBD5E1', lineHeight: 1.55 }}>
+                      Share it on Instagram, WhatsApp, your website, or in an email. Customers can view your services without creating an account.
+                    </p>
+                    <div style={{ paddingTop: '10px', borderTop: '1px solid rgba(255,255,255,0.12)', fontSize: '12px', color: '#94A3B8' }}>
+                      <div style={{ marginBottom: '4px' }}>Share a specific service:</div>
+                      <div style={{ color: '#5EEAD4', fontWeight: 600, wordBreak: 'break-all' }}>
+                        {shareUrl}/{firstSvcSlug}
+                      </div>
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: '#94A3B8', lineHeight: 1.5 }}>
+                      <strong style={{ color: '#E2E8F0' }}>Changed your plans?</strong> Unpublish the page at any time. Existing bookings remain in your dashboard.
                     </div>
                   </div>
-                  <div style={{ fontSize: '11.5px', color: '#94A3B8', lineHeight: 1.5 }}>
-                    <strong style={{ color: '#E2E8F0' }}>Changed your plans?</strong> Unpublish the page at any time. Existing bookings remain in your dashboard.
-                  </div>
-                </div>
 
-                {/* Live Public Booking Page Preview */}
-                <div style={{ background: '#FFFFFF', borderRadius: '18px', border: '1.5px solid #E2E8F0', boxShadow: '0 4px 18px rgba(0,0,0,0.04)', padding: '18px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                    <div style={{ fontSize: '12px', fontWeight: 800, color: '#0F766E', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                      Live Preview
+                  {/* Live Public Booking Page Preview */}
+                  <div style={{ background: '#FFFFFF', borderRadius: '18px', border: '1.5px solid #E2E8F0', boxShadow: '0 4px 18px rgba(0,0,0,0.04)', padding: '18px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                      <div style={{ fontSize: '12px', fontWeight: 800, color: '#0F766E', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                        Live Preview
+                      </div>
+                      <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', background: '#F1F5F9', padding: '3px 9px', borderRadius: '999px' }}>
+                        Updates as you type
+                      </span>
                     </div>
-                    <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', background: '#F1F5F9', padding: '3px 9px', borderRadius: '999px' }}>
-                      Updates as you type
-                    </span>
-                  </div>
 
-                  {/* Exact Hero Banner Preview */}
-                  <div
-                    style={{
-                      background: bookingPage.heroBgColor || '#F6F3EC',
-                      border: '1px solid #EAE4D9',
-                      borderRadius: '14px',
-                      padding: '22px',
-                      display: 'grid',
-                      gridTemplateColumns: 'minmax(0, 1.15fr) minmax(0, 1fr)',
-                      gap: '18px',
-                      alignItems: 'center',
-                    }}
-                  >
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '10px' }}>
-                      <div style={{ fontSize: '9.5px', fontWeight: 800, letterSpacing: '0.07em', textTransform: 'uppercase', color: '#0F766E' }}>
-                        {(bookingPage.heroEyebrow || `${bookingPage.pageTitle || schoolName || 'SURF SCHOOL'} · KOVALAM / CHENNAI`).toUpperCase()}
+                    {/* Exact Hero Banner Preview */}
+                    <div
+                      style={{
+                        background: bookingPage.heroBgColor || '#F6F3EC',
+                        border: '1px solid #EAE4D9',
+                        borderRadius: '14px',
+                        padding: '22px',
+                        display: 'grid',
+                        gridTemplateColumns: 'minmax(0, 1.15fr) minmax(0, 1fr)',
+                        gap: '18px',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '10px' }}>
+                        <div style={{ fontSize: '9.5px', fontWeight: 800, letterSpacing: '0.07em', textTransform: 'uppercase', color: '#0F766E' }}>
+                          {(bookingPage.heroEyebrow || `${bookingPage.pageTitle || schoolName || 'SURF SCHOOL'} · KOVALAM / CHENNAI`).toUpperCase()}
+                        </div>
+
+                        <div style={{ fontSize: '24px', fontWeight: 800, lineHeight: 1.08, letterSpacing: '-0.025em', color: '#0F172A' }}>
+                          {bookingPage.heroTitleLine1 || 'A little ocean.'}
+                          {bookingPage.heroTitleLine2 ? (
+                            <>
+                              <br />
+                              {bookingPage.heroTitleLine2}
+                            </>
+                          ) : null}
+                        </div>
+
+                        <div style={{ fontSize: '12px', lineHeight: 1.55, color: '#475569' }}>
+                          {bookingPage.welcomeMessage}
+                        </div>
+
+                        {(bookingPage.heroBadge1 || bookingPage.heroBadge2 || bookingPage.heroBadge3) && (
+                          <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#0F766E', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            {[bookingPage.heroBadge1, bookingPage.heroBadge2, bookingPage.heroBadge3]
+                              .filter((b) => String(b || '').trim())
+                              .map((b, idx, arr) => (
+                                <React.Fragment key={idx}>
+                                  <span>{b}</span>
+                                  {idx < arr.length - 1 && <span style={{ color: '#94A3B8' }}>·</span>}
+                                </React.Fragment>
+                              ))}
+                          </div>
+                        )}
+
+                        <div
+                          style={{
+                            marginTop: '2px',
+                            padding: '8px 16px',
+                            borderRadius: '8px',
+                            background: '#0F766E',
+                            color: '#FFFFFF',
+                            fontSize: '11.5px',
+                            fontWeight: 700,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            boxShadow: '0 4px 10px rgba(15, 118, 110, 0.25)',
+                          }}
+                        >
+                          {bookingPage.heroCtaText || 'Explore & book'} <span>↓</span>
+                        </div>
                       </div>
 
-                      <div style={{ fontSize: '24px', fontWeight: 800, lineHeight: 1.08, letterSpacing: '-0.025em', color: '#0F172A' }}>
-                        {bookingPage.heroTitleLine1 || 'A little ocean.'}
-                        {bookingPage.heroTitleLine2 ? (
-                          <>
-                            <br />
-                            {bookingPage.heroTitleLine2}
-                          </>
-                        ) : null}
+                      <div style={{ borderRadius: '12px', overflow: 'hidden', boxShadow: '0 8px 20px rgba(15, 23, 42, 0.12)', aspectRatio: '16 / 10', background: '#CBD5E1' }}>
+                        <img
+                          src={((posterUrl || '/surf-milestone-bg.jpg').startsWith('/uploads/')) ? `${API}${posterUrl}` : (posterUrl || '/surf-milestone-bg.jpg')}
+                          alt="Booking Hero Preview"
+                          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                        />
                       </div>
+                    </div>
 
-                      <div style={{ fontSize: '12px', lineHeight: 1.55, color: '#475569' }}>
-                        {bookingPage.welcomeMessage}
-                      </div>
+                    {/* Services Section Tagline Preview */}
+                    <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#0F766E', paddingLeft: '2px' }}>
+                      {bookingPage.heroSubline ? `${bookingPage.heroSubline} ` : ''}All prices in workspace currency.
+                    </div>
 
-                      {(bookingPage.heroBadge1 || bookingPage.heroBadge2 || bookingPage.heroBadge3) && (
-                        <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#0F766E', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                          {[bookingPage.heroBadge1, bookingPage.heroBadge2, bookingPage.heroBadge3]
-                            .filter((b) => String(b || '').trim())
-                            .map((b, idx, arr) => (
-                              <React.Fragment key={idx}>
-                                <span>{b}</span>
-                                {idx < arr.length - 1 && <span style={{ color: '#94A3B8' }}>·</span>}
-                              </React.Fragment>
-                            ))}
+                    {/* Exact Bottom Info Banner Preview */}
+                    <div style={{ background: '#EAF5F2', border: '1px solid #CFE7E0', borderRadius: '12px', padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                      {bookingPage.footerTitle && (
+                        <div style={{ fontSize: '15px', fontWeight: 800, color: '#0F172A' }}>
+                          {bookingPage.footerTitle}
                         </div>
                       )}
-
-                      <div
-                        style={{
-                          marginTop: '2px',
-                          padding: '8px 16px',
-                          borderRadius: '8px',
-                          background: '#0F766E',
-                          color: '#FFFFFF',
-                          fontSize: '11.5px',
-                          fontWeight: 700,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '6px',
-                          boxShadow: '0 4px 10px rgba(15, 118, 110, 0.25)',
-                        }}
-                      >
-                        {bookingPage.heroCtaText || 'Explore & book'} <span>↓</span>
+                      <div style={{ fontSize: '11.5px', color: '#0D4A44', lineHeight: 1.55 }}>
+                        {bookingPage.footerHighlight && (
+                          <div style={{ fontWeight: 600 }}>{bookingPage.footerHighlight}</div>
+                        )}
+                        {bookingPage.footerDescription && (
+                          <div>{bookingPage.footerDescription}</div>
+                        )}
                       </div>
                     </div>
-
-                    <div style={{ borderRadius: '12px', overflow: 'hidden', boxShadow: '0 8px 20px rgba(15, 23, 42, 0.12)', aspectRatio: '16 / 10', background: '#CBD5E1' }}>
-                      <img
-                        src={((posterUrl || '/surf-milestone-bg.jpg').startsWith('/uploads/')) ? `${API}${posterUrl}` : (posterUrl || '/surf-milestone-bg.jpg')}
-                        alt="Booking Hero Preview"
-                        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                      />
-                    </div>
                   </div>
-
-                  {/* Services Section Tagline Preview */}
-                  <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#0F766E', paddingLeft: '2px' }}>
-                    {bookingPage.heroSubline ? `${bookingPage.heroSubline} ` : ''}All prices in workspace currency.
-                  </div>
-
-                  {/* Exact Bottom Info Banner Preview */}
-                  <div style={{ background: '#EAF5F2', border: '1px solid #CFE7E0', borderRadius: '12px', padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                    {bookingPage.footerTitle && (
-                      <div style={{ fontSize: '15px', fontWeight: 800, color: '#0F172A' }}>
-                        {bookingPage.footerTitle}
-                      </div>
-                    )}
-                    <div style={{ fontSize: '11.5px', color: '#0D4A44', lineHeight: 1.55 }}>
-                      {bookingPage.footerHighlight && (
-                        <div style={{ fontWeight: 600 }}>{bookingPage.footerHighlight}</div>
-                      )}
-                      {bookingPage.footerDescription && (
-                        <div>{bookingPage.footerDescription}</div>
-                      )}
-                    </div>
-                  </div>
-                </div>
                 </div>
               </div>
             </div>
@@ -8721,7 +9088,7 @@ const OurServices = () => {
                         <div style={{ fontSize: '15px', fontWeight: 800, color: '#0F172A' }}>{svc.name}</div>
                         <div style={{ fontSize: '12px', color: '#64748B' }}>{svc.durationOrTime || svc.availability}</div>
                         <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A', marginTop: '4px' }}>
-                          ₹{Number(svc.price || 0).toLocaleString('en-IN')} / {svc.unit || 'person'}
+                          {sym}{fmtPrice(svc.price)} / {svc.unit || 'person'}
                         </div>
                       </div>
                     ))}
@@ -8732,7 +9099,7 @@ const OurServices = () => {
           </div>
         )}
 
-      <style>{`
+        <style>{`
         @media (max-width: 900px) {
           .os-configure-grid {
             grid-template-columns: 1fr !important;
@@ -8866,12 +9233,12 @@ const OurServices = () => {
                     style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', background: '#FFFFFF' }}
                   >
                     <option value="percent">% of Total</option>
-                    <option value="fixed">Fixed ₹</option>
+                    <option value="fixed">Fixed {sym}</option>
                   </select>
                 </div>
                 <div>
                   <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
-                    {schoolAdvanceType === 'fixed' ? 'Amount (₹)' : 'Percentage (%)'}
+                    {schoolAdvanceType === 'fixed' ? `Amount (${sym})` : 'Percentage (%)'}
                   </label>
                   <input
                     type="number"
@@ -8939,7 +9306,7 @@ const OurServices = () => {
                               style={{ padding: '7px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '12.5px', background: '#FFFFFF' }}
                             >
                               <option value="percent">% of Total</option>
-                              <option value="fixed">Fixed ₹</option>
+                              <option value="fixed">Fixed {sym}</option>
                             </select>
                             <input
                               type="number"

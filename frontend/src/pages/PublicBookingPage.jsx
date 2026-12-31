@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { getCurrencySymbol } from '../utils/currencies';
+import { getCurrencySymbol, convertFromInr, useInrRates } from '../utils/currencies';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -80,6 +80,7 @@ export default function PublicBookingPage() {
   });
   const [activeFilter, setActiveFilter] = useState('All services');
   const [currencyCode, setCurrencyCode] = useState('INR');
+  const fxRates = useInrRates();
   const sym = getCurrencySymbol(currencyCode);
   const [selectedService, setSelectedService] = useState(null);
   const [showManageModal, setShowManageModal] = useState(false);
@@ -132,7 +133,7 @@ export default function PublicBookingPage() {
           .then((payData) => {
             if (active && payData?.currency) setCurrencyCode(payData.currency);
           })
-          .catch(() => {});
+          .catch(() => { });
 
         try {
           const savedCfg = JSON.parse(localStorage.getItem(`athnex_booking_page_${matched.name}`) || 'null');
@@ -289,7 +290,7 @@ export default function PublicBookingPage() {
     e.preventDefault();
     if (!selectedService || !school) return;
 
-    const unitPrice = parsePriceNumber(selectedService.price);
+    const unitPrice = convertFromInr(parsePriceNumber(selectedService.price), currencyCode, fxRates);
     const total = unitPrice * (Number(bookingForm.quantity) || 1);
     const refCode = `ATH-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
 
@@ -599,46 +600,75 @@ export default function PublicBookingPage() {
             const categoryLabel = (svc.category || svcType).toUpperCase();
             const rawDuration = svc.duration || svc.durationOrTime || svc.serving_window || svc.time_slot || (svcType === 'Stay' ? 'NIGHTLY' : 'FLEXIBLE');
             const durationLabel = formatTimeRange12h(rawDuration).toUpperCase();
-            const rawPriceNum = parsePriceNumber(svc.price);
+            const rawPriceNum = convertFromInr(parsePriceNumber(svc.price), currencyCode, fxRates);
             const tierMatch = Array.isArray(svc.dayPricing) && svc.displayPriceDays && svc.displayPriceDays !== 'CUSTOM'
               ? svc.dayPricing.find((d) => String(d.days) === String(svc.displayPriceDays))
               : null;
             const priceNum = tierMatch && !Number.isNaN(Number(tierMatch.price))
-              ? Number(tierMatch.price)
+              ? convertFromInr(Number(tierMatch.price), currencyCode, fxRates)
               : rawPriceNum;
             const chargePer = svc.charge_per || svc.unit || (svcType === 'Rental' ? 'item' : svcType === 'Stay' ? 'night' : 'person');
             const ctaLabel =
               svcType === 'Rental'
                 ? 'Reserve equipment →'
                 : svcType === 'Meals'
-                ? 'Choose date & quantity →'
-                : svcType === 'Stay'
-                ? 'Book a room →'
-                : svcType === 'Add-ons'
-                ? 'Select add-on →'
-                : 'Choose a session →';
+                  ? 'Choose date & quantity →'
+                  : svcType === 'Stay'
+                    ? 'Book room →'
+                    : svcType === 'Add-ons'
+                      ? 'Select add-on →'
+                      : 'Book session →';
+
+            const isPopular = Boolean(svc.isPopular || svc.is_popular);
 
             return (
               <div
                 key={svc.id || `${getServiceName(svc)}-${idx}`}
                 style={{
-                  background: '#FFFFFF',
-                  border: '1px solid #E2E8F0',
+                  background: isPopular
+                    ? 'linear-gradient(180deg, #FFFBEB 0%, #FFFFFF 42%)'
+                    : '#FFFFFF',
+                  border: isPopular ? '2px solid #F59E0B' : '1px solid #E2E8F0',
                   borderRadius: '16px',
                   padding: '24px',
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
                   gap: '20px',
-                  boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)',
+                  boxShadow: isPopular
+                    ? '0 10px 26px rgba(245, 158, 11, 0.18)'
+                    : '0 2px 10px rgba(15, 23, 42, 0.03)',
+                  position: 'relative',
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px' }}>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: '10.5px', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: svcType === 'Stay' ? '#BE185D' : '#0F766E' }}>
-                      {svcType === 'Stay'
-                        ? `STAY · ${(svc.availability || durationLabel).toUpperCase()}`
-                        : `${svcType.toUpperCase()} · ${categoryLabel} / ${durationLabel}`}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <div style={{ fontSize: '10.5px', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: svcType === 'Stay' ? '#BE185D' : '#0F766E' }}>
+                        {svcType === 'Stay'
+                          ? `STAY · ${(svc.availability || durationLabel).toUpperCase()}`
+                          : `${svcType.toUpperCase()} · ${categoryLabel} / ${durationLabel}`}
+                      </div>
+                      {isPopular && (
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            fontSize: '10px',
+                            fontWeight: 800,
+                            letterSpacing: '0.04em',
+                            textTransform: 'uppercase',
+                            padding: '3px 9px',
+                            borderRadius: '999px',
+                            background: '#F59E0B',
+                            color: '#FFFFFF',
+                            boxShadow: '0 2px 6px rgba(245, 158, 11, 0.35)',
+                          }}
+                        >
+                          ★ Popular
+                        </span>
+                      )}
                     </div>
                     <h3 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A', lineHeight: 1.25 }}>
                       {getServiceName(svc)}
@@ -646,6 +676,25 @@ export default function PublicBookingPage() {
                     <p style={{ margin: 0, fontSize: '13.5px', color: '#64748B', lineHeight: 1.55 }}>
                       {svc.description || 'Guided coastal experience with certified instructors and quality gear.'}
                     </p>
+                    {svcType === 'Rental' && (svc.requireDeposit || svc.require_deposit) && (
+                      <div
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          width: 'fit-content',
+                          padding: '4px 10px',
+                          borderRadius: '8px',
+                          background: '#EFF6FF',
+                          border: '1px solid #BFDBFE',
+                          color: '#1D4ED8',
+                          fontSize: '11.5px',
+                          fontWeight: 700,
+                        }}
+                      >
+                        🪪 Security deposit / ID required at pickup
+                      </div>
+                    )}
                   </div>
                   {svc.coverUrl && (
                     <img
@@ -962,7 +1011,7 @@ export default function PublicBookingPage() {
                   <div>
                     <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#64748B' }}>Estimated total</div>
                     <div style={{ fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>
-                      {sym}{parsePriceNumber(selectedService.price) * (Number(bookingForm.quantity) || 1)}
+                      {sym}{convertFromInr(parsePriceNumber(selectedService.price) * (Number(bookingForm.quantity) || 1), currencyCode, fxRates)}
                     </div>
                   </div>
                   <button

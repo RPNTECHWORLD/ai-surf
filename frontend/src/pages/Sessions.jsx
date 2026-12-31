@@ -9573,6 +9573,7 @@ const Sessions = () => {
         .ses-actions { display: flex; gap: 12px; }
         .ses-btn-secondary {
           display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px;
+          background: #FFFFFF; border: 1.5px solid #CBD5E1; border-radius: 10px;
           font-family: 'Outfit', sans-serif; font-size: 14px; font-weight: 600; color: #0F172A; cursor: pointer;
           transition: all 0.2s; box-shadow: 0 1px 2px rgba(0,0,0,0.05);
         }

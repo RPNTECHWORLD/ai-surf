@@ -2567,14 +2567,20 @@ const StudentProfile = () => {
                 >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
                     <span style={{ fontSize: '14px', fontWeight: 800, color: '#92400E' }}>
-                      ⏳ Request Pending — UPI Payment Verification
+                      {(() => {
+                        const allCash = pendingUpiList.every((bk) => (bk.payment_method || bk.paymentMethod || '').toLowerCase() === 'cash' || String(bk.upi_utr || '').toUpperCase() === 'CASH');
+                        const anyCash = pendingUpiList.some((bk) => (bk.payment_method || bk.paymentMethod || '').toLowerCase() === 'cash' || String(bk.upi_utr || '').toUpperCase() === 'CASH');
+                        if (allCash) return '⏳ Request Pending — Cash Payment Verification';
+                        if (anyCash) return '⏳ Request Pending — Payment Verification';
+                        return '⏳ Request Pending — UPI Payment Verification';
+                      })()}
                     </span>
                     <span style={{ padding: '4px 10px', borderRadius: '999px', fontSize: '11.5px', fontWeight: 800, background: '#FEF3C7', color: '#B45309', border: '1px solid #FDE68A' }}>
                       Pending School Approval
                     </span>
                   </div>
                   <div style={{ fontSize: '13px', color: '#78350F', lineHeight: 1.5 }}>
-                    Waiting for <strong>{student?.school || 'the school'}</strong> admin to verify your UPI payment. Once approved, your booking &amp; session will be confirmed automatically.
+                    Waiting for <strong>{student?.school || 'the school'}</strong> admin to verify your {pendingUpiList.every((bk) => (bk.payment_method || bk.paymentMethod || '').toLowerCase() === 'cash' || String(bk.upi_utr || '').toUpperCase() === 'CASH') ? 'cash' : 'payment'}. Once approved, your booking will be confirmed automatically.
                   </div>
                   {pendingUpiList.map((bk) => (
                     <div
@@ -2594,7 +2600,18 @@ const StudentProfile = () => {
                       }}
                     >
                       <span>
-                        <strong>{bk.ref}</strong> · {bk.serviceType} · {bk.serviceName} ({bk.date})
+                        {(() => {
+                          const toDmy = (str) => String(str || '').replace(/(\d{4})-(\d{2})-(\d{2})/g, '$3-$2-$1');
+                          const hasDateRange = /\d{4}-\d{2}-\d{2}\s+to\s+\d{4}-\d{2}-\d{2}/.test(String(bk.serviceName || ''));
+                          const cleanName = toDmy(bk.serviceName);
+                          const cleanDate = toDmy(bk.date);
+                          return (
+                            <>
+                              <strong>{bk.ref}</strong> · {bk.serviceType} · {cleanName}
+                              {!hasDateRange && cleanDate ? ` (${cleanDate})` : ''}
+                            </>
+                          );
+                        })()}
                       </span>
                       <span>
                         ₹{Number(bk.amount || 0).toLocaleString('en-IN')} · UTR: <strong style={{ color: '#0F766E' }}>{bk.upi_utr || 'Submitted'}</strong>
@@ -2987,7 +3004,7 @@ const StudentProfile = () => {
                                 alignItems: 'center',
                                 gap: '3px'
                               }}>
-                                👥 Guest: {session.student || session.guest_name}
+                                👥 Guest: {session.guest_name || session.student}
                               </span>
                             ) : (
                               <span style={{
@@ -3211,7 +3228,7 @@ const StudentProfile = () => {
                                 alignItems: 'center',
                                 gap: '3px'
                               }}>
-                                👥 Guest: {session.student || session.guest_name}
+                                👥 Guest: {session.guest_name || session.student}
                               </span>
                             ) : (
                               <span style={{

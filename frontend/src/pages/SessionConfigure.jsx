@@ -670,7 +670,8 @@ const SessionConfigure = () => {
             </div>
           </div>
 
-          {/* Sticky Floating Bottom Action Bar matching Photo 1 */}
+          {/* Sticky Floating Bottom Action Bar */}
+          <div className="sc-sticky-bar-wrapper">
           <div className="sc-sticky-bar">
             <div className="sc-sb-left">
               <span className="sc-sb-info">
@@ -702,6 +703,7 @@ const SessionConfigure = () => {
                 <span style={{ fontSize: '15px', fontWeight: 900 }}>&rarr;</span>
               </button>
             </div>
+          </div>
           </div>
         </div>
       </main>
@@ -892,24 +894,34 @@ const SessionConfigure = () => {
         .sc-btn-add-slot { display: flex; align-items: center; gap: 6px; background: #E6F9F5; color: #0D9488; border: 1.5px solid #0D9488; border-radius: 10px; padding: 8px 16px; font-size: 13px; font-weight: 700; cursor: pointer; font-family: 'Outfit', sans-serif; transition: all 0.2s; }
         .sc-btn-add-slot:hover { background: #CCFBF1; }
 
-        /* Floating Sticky Action Bar (Photo 1 Style) */
-        .sc-sticky-bar {
+        /* Floating Sticky Action Bar (matching NewSession style) */
+        .sc-sticky-bar-wrapper {
           position: fixed;
-          bottom: 0;
           left: 0;
           right: 0;
-          width: 100%;
+          bottom: 0;
+          z-index: 960;
+          padding: 6px 12px calc(6px + env(safe-area-inset-bottom, 0px));
+          background: rgba(248, 250, 252, 0.94);
+          backdrop-filter: blur(8px);
+          border-top: 1px solid #E2E8F0;
           box-sizing: border-box;
-          background-color: #0A0F1D;
+        }
+        .sc-sticky-bar {
+          width: 100%;
+          max-width: none;
+          margin: 0;
+          box-sizing: border-box;
+          background: #0F172A;
           color: #FFFFFF;
-          padding: 14px 40px calc(14px + env(safe-area-inset-bottom, 0px)) 40px;
+          padding: 8px 16px;
           display: flex;
           align-items: center;
           justify-content: space-between;
-          z-index: 960;
-          box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(255, 255, 255, 0.08);
-          border-radius: 0;
-          margin-top: 0;
+          gap: 12px;
+          flex-wrap: nowrap;
+          box-shadow: 0 6px 20px rgba(15, 23, 42, 0.22);
+          border-radius: 12px;
           transition: all 0.2s ease;
         }
         .sc-sb-left {
@@ -943,13 +955,13 @@ const SessionConfigure = () => {
           gap: 12px;
         }
         .sc-sb-btn-back {
-          background: rgba(255, 255, 255, 0.08);
-          color: #F1F5F9;
-          border: 1px solid rgba(255, 255, 255, 0.16);
-          padding: 11px 20px;
+          background: rgba(255, 255, 255, 0.12);
+          color: #FFFFFF;
+          border: 1px solid rgba(255, 255, 255, 0.25);
+          padding: 9px 14px;
           font-size: 13px;
-          font-weight: 700;
-          border-radius: 10px;
+          font-weight: 600;
+          border-radius: 8px;
           cursor: pointer;
           font-family: 'Outfit', sans-serif;
           transition: all 0.15s ease;
@@ -958,20 +970,20 @@ const SessionConfigure = () => {
           gap: 6px;
         }
         .sc-sb-btn-back:hover {
-          background: rgba(255, 255, 255, 0.16);
+          background: rgba(255, 255, 255, 0.2);
           color: #FFFFFF;
         }
         .sc-sb-btn-save {
-          background: #00D2B4;
-          color: #0F172A;
+          background: linear-gradient(135deg, #00D494 0%, #00B37E 100%);
+          color: #FFFFFF;
           border: none;
-          padding: 12px 24px;
-          font-size: 14px;
+          padding: 10px 20px;
+          font-size: 13.5px;
           font-weight: 800;
-          border-radius: 10px;
+          border-radius: 8px;
           cursor: pointer;
           font-family: 'Outfit', sans-serif;
-          box-shadow: 0 4px 14px rgba(0, 210, 180, 0.4);
+          box-shadow: 0 4px 14px rgba(0, 210, 180, 0.3);
           transition: all 0.15s ease;
           display: flex;
           align-items: center;

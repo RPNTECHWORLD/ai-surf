@@ -509,29 +509,46 @@ export default function MyAchievements() {
     return null;
   };
 
-  // Compute milestone statistics from session history
+  // Compute milestone statistics from session history (deduplicated per unique date+slot so guests don't inflate counts)
   const stats = useMemo(() => {
+    const getUniqueSessionKey = (s) => {
+      const d = String(s.date || '').trim();
+      const t = String(s.time || '').trim().toLowerCase();
+      if (!d && !t) return String(s.id || Math.random());
+      return `${d}|${t}`;
+    };
+
+    const isGuestEntry = (s) => Boolean(s.is_guest || (s.guest_name && String(s.guest_name).trim()));
+
     const completedList = sessions.filter(isSessionCompleted);
     const upcomingList = sessions.filter(s => !isSessionCompleted(s));
 
-    const totalWaves = completedList.reduce((sum, s) => {
+    const uniqueTotalKeys = new Set(sessions.map(getUniqueSessionKey));
+    const uniqueCompletedKeys = new Set(completedList.map(getUniqueSessionKey));
+    const uniqueUpcomingKeys = new Set(upcomingList.map(getUniqueSessionKey));
+
+    // For waves & score, prefer primary student's own records when guests share the same session
+    const primaryCompleted = completedList.filter(s => !isGuestEntry(s));
+    const metricSource = primaryCompleted.length > 0 ? primaryCompleted : completedList;
+
+    const totalWaves = metricSource.reduce((sum, s) => {
       const count = getSessionWaves(s);
       return sum + (count !== null && !isNaN(count) ? count : 0);
     }, 0);
 
-    const totalHours = (completedList.length * 2.0).toFixed(1);
+    const totalHours = (uniqueCompletedKeys.size * 2.0).toFixed(1);
 
-    const scores = completedList
+    const scores = metricSource
       .map(s => getSessionScore(s))
       .filter(sc => sc !== null && !isNaN(sc) && sc > 0);
-    const avgScore = scores.length > 0 
-      ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) 
+    const avgScore = scores.length > 0
+      ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length)
       : null;
 
     return {
-      total: sessions.length,
-      completed: completedList.length,
-      upcoming: upcomingList.length,
+      total: uniqueTotalKeys.size,
+      completed: uniqueCompletedKeys.size,
+      upcoming: uniqueUpcomingKeys.size,
       totalWaves,
       totalHours,
       avgScore
@@ -2591,7 +2608,7 @@ export default function MyAchievements() {
               className={`ach-tab-btn ${activeTab === 'all' ? 'active' : ''}`}
               onClick={() => setActiveTab('all')}
             >
-              All Sessions ({sessions.length})
+              All Sessions ({stats.total})
             </button>
             <button
               type="button"
@@ -2702,6 +2719,37 @@ export default function MyAchievements() {
                           Surf Training Session #{sessions.length - idx}
                         </h3>
                         <span className="ach-session-level-badge">{levelTag}</span>
+                        {(sess.is_guest || (sess.guest_name && String(sess.guest_name).trim())) ? (
+                          <span style={{
+                            fontSize: '11px',
+                            background: '#FEF3C7',
+                            color: '#92400E',
+                            border: '1px solid #FDE68A',
+                            padding: '2px 8px',
+                            borderRadius: '6px',
+                            fontWeight: 700,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px'
+                          }}>
+                            👥 Guest: {sess.guest_name || sess.student}
+                          </span>
+                        ) : (
+                          <span style={{
+                            fontSize: '11px',
+                            background: '#E0F2FE',
+                            color: '#0369A1',
+                            border: '1px solid #BAE6FD',
+                            padding: '2px 8px',
+                            borderRadius: '6px',
+                            fontWeight: 700,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px'
+                          }}>
+                            👤 {sess.student || studentName || 'You'}
+                          </span>
+                        )}
                       </div>
 
                       <div className="ach-session-meta-row">

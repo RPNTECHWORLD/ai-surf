@@ -3866,6 +3866,23 @@ def update_student(student_id: int, data: StudentUpdate, db: OrmSession = Depend
                 elif not g_val or g_val.lower() == old_name.lower():
                     sess_row.guest_name = old_name
 
+    if data.start_date is not None or data.session_time is not None:
+        if student.email and student.email.strip():
+            bk_q = db.query(PublicBooking).filter(
+                or_(
+                    PublicBooking.student_id == student.id,
+                    func.lower(PublicBooking.customer_email) == student.email.strip().lower(),
+                )
+            )
+        else:
+            bk_q = db.query(PublicBooking).filter(PublicBooking.student_id == student.id)
+        linked_bks = bk_q.filter(func.lower(PublicBooking.status) != "cancelled").all()
+        for bk in linked_bks:
+            if data.start_date is not None and student.start_date:
+                bk.date_str = str(student.start_date).strip()
+            if data.session_time is not None and student.session_time:
+                bk.time_str = str(student.session_time).strip()
+
     db.commit()
     db.refresh(student)
     res_dict = student_to_dict(student)
@@ -10255,6 +10272,14 @@ async def pay_booking_balance(ref: str, request: Request, db: OrmSession = Depen
     except Exception:
         act = []
 
+    if method == "cash":
+        b.notes = re.sub(r"Balance Due:\s*₹[0-9.,]+", "Balance Cash Pending", b.notes or "")
+        act.append({"at": datetime.utcnow().isoformat(), "text": f"Balance of ₹{bal_amount:.2f} requested via Cash at school — awaiting school approval"})
+        b.activity_json = json.dumps(act)
+        db.commit()
+        db.refresh(b)
+        return {"status": "pending_verification", "booking": _serialize_public_booking(b)}
+
     if method == "upi_manual":
         upi_utr = (body.get("upi_utr") or "").strip()
         if not upi_utr:
@@ -10334,10 +10359,25 @@ async def update_school_booking(ref: str, request: Request, db: OrmSession = Dep
         b.checked_in = bool(body["checkedIn"])
     if body.get("student_id") is not None:
         b.student_id = int(body["student_id"])
-    if body.get("date") is not None:
+    date_updated = body.get("date") is not None
+    time_updated = body.get("time") is not None
+    if date_updated:
         b.date_str = str(body["date"])
-    if body.get("time") is not None:
+    if time_updated:
         b.time_str = str(body["time"])
+    if date_updated or time_updated:
+        st = None
+        if b.student_id:
+            st = db.query(Student).filter(Student.id == b.student_id).first()
+        if not st and b.customer_email and b.customer_email.strip():
+            st = db.query(Student).filter(func.lower(Student.email) == b.customer_email.strip().lower()).first()
+        if st:
+            if date_updated and b.date_str:
+                st.start_date = str(b.date_str).strip()
+            if time_updated and b.time_str:
+                clean_slot = re.sub(r"\s*\(\d+m\)\s*", "", str(b.time_str), flags=re.IGNORECASE).strip()
+                if clean_slot:
+                    st.session_time = clean_slot
     if body.get("refundAmount") is not None:
         b.refund_amount = float(body["refundAmount"])
     if body.get("refundStatus") is not None:
@@ -10393,17 +10433,25 @@ def _create_manual_pending_booking(body: Dict[str, Any], db: OrmSession, is_cash
     if not is_cash and not upi_utr:
         raise HTTPException(status_code=400, detail="UPI UTR / Transaction Reference ID is required")
 
+    service_type_val = str(body.get("service_type") or "Session").strip()
+    extras_list = body.get("extras") if isinstance(body.get("extras"), list) else []
+    has_session_service = (
+        service_type_val.lower() == "session"
+        or any(str((ex or {}).get("type") or "").strip().lower() == "session" for ex in extras_list)
+    )
+
     booking_ref = (body.get("booking_ref") or f"ATH-{uuid.uuid4().hex[:6].upper()}").strip()
     participants = body.get("participants") or []
     student_id = body.get("student_id")
     if student_id:
         st = db.query(Student).filter(Student.id == int(student_id)).first()
         if st:
-            st.approval_status = "pending"
+            target_approval = "pending" if has_session_service else "approved"
+            st.approval_status = target_approval
             if st.user_id:
                 usr = db.query(User).filter(User.id == st.user_id).first()
                 if usr:
-                    usr.approval_status = "pending"
+                    usr.approval_status = target_approval
 
     activity_text = (
         "Cash at school payment requested — awaiting cash collection & school approval"
@@ -10415,7 +10463,7 @@ def _create_manual_pending_booking(body: Dict[str, Any], db: OrmSession, is_cash
         school_id=school.id,
         school_name=school.name,
         student_id=int(student_id) if student_id else None,
-        service_type=str(body.get("service_type") or "Session"),
+        service_type=service_type_val,
         service_name=str(body.get("service_name") or ""),
         date_str=str(body.get("date_str") or ""),
         time_str=str(body.get("time_str") or ""),
@@ -10476,7 +10524,29 @@ def approve_school_upi_booking(ref: str, db: OrmSession = Depends(get_db)):
         act = json.loads(b.activity_json or "[]")
     except Exception:
         act = []
-    if b.payment_method == "cash":
+    notes_str = b.notes or ""
+    if re.search(r"Balance (UPI|Cash) Pending", notes_str, re.IGNORECASE):
+        is_cash_bal = bool(re.search(r"Balance Cash Pending", notes_str, re.IGNORECASE))
+        bal_utr_m = re.search(r"Balance UPI Pending\s*\(UTR:\s*([^)]+)\)", notes_str, re.IGNORECASE)
+        bal_utr = bal_utr_m.group(1).strip() if bal_utr_m else "N/A"
+        tot_m = re.search(r"Total:\s*₹([0-9.,]+)", notes_str, re.IGNORECASE)
+        adv_m = re.search(r"Advance Paid:\s*₹([0-9.,]+)", notes_str, re.IGNORECASE)
+        tot_val = float(tot_m.group(1).replace(",", "")) if tot_m else 0.0
+        adv_val = float(adv_m.group(1).replace(",", "")) if adv_m else float(b.amount or 0)
+        bal_val = max(0.0, tot_val - adv_val) if tot_val > 0 else 0.0
+        if bal_val > 0:
+            b.amount = float(b.amount or 0) + bal_val
+        b.notes = re.sub(
+            r"Balance UPI Pending\s*\(UTR:\s*[^)]+\)|Balance Cash Pending",
+            f"Balance Paid in Full (₹{bal_val:.2f})",
+            notes_str,
+            flags=re.IGNORECASE,
+        )
+        if is_cash_bal:
+            act.append({"at": datetime.utcnow().isoformat(), "text": f"Balance Cash payment of ₹{bal_val:.2f} collected & approved by school"})
+        else:
+            act.append({"at": datetime.utcnow().isoformat(), "text": f"Balance UPI payment of ₹{bal_val:.2f} verified & approved (UTR: {bal_utr})"})
+    elif b.payment_method == "cash":
         act.append({"at": datetime.utcnow().isoformat(), "text": "Cash payment collected & approved by school"})
     else:
         act.append({"at": datetime.utcnow().isoformat(), "text": f"UPI payment verified & approved (UTR: {b.upi_utr or 'N/A'})"})

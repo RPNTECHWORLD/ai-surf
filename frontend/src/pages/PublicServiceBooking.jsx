@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { getCurrencySymbol } from '../utils/currencies';
+import { getCurrencySymbol, convertFromInr, useInrRates } from '../utils/currencies';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -100,6 +100,173 @@ const getTimeSlotsForService = (svc, schoolSlots = [], targetWeekday = '') => {
   return [];
 };
 
+const isoToDmy = (iso) => {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
+  const [y, m, d] = iso.split('-');
+  return `${d}-${m}-${y}`;
+};
+
+const dmyToIso = (raw) => {
+  const s = String(raw || '').trim();
+  const dmy = s.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+  if (dmy) {
+    const [, dd, mm, yyyy] = dmy;
+    const dNum = Number(dd);
+    const mNum = Number(mm);
+    const yNum = Number(yyyy);
+    if (yNum >= 1900 && yNum <= 2100 && mNum >= 1 && mNum <= 12 && dNum >= 1 && dNum <= 31) {
+      const test = new Date(yNum, mNum - 1, dNum);
+      if (test.getFullYear() === yNum && test.getMonth() === mNum - 1 && test.getDate() === dNum) {
+        return `${yyyy}-${mm}-${dd}`;
+      }
+    }
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const yNum = Number(s.slice(0, 4));
+    if (yNum >= 1900 && yNum <= 2100) return s;
+  }
+  return '';
+};
+
+function EditableDateField({ value, min, required, onChange, inputStyle }) {
+  const [draft, setDraft] = React.useState(() => isoToDmy(value));
+  const [focused, setFocused] = React.useState(false);
+  const pickerRef = React.useRef(null);
+
+  React.useEffect(() => {
+    if (!focused) {
+      setDraft(isoToDmy(value));
+    }
+  }, [value, focused]);
+
+  return (
+    <div style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '100%' }}>
+      <input
+        type="text"
+        inputMode="numeric"
+        maxLength={10}
+        required={required}
+        placeholder="DD-MM-YYYY"
+        value={draft}
+        onFocus={() => setFocused(true)}
+        onChange={(e) => {
+          const raw = String(e.target.value || '').replace(/[^\d-]/g, '');
+          const isAdding = raw.length > draft.length;
+          let nextVal = raw;
+
+          if (raw.includes('-')) {
+            const parts = raw.split('-');
+            const dd = (parts[0] || '').slice(0, 2);
+            const mm = (parts[1] || '').slice(0, 2);
+            const yyyy = (parts.slice(2).join('') || '').slice(0, 4);
+            if (parts.length === 2) {
+              nextVal = `${dd}-${mm}`;
+              if (isAdding && mm.length === 2 && e.target.selectionStart === nextVal.length) {
+                nextVal = `${dd}-${mm}-`;
+              }
+            } else {
+              nextVal = `${dd}-${mm}-${yyyy}`;
+            }
+          } else {
+            const digits = raw.slice(0, 8);
+            if (digits.length <= 2) {
+              nextVal = digits;
+              if (isAdding && digits.length === 2 && e.target.selectionStart === 2) {
+                nextVal = `${digits}-`;
+              }
+            } else if (digits.length <= 4) {
+              nextVal = `${digits.slice(0, 2)}-${digits.slice(2)}`;
+            } else {
+              nextVal = `${digits.slice(0, 2)}-${digits.slice(2, 4)}-${digits.slice(4)}`;
+            }
+          }
+
+          setDraft(nextVal);
+          const iso = dmyToIso(nextVal);
+          if (iso) onChange(iso);
+        }}
+        onBlur={() => {
+          setFocused(false);
+          const iso = dmyToIso(draft);
+          if (iso) {
+            onChange(iso);
+            setDraft(isoToDmy(iso));
+          } else {
+            setDraft(isoToDmy(value));
+          }
+        }}
+        style={{
+          width: '100%',
+          padding: '8px 34px 8px 10px',
+          borderRadius: '8px',
+          border: '1px solid #CBD5E1',
+          fontSize: '13px',
+          background: '#FFFFFF',
+          color: '#0F172A',
+          boxSizing: 'border-box',
+          ...inputStyle,
+        }}
+      />
+      <button
+        type="button"
+        aria-label="Open calendar"
+        onClick={() => {
+          if (pickerRef.current?.showPicker) {
+            try {
+              pickerRef.current.showPicker();
+            } catch {
+              pickerRef.current.focus();
+            }
+          } else {
+            pickerRef.current?.click();
+          }
+        }}
+        style={{
+          position: 'absolute',
+          right: '6px',
+          background: 'none',
+          border: 'none',
+          padding: '4px',
+          cursor: 'pointer',
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          color: '#475569',
+        }}
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+          <line x1="16" y1="2" x2="16" y2="6" />
+          <line x1="8" y1="2" x2="8" y2="6" />
+          <line x1="3" y1="10" x2="21" y2="10" />
+        </svg>
+      </button>
+      <input
+        ref={pickerRef}
+        type="date"
+        min={min}
+        value={value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : ''}
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={(e) => {
+          const iso = e.target.value;
+          if (!iso) return;
+          setDraft(isoToDmy(iso));
+          onChange(iso);
+        }}
+        style={{
+          position: 'absolute',
+          right: '6px',
+          width: '1px',
+          height: '1px',
+          opacity: 0,
+          pointerEvents: 'none',
+        }}
+      />
+    </div>
+  );
+}
+
 export default function PublicServiceBooking() {
   const { schoolSlug, serviceSlug } = useParams();
   const navigate = useNavigate();
@@ -124,6 +291,7 @@ export default function PublicServiceBooking() {
   const [participants, setParticipants] = useState(2);
   const [selectedExtras, setSelectedExtras] = useState({});
   const [extraDaysMap, setExtraDaysMap] = useState({});
+  const [extraSessionDetailsMap, setExtraSessionDetailsMap] = useState({});
 
   const [guestForm, setGuestForm] = useState({
     firstName: '',
@@ -361,7 +529,7 @@ export default function PublicServiceBooking() {
           setSchoolSlots(slotsData.slots.filter((s) => s.active !== false));
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       active = false;
     };
@@ -398,7 +566,12 @@ export default function PublicServiceBooking() {
     return activeStayRooms.find((r) => r.name === selectedStayRoomName) || activeStayRooms[0];
   }, [activeStayRooms, selectedStayRoomName]);
 
-  const stayUnitPrice = parsePriceNumber(activeStayRoom?.price) || parsePriceNumber(activeStayService?.price);
+  const fxRates = useInrRates();
+  const currCode = paymentConfig.currency || 'INR';
+  const sym = getCurrencySymbol(currCode);
+  const toCurr = (inrAmt) => convertFromInr(inrAmt, currCode, fxRates);
+
+  const stayUnitPrice = toCurr(parsePriceNumber(activeStayRoom?.price) || parsePriceNumber(activeStayService?.price));
   const stayAddonItem = useMemo(() => {
     if (!hasStayOfferings || bookingPackageMode !== 'stay_surf' || !activeStayService) return null;
     const roomLabel = activeStayRoom ? `${activeStayRoom.name}${activeStayRoom.roomType ? ` (${activeStayRoom.roomType})` : ''}` : '';
@@ -417,9 +590,12 @@ export default function PublicServiceBooking() {
   const extraServices = useMemo(() => {
     if (!primaryService) return [];
     const primarySlug = getServiceSlug(primaryService);
+    const primaryTypeVal = normalizeServiceType(primaryService);
     return services.filter((s, idx) => {
       if (getServiceSlug(s) === primarySlug && services.indexOf(primaryService) === idx) return false;
-      if (hasStayOfferings && normalizeServiceType(s) === 'Stay') return false;
+      const sType = normalizeServiceType(s);
+      if (primaryTypeVal === 'Session' && sType === 'Session') return false;
+      if (hasStayOfferings && sType === 'Stay') return false;
       return true;
     });
   }, [services, primaryService, hasStayOfferings]);
@@ -488,14 +664,14 @@ export default function PublicServiceBooking() {
     }));
   };
 
-  const primaryPrice = parsePriceNumber(primaryService?.price);
+  const primaryPrice = toCurr(parsePriceNumber(primaryService?.price));
   const dayPricingTiers = useMemo(() => {
     if (!Array.isArray(primaryService?.dayPricing)) return [];
     return primaryService.dayPricing
-      .map((t) => ({ days: Number(t.days), price: Number(t.price) }))
+      .map((t) => ({ days: Number(t.days), price: toCurr(Number(t.price)) }))
       .filter((t) => t.days > 0 && t.price >= 0 && !Number.isNaN(t.days) && !Number.isNaN(t.price))
       .sort((a, b) => a.days - b.days);
-  }, [primaryService?.dayPricing]);
+  }, [primaryService?.dayPricing, currCode, fxRates]);
 
   useEffect(() => {
     if (dayPricingTiers.length > 0 && sessionDays === 1 && !dayPricingTiers.some((t) => t.days === 1)) {
@@ -544,8 +720,35 @@ export default function PublicServiceBooking() {
       .map((svc, idx) => {
         const key = svc.id || `${getServiceSlug(svc)}-${idx}`;
         if (!selectedExtras[key]) return null;
-        const unitPrice = parsePriceNumber(svc.price);
+        const unitPrice = toCurr(parsePriceNumber(svc.price));
         const typeStr = normalizeServiceType(svc);
+        if (typeStr === 'Session') {
+          const det = extraSessionDetailsMap[key] || {};
+          const sDate = det.startDate || selectedDateIso;
+          const eDate = det.endDate || sDate;
+          const sQty = Math.max(1, Number(det.participants ?? participants) || 1);
+          let daysCount = 1;
+          if (/^\d{4}-\d{2}-\d{2}$/.test(sDate) && /^\d{4}-\d{2}-\d{2}$/.test(eDate) && eDate >= sDate) {
+            const [y1, m1, d1] = sDate.split('-').map(Number);
+            const [y2, m2, d2] = eDate.split('-').map(Number);
+            daysCount = Math.max(1, Math.round((new Date(y2, m2 - 1, d2) - new Date(y1, m1 - 1, d1)) / 86400000) + 1);
+          }
+          const dateLabel = sDate && eDate
+            ? (sDate === eDate ? isoToDmy(sDate) : `${isoToDmy(sDate)} to ${isoToDmy(eDate)}`)
+            : '';
+          return {
+            key,
+            svc,
+            type: typeStr,
+            name: dateLabel ? `${getServiceName(svc)} (${dateLabel})` : getServiceName(svc),
+            unitPrice,
+            qty: sQty,
+            days: daysCount,
+            startDate: sDate,
+            endDate: eDate,
+            total: unitPrice * sQty * daysCount,
+          };
+        }
         const daysCount = (typeStr === 'Rental' || typeStr === 'Add-ons')
           ? Math.max(1, Number(extraDaysMap[key] || 1))
           : 1;
@@ -562,7 +765,7 @@ export default function PublicServiceBooking() {
       })
       .filter(Boolean);
     return stayAddonItem ? [stayAddonItem, ...extrasList] : extrasList;
-  }, [extraServices, selectedExtras, extraDaysMap, participants, stayAddonItem]);
+  }, [extraServices, selectedExtras, extraDaysMap, extraSessionDetailsMap, selectedDateIso, participants, stayAddonItem]);
 
   const grandTotal = primaryTotal + chosenExtraItems.reduce((sum, item) => sum + item.total, 0);
 
@@ -582,15 +785,12 @@ export default function PublicServiceBooking() {
   const payableNow = isAdvanceSelected ? advanceAmount : grandTotal;
   const remainingBalance = isAdvanceSelected ? Math.max(0, Math.round((grandTotal - advanceAmount) * 100) / 100) : 0;
 
-  const currCode = paymentConfig.currency || 'INR';
-  const sym = getCurrencySymbol(currCode);
-
   const effectivePayMode =
     checkoutPayChoice === 'cash' && paymentConfig.cash_enabled
       ? 'cash'
       : (paymentConfig.mode === 'none' || paymentConfig.mode === 'cash') && paymentConfig.cash_enabled
-      ? 'cash'
-      : paymentConfig.mode;
+        ? 'cash'
+        : paymentConfig.mode;
 
   const allExtraParticipantsFilled =
     participants <= 1 ||
@@ -599,7 +799,6 @@ export default function PublicServiceBooking() {
   const isCheckoutReady = Boolean(
     emailVerified &&
     guestForm.firstName.trim() &&
-    guestForm.lastName.trim() &&
     guestForm.email.trim() &&
     guestForm.phone.replace(/\D/g, '').length >= 10 &&
     guestForm.dob &&
@@ -729,7 +928,7 @@ export default function PublicServiceBooking() {
               method: 'PATCH',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ student_id: createdStudentId }),
-            }).catch(() => {});
+            }).catch(() => { });
           }
         }
         sessionStorage.removeItem('athnex_pending_instamojo_checkout');
@@ -993,7 +1192,10 @@ export default function PublicServiceBooking() {
               student_id: createdStudentId,
               school: school.name,
               school_name: school.name,
-              approval_status: 'pending',
+              approval_status:
+                normalizeServiceType(primaryService) === 'Session' || chosenExtraItems.some((x) => x.type === 'Session')
+                  ? 'pending'
+                  : 'approved',
             };
             sessionStorage.setItem('user', JSON.stringify(uObj));
             localStorage.setItem('user', JSON.stringify(uObj));
@@ -1010,6 +1212,7 @@ export default function PublicServiceBooking() {
             student_id: createdStudentId,
             service_type: normalizeServiceType(primaryService),
             service_name: fullBookingServiceName,
+            extras: chosenExtraItems.map((x) => ({ name: x.name, type: x.type, total: x.total })),
             date_str: isFlexibleActive ? effectiveFlexibleDates.join(', ') : selectedDayObj.iso,
             time_str: activeSlot?.label || '',
             duration_mins: Number(primaryService.duration_mins || 120),
@@ -1118,8 +1321,8 @@ export default function PublicServiceBooking() {
       if (!signupRes.ok) {
         setCheckoutError(
           signupData.detail ||
-            signupData.message ||
-            `Payment succeeded (${paymentId}), but account creation hit an issue. Reference: ${refCode}`
+          signupData.message ||
+          `Payment succeeded (${paymentId}), but account creation hit an issue. Reference: ${refCode}`
         );
       } else {
         if (signupData.access_token || signupData.token) {
@@ -1141,7 +1344,7 @@ export default function PublicServiceBooking() {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ student_id: createdStudentId }),
-          }).catch(() => {});
+          }).catch(() => { });
         }
       }
 
@@ -1208,6 +1411,7 @@ export default function PublicServiceBooking() {
             school_name: school.name,
             service_type: normalizeServiceType(primaryService),
             service_name: fullBookingServiceName,
+            extras: chosenExtraItems.map((x) => ({ name: x.name, type: x.type, total: x.total })),
             date_str: isFlexibleActive ? effectiveFlexibleDates.join(', ') : selectedDayObj.iso,
             time_str: activeSlot?.label || '',
             duration_mins: Number(primaryService.duration_mins || 120),
@@ -1432,7 +1636,23 @@ export default function PublicServiceBooking() {
   if (loading) {
     return (
       <div style={{ minHeight: '100vh', background: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px' }}>
-        <div style={{ fontSize: '14px', fontWeight: 700, color: '#475569' }}>Loading session &amp; extras...</div>
+        <style>{`
+          @keyframes athnexLogoPulse {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.65; transform: scale(0.97); }
+          }
+        `}</style>
+        <img
+          src="/athnexlive-logo.png"
+          alt="AthnexLive"
+          style={{
+            width: '140px',
+            maxWidth: '50vw',
+            height: 'auto',
+            objectFit: 'contain',
+            animation: 'athnexLogoPulse 1.4s ease-in-out infinite'
+          }}
+        />
       </div>
     );
   }
@@ -1542,11 +1762,69 @@ export default function PublicServiceBooking() {
               {step === 2 ? 'One last step to your ocean day.' : 'Make it your kind of day.'}
             </h1>
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '12px', fontSize: '13px', fontWeight: 700, paddingTop: '2px' }}>
-              <span style={{ color: step === 1 ? '#0F766E' : '#64748B' }}>1 Choose &amp; personalise</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setStep(1);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  font: 'inherit',
+                  fontWeight: 700,
+                  color: step === 1 ? '#0F766E' : '#64748B',
+                  cursor: 'pointer',
+                  textDecoration: 'none',
+                }}
+              >
+                1 Choose &amp; personalise
+              </button>
               <span style={{ color: '#94A3B8' }}>→</span>
-              <span style={{ color: step === 2 ? '#0F766E' : '#64748B' }}>2 Details &amp; payment</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setStep(2);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  font: 'inherit',
+                  fontWeight: 700,
+                  color: step === 2 ? '#0F766E' : '#64748B',
+                  cursor: 'pointer',
+                  textDecoration: 'none',
+                }}
+              >
+                2 Details &amp; payment
+              </button>
               <span style={{ color: '#94A3B8' }}>→</span>
-              <span style={{ color: step === 3 ? '#0F766E' : '#64748B' }}>3 Confirmed</span>
+              <button
+                type="button"
+                disabled={!confirmedRecord}
+                onClick={() => {
+                  if (!confirmedRecord) return;
+                  setStep(3);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                title={confirmedRecord ? 'View booking confirmation' : 'Complete payment to view confirmation'}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  font: 'inherit',
+                  fontWeight: 700,
+                  color: step === 3 ? '#0F766E' : '#64748B',
+                  cursor: confirmedRecord ? 'pointer' : 'not-allowed',
+                  opacity: confirmedRecord || step === 3 ? 1 : 0.7,
+                  textDecoration: 'none',
+                }}
+              >
+                3 Confirmed
+              </button>
             </div>
           </div>
         )}
@@ -1563,10 +1841,65 @@ export default function PublicServiceBooking() {
                     {primaryType} · {getServiceName(primaryService)}
                   </h2>
                   <p style={{ margin: 0, fontSize: '13.5px', color: '#64748B' }}>
-                    {[primaryService.duration || '120 minutes', primaryService.suitable_for || 'All levels welcome', primaryService.coach_name]
-                      .filter(Boolean)
-                      .join(' · ')}
+                    {primaryType === 'Stay'
+                      ? [
+                        primaryService.roomType || primaryService.room_type || 'Room Stay',
+                        primaryService.amenities || primaryService.roomAmenities || '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                      : [primaryService.duration || '120 minutes', primaryService.suitable_for || 'All levels welcome', primaryService.coach_name]
+                        .filter(Boolean)
+                        .join(' · ')}
                   </p>
+                  {primaryType === 'Rental' && (primaryService.requireDeposit || primaryService.require_deposit) && (
+                    <div
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        width: 'fit-content',
+                        marginTop: '10px',
+                        padding: '6px 12px',
+                        borderRadius: '8px',
+                        background: '#EFF6FF',
+                        border: '1px solid #BFDBFE',
+                        color: '#1D4ED8',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                      }}
+                    >
+                      🪪 Security deposit / ID required at pickup
+                    </div>
+                  )}
+                  {primaryType === 'Stay' && Array.isArray(primaryService.stayRooms) && primaryService.stayRooms.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '12px' }}>
+                      {primaryService.stayRooms.map((rm, rIdx) => (
+                        <span
+                          key={rm.id || rIdx}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            padding: '6px 12px',
+                            borderRadius: '10px',
+                            background: '#FDF2F8',
+                            border: '1px solid #FBCFE8',
+                            color: '#9D174D',
+                            fontSize: '12.5px',
+                            fontWeight: 700,
+                          }}
+                        >
+                          {rm.name || `Room ${rIdx + 1}`}
+                          {(rm.roomType || rm.guests) && (
+                            <span style={{ fontWeight: 600, color: '#BE185D' }}>
+                              ({[rm.roomType, rm.guests ? `Max ${rm.guests} guests` : ''].filter(Boolean).join(' · ')})
+                            </span>
+                          )}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* Surf Only vs Stay + Surf selector (shown ONLY if school has Stay configured) */}
@@ -1627,7 +1960,7 @@ export default function PublicServiceBooking() {
                             >
                               {stayServices.map((st, idx) => (
                                 <option key={st.id || idx} value={st.id || getServiceSlug(st)}>
-                                  {getServiceName(st)} · {sym}{parsePriceNumber(st.price)}/{st.unit || 'night'}
+                                  {getServiceName(st)} · {sym}{toCurr(parsePriceNumber(st.price))}/{st.unit || 'night'}
                                 </option>
                               ))}
                             </select>
@@ -1682,39 +2015,38 @@ export default function PublicServiceBooking() {
                             <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
                               Stay Check-in Date
                             </label>
-                            <input
-                              type="date"
+                            <EditableDateField
                               min={todayIso}
                               value={stayCheckIn}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                if (!val) return;
+                              onChange={(val) => {
                                 setStayCheckIn(val);
-                                if (stayCheckOut <= val) {
+                                if (!stayCheckOut || stayCheckOut <= val) {
                                   setStayCheckOut(addDaysIso(val, stayNights));
                                 } else {
                                   setStayNights(diffDaysIso(val, stayCheckOut));
                                 }
                               }}
-                              style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
                             />
                           </div>
                           <div>
                             <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
                               Stay Check-out Date
                             </label>
-                            <input
-                              type="date"
-                              min={addDaysIso(stayCheckIn, 1)}
+                            <EditableDateField
+                              min={stayCheckIn && /^\d{4}-\d{2}-\d{2}$/.test(stayCheckIn) ? addDaysIso(stayCheckIn, 1) : todayIso}
                               value={stayCheckOut}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                if (!val) return;
+                              onChange={(val) => {
                                 setStayCheckOut(val);
-                                setStayNights(diffDaysIso(stayCheckIn, val));
+                                if (stayCheckIn && /^\d{4}-\d{2}-\d{2}$/.test(stayCheckIn) && val > stayCheckIn) {
+                                  setStayNights(diffDaysIso(stayCheckIn, val));
+                                }
                               }}
-                              style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', background: '#FFFFFF', boxSizing: 'border-box' }}
                             />
+                            {stayCheckIn && stayCheckOut && /^\d{4}-\d{2}-\d{2}$/.test(stayCheckIn) && /^\d{4}-\d{2}-\d{2}$/.test(stayCheckOut) && stayCheckOut <= stayCheckIn && (
+                              <div style={{ fontSize: '11px', color: '#DC2626', fontWeight: 600, marginTop: '4px' }}>
+                                Check-out date must be after check-in date
+                              </div>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -1727,12 +2059,26 @@ export default function PublicServiceBooking() {
               <section style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '26px', display: 'flex', flexDirection: 'column', gap: '18px', boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)' }}>
                 <div>
                   <h2 style={{ margin: '0 0 4px 0', fontSize: '21px', fontWeight: 800, color: '#0F172A' }}>
-                    {primaryType === 'Rental' ? 'Select rental date & duration' : 'Select session date & time'}
+                    {primaryType === 'Rental'
+                      ? 'Select rental date & duration'
+                      : primaryType === 'Stay'
+                        ? 'Select stay dates & guests'
+                        : primaryType === 'Meals'
+                          ? 'Select meal date & serving time'
+                          : primaryType === 'Add-ons'
+                            ? 'Select date & time'
+                            : 'Select session date & time'}
                   </h2>
                   <p style={{ margin: 0, fontSize: '13px', color: '#64748B' }}>
                     {primaryType === 'Rental'
                       ? 'Pick your rental start date, time slot, items, and number of days.'
-                      : 'Choose your preferred surf date, time slot, participants, and course days.'}
+                      : primaryType === 'Stay'
+                        ? 'Choose your check-in date, guests, and number of nights.'
+                        : primaryType === 'Meals'
+                          ? 'Choose your meal date, serving slot, and guests.'
+                          : primaryType === 'Add-ons'
+                            ? 'Choose your preferred date, time slot, and participants.'
+                            : 'Choose your preferred surf date, time slot, participants, and course days.'}
                   </p>
                 </div>
 
@@ -1989,41 +2335,43 @@ export default function PublicServiceBooking() {
                   )}
                 </div>
 
-                {/* Time Slots */}
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
-                  {timeSlots.map((slot) => {
-                    const active = slot.id === activeSlot.id;
-                    return (
-                      <button
-                        key={slot.id}
-                        type="button"
-                        onClick={() => setSelectedSlotId(slot.id)}
-                        style={{
-                          padding: '11px 18px',
-                          borderRadius: '10px',
-                          border: active ? '1px solid #0F766E' : '1px solid #E2E8F0',
-                          background: active ? '#0F766E' : '#FFFFFF',
-                          color: active ? '#FFFFFF' : '#0F172A',
-                          fontSize: '13px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                        }}
-                      >
-                        {active && <span style={{ fontSize: '10px' }}>●</span>}
-                        {slot.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                {/* Time Slots (hidden for Stay) */}
+                {primaryType !== 'Stay' && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+                    {timeSlots.map((slot) => {
+                      const active = slot.id === activeSlot.id;
+                      return (
+                        <button
+                          key={slot.id}
+                          type="button"
+                          onClick={() => setSelectedSlotId(slot.id)}
+                          style={{
+                            padding: '11px 18px',
+                            borderRadius: '10px',
+                            border: active ? '1px solid #0F766E' : '1px solid #E2E8F0',
+                            background: active ? '#0F766E' : '#FFFFFF',
+                            color: active ? '#FFFFFF' : '#0F172A',
+                            fontSize: '13px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                          }}
+                        >
+                          {active && <span style={{ fontSize: '10px' }}>●</span>}
+                          {slot.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
                 {/* Participants & Days Counter */}
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', alignItems: 'flex-end' }}>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                     <label style={{ fontSize: '12px', fontWeight: 700, color: '#475569' }}>
-                      {primaryType === 'Rental' ? 'Quantity / Items' : 'Participants'}
+                      {primaryType === 'Rental' ? 'Quantity / Items' : primaryType === 'Stay' ? 'Guests' : 'Participants'}
                     </label>
                     <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'space-between', gap: '14px', border: '1px solid #E2E8F0', borderRadius: '10px', padding: '8px 14px', background: '#FFFFFF', minWidth: '165px' }}>
                       <button
@@ -2048,7 +2396,7 @@ export default function PublicServiceBooking() {
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                     <label style={{ fontSize: '12px', fontWeight: 700, color: '#475569' }}>
-                      Number of Days
+                      {primaryType === 'Stay' ? 'Number of Nights' : 'Number of Days'}
                     </label>
                     <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'space-between', gap: '14px', border: '1px solid #E2E8F0', borderRadius: '10px', padding: '8px 14px', background: isFlexibleActive ? '#F8FAFC' : '#FFFFFF', minWidth: '150px' }}>
                       <button
@@ -2060,7 +2408,7 @@ export default function PublicServiceBooking() {
                         -
                       </button>
                       <span style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A', textAlign: 'center' }}>
-                        {activeDatesCount} {activeDatesCount === 1 ? 'day' : 'days'}
+                        {activeDatesCount} {primaryType === 'Stay' ? (activeDatesCount === 1 ? 'night' : 'nights') : (activeDatesCount === 1 ? 'day' : 'days')}
                       </span>
                       <button
                         type="button"
@@ -2101,7 +2449,9 @@ export default function PublicServiceBooking() {
                 </div>
 
                 <div style={{ fontSize: '12px', color: '#64748B' }}>
-                  When a session is full, choose another time or contact the school. No payment is taken until confirmed.
+                  {primaryType === 'Stay'
+                    ? 'Room availability is confirmed at checkout. No payment is taken until confirmed.'
+                    : 'When a session is full, choose another time or contact the school. No payment is taken until confirmed.'}
                 </div>
               </section>
 
@@ -2117,69 +2467,158 @@ export default function PublicServiceBooking() {
                       const key = svc.id || `${getServiceSlug(svc)}-${idx}`;
                       const checked = !!selectedExtras[key];
                       const type = normalizeServiceType(svc);
-                      const price = parsePriceNumber(svc.price);
+                      const price = toCurr(parsePriceNumber(svc.price));
                       const unit = svc.charge_per || (type === 'Rental' ? 'item' : 'person');
                       const showDaysPicker = checked && (type === 'Rental' || type === 'Add-ons');
+                      const showSessionDetails = checked && type === 'Session';
                       const extraDays = Math.max(1, Number(extraDaysMap[key] || 1));
+                      const sessDet = extraSessionDetailsMap[key] || {};
+                      const sessStart = sessDet.startDate || selectedDateIso;
+                      const sessEnd = sessDet.endDate || sessStart;
+                      const sessParticipants = Math.max(1, Number(sessDet.participants ?? participants) || 1);
 
                       return (
                         <div
                           key={key}
                           style={{
                             display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: '12px',
-                            flexWrap: 'wrap',
+                            flexDirection: 'column',
+                            gap: '10px',
                             paddingBottom: idx < extraServices.length - 1 ? '12px' : 0,
                             borderBottom: idx < extraServices.length - 1 ? '1px solid #F1F5F9' : 'none',
                           }}
                         >
-                          <label
-                            style={{
-                              display: 'flex',
-                              alignItems: 'flex-start',
-                              gap: '12px',
-                              cursor: 'pointer',
-                              flex: '1 1 220px',
-                            }}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleExtra(key)}
-                              style={{ marginTop: '3px', width: '16px', height: '16px', accentColor: '#0F766E', cursor: 'pointer' }}
-                            />
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                              <div style={{ fontSize: '14.5px', fontWeight: 700, color: '#0F172A' }}>
-                                {type} · {getServiceName(svc)} · {price > 0 ? `${sym}${price} / ${unit}` : 'Included'}
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+                            <label
+                              style={{
+                                display: 'flex',
+                                alignItems: 'flex-start',
+                                gap: '12px',
+                                cursor: 'pointer',
+                                flex: '1 1 220px',
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleExtra(key)}
+                                style={{ marginTop: '3px', width: '16px', height: '16px', accentColor: '#0F766E', cursor: 'pointer' }}
+                              />
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                                <div style={{ fontSize: '14.5px', fontWeight: 700, color: '#0F172A' }}>
+                                  {type} · {getServiceName(svc)} · {price > 0 ? `${sym}${price} / ${unit}` : 'Included'}
+                                </div>
+                                <div style={{ fontSize: '12.5px', color: '#64748B' }}>
+                                  {showSessionDetails
+                                    ? `${isoToDmy(sessStart)}${sessEnd && sessEnd !== sessStart ? ` to ${isoToDmy(sessEnd)}` : ''} · ${sessParticipants} ${sessParticipants === 1 ? 'participant' : 'participants'}`
+                                    : `${selectedDayObj.shortLabel} · ${svc.serving_window || svc.duration || 'Flexible'} · ${participants} ${unit === 'item' ? 'items' : 'people'}${showDaysPicker ? ` · ${extraDays} ${extraDays === 1 ? 'day' : 'days'}` : ''}`}
+                                </div>
                               </div>
-                              <div style={{ fontSize: '12.5px', color: '#64748B' }}>
-                                {selectedDayObj.shortLabel} · {svc.serving_window || svc.duration || 'Flexible'} · {participants} {unit === 'item' ? 'items' : 'people'}
-                                {showDaysPicker ? ` · ${extraDays} ${extraDays === 1 ? 'day' : 'days'}` : ''}
-                              </div>
-                            </div>
-                          </label>
+                            </label>
 
-                          {showDaysPicker && (
-                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', border: '1px solid #CBD5E1', borderRadius: '10px', padding: '5px 10px', background: '#F8FAFC' }}>
-                              <button
-                                type="button"
-                                onClick={() => setExtraDaysMap((prev) => ({ ...prev, [key]: Math.max(1, (Number(prev[key] || 1)) - 1) }))}
-                                style={{ background: 'none', border: 'none', fontSize: '15px', fontWeight: 800, color: '#334155', cursor: 'pointer', padding: '0 4px' }}
-                              >
-                                -
-                              </button>
-                              <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#0F172A', minWidth: '46px', textAlign: 'center' }}>
-                                {extraDays} {extraDays === 1 ? 'day' : 'days'}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => setExtraDaysMap((prev) => ({ ...prev, [key]: Math.min(30, (Number(prev[key] || 1)) + 1) }))}
-                                style={{ background: 'none', border: 'none', fontSize: '15px', fontWeight: 800, color: '#0F766E', cursor: 'pointer', padding: '0 4px' }}
-                              >
-                                +
-                              </button>
+                            {showDaysPicker && (
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', border: '1px solid #CBD5E1', borderRadius: '10px', padding: '5px 10px', background: '#F8FAFC' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => setExtraDaysMap((prev) => ({ ...prev, [key]: Math.max(1, (Number(prev[key] || 1)) - 1) }))}
+                                  style={{ background: 'none', border: 'none', fontSize: '15px', fontWeight: 800, color: '#334155', cursor: 'pointer', padding: '0 4px' }}
+                                >
+                                  -
+                                </button>
+                                <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#0F172A', minWidth: '46px', textAlign: 'center' }}>
+                                  {extraDays} {extraDays === 1 ? 'day' : 'days'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setExtraDaysMap((prev) => ({ ...prev, [key]: Math.min(30, (Number(prev[key] || 1)) + 1) }))}
+                                  style={{ background: 'none', border: 'none', fontSize: '15px', fontWeight: 800, color: '#0F766E', cursor: 'pointer', padding: '0 4px' }}
+                                >
+                                  +
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          {showSessionDetails && (
+                            <div
+                              style={{
+                                marginLeft: '28px',
+                                padding: '12px 14px',
+                                borderRadius: '12px',
+                                background: '#F0FDFA',
+                                border: '1px solid #99F6E4',
+                                display: 'grid',
+                                gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+                                gap: '10px',
+                                alignItems: 'end',
+                              }}
+                            >
+                              <div>
+                                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#0F766E', marginBottom: '4px' }}>
+                                  Start Date
+                                </label>
+                                <EditableDateField
+                                  min={todayIso}
+                                  value={sessStart}
+                                  onChange={(val) => {
+                                    setExtraSessionDetailsMap((prev) => {
+                                      const cur = prev[key] || {};
+                                      const nextEnd = !cur.endDate || cur.endDate < val ? val : cur.endDate;
+                                      return { ...prev, [key]: { ...cur, startDate: val, endDate: nextEnd, participants: cur.participants ?? participants } };
+                                    });
+                                  }}
+                                />
+                              </div>
+                              <div>
+                                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#0F766E', marginBottom: '4px' }}>
+                                  End Date
+                                </label>
+                                <EditableDateField
+                                  min={sessStart}
+                                  value={sessEnd}
+                                  onChange={(val) => {
+                                    setExtraSessionDetailsMap((prev) => {
+                                      const cur = prev[key] || {};
+                                      return { ...prev, [key]: { ...cur, startDate: cur.startDate || selectedDateIso, endDate: val, participants: cur.participants ?? participants } };
+                                    });
+                                  }}
+                                />
+                                {sessStart && sessEnd && /^\d{4}-\d{2}-\d{2}$/.test(sessStart) && /^\d{4}-\d{2}-\d{2}$/.test(sessEnd) && sessEnd < sessStart && (
+                                  <div style={{ fontSize: '10.5px', color: '#DC2626', fontWeight: 600, marginTop: '3px' }}>
+                                    End date must be on or after start date
+                                  </div>
+                                )}
+                              </div>
+                              <div>
+                                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#0F766E', marginBottom: '4px' }}>
+                                  Participants
+                                </label>
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '5px 10px', background: '#FFFFFF', height: '35px', boxSizing: 'border-box' }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => setExtraSessionDetailsMap((prev) => {
+                                      const cur = prev[key] || {};
+                                      const curP = Math.max(1, Number(cur.participants ?? participants) || 1);
+                                      return { ...prev, [key]: { ...cur, startDate: cur.startDate || selectedDateIso, endDate: cur.endDate || cur.startDate || selectedDateIso, participants: Math.max(1, curP - 1) } };
+                                    })}
+                                    style={{ border: 'none', background: 'none', fontSize: '16px', fontWeight: 800, color: '#334155', cursor: 'pointer', padding: '0 4px' }}
+                                  >
+                                    −
+                                  </button>
+                                  <span style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A' }}>{sessParticipants}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setExtraSessionDetailsMap((prev) => {
+                                      const cur = prev[key] || {};
+                                      const curP = Math.max(1, Number(cur.participants ?? participants) || 1);
+                                      return { ...prev, [key]: { ...cur, startDate: cur.startDate || selectedDateIso, endDate: cur.endDate || cur.startDate || selectedDateIso, participants: Math.min(20, curP + 1) } };
+                                    })}
+                                    style={{ border: 'none', background: 'none', fontSize: '16px', fontWeight: 800, color: '#0F766E', cursor: 'pointer', padding: '0 4px' }}
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              </div>
                             </div>
                           )}
                         </div>
@@ -2200,10 +2639,16 @@ export default function PublicServiceBooking() {
                   <div>
                     {isFlexibleActive
                       ? `Flexible Dates (${effectiveFlexibleDates.length} days): ${effectiveFlexibleDates.map((iso) => {
-                          const [yy, mm, dd] = iso.split('-').map(Number);
-                          return buildDayObj(new Date(yy, mm - 1, dd)).shortLabel;
-                        }).join(', ')}`
-                      : selectedDayObj.fullLabel}
+                        const [yy, mm, dd] = iso.split('-').map(Number);
+                        return buildDayObj(new Date(yy, mm - 1, dd)).shortLabel;
+                      }).join(', ')}`
+                      : primaryType === 'Stay' && /^\d{4}-\d{2}-\d{2}$/.test(selectedDateIso)
+                        ? (() => {
+                          const [yy, mm, dd] = selectedDateIso.split('-').map(Number);
+                          const outObj = buildDayObj(new Date(yy, mm - 1, dd + Math.max(1, activeDatesCount)));
+                          return `${selectedDayObj.shortLabel} → ${outObj.shortLabel} · ${activeDatesCount} ${activeDatesCount === 1 ? 'night' : 'nights'}`;
+                        })()
+                        : selectedDayObj.fullLabel}
                   </div>
                   <div>{participants} {participants === 1 ? 'person' : 'people'} · {bookingConfig.pageTitle || school.name}</div>
                 </div>
@@ -2213,7 +2658,11 @@ export default function PublicServiceBooking() {
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px' }}>
                   <span>
                     {primaryType} · {getServiceName(primaryService)} · {participants} × {sym}{dayPricingTiers.length > 0 ? primaryUnitDisplay : primaryPrice}
-                    {dayPricingTiers.length === 0 && activeDatesCount > 1 ? ` × ${activeDatesCount} days` : (dayPricingTiers.length > 0 ? ` (${activeDatesCount} ${activeDatesCount === 1 ? 'day' : 'days'})` : '')}
+                    {dayPricingTiers.length === 0 && activeDatesCount > 1
+                      ? ` × ${activeDatesCount} ${primaryType === 'Stay' ? 'nights' : 'days'}`
+                      : (dayPricingTiers.length > 0
+                        ? ` (${activeDatesCount} ${primaryType === 'Stay' ? (activeDatesCount === 1 ? 'night' : 'nights') : (activeDatesCount === 1 ? 'day' : 'days')})`
+                        : '')}
                   </span>
                   <strong style={{ color: '#0F172A' }}>{sym}{primaryTotal.toFixed(2)}</strong>
                 </div>
@@ -2299,12 +2748,11 @@ export default function PublicServiceBooking() {
                     />
                   </div>
                   <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Last name *</label>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Last name (Optional)</label>
                     <input
                       type="text"
                       name="lastName"
                       autoComplete="family-name"
-                      required
                       placeholder="Last name"
                       value={guestForm.lastName}
                       onChange={(e) => setGuestForm({ ...guestForm, lastName: e.target.value })}
@@ -2386,169 +2834,209 @@ export default function PublicServiceBooking() {
                       transition: 'opacity 0.2s ease',
                     }}
                   >
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>WhatsApp / Phone *</label>
-                    <input
-                      type="tel"
-                      name="phone"
-                      id="checkout-phone"
-                      autoComplete="tel"
-                      required
-                      placeholder="+91 98765 43210"
-                      value={guestForm.phone}
-                      onChange={(e) => setGuestForm({ ...guestForm, phone: e.target.value })}
-                      style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
-                    />
-                  </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Course Duration *</label>
-                    <select
-                      value={guestForm.courseDuration}
-                      onChange={(e) => setGuestForm({ ...guestForm, courseDuration: e.target.value })}
-                      style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', background: '#FFFFFF', boxSizing: 'border-box' }}
-                    >
-                      <option value="1 Day Course">1 Day Course</option>
-                      <option value="3 Days Course">3 Days Course</option>
-                      <option value="5 Days Course">5 Days Course</option>
-                      <option value="7 Days Course">7 Days Course</option>
-                      <option value="14 Days Course">14 Days Course</option>
-                      <option value="30 Days Course">30 Days Course</option>
-                      <option value="CUSTOM">Type Manually...</option>
-                    </select>
-                    {guestForm.courseDuration === 'CUSTOM' && (
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>WhatsApp / Phone *</label>
                       <input
-                        type="text"
-                        placeholder="e.g. 10 Days Course"
-                        value={guestForm.customCourseDuration}
-                        onChange={(e) => setGuestForm({ ...guestForm, customCourseDuration: e.target.value })}
-                        style={{ width: '100%', marginTop: '8px', padding: '10px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
+                        type="tel"
+                        name="phone"
+                        id="checkout-phone"
+                        autoComplete="tel"
+                        required
+                        placeholder="+91 98765 43210"
+                        value={guestForm.phone}
+                        onChange={(e) => setGuestForm({ ...guestForm, phone: e.target.value })}
+                        style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
                       />
+                    </div>
+                    {(primaryType === 'Session' || chosenExtraItems.some((x) => x.type === 'Session')) ? (
+                      <div>
+                        <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Course Duration *</label>
+                        <select
+                          value={guestForm.courseDuration}
+                          onChange={(e) => setGuestForm({ ...guestForm, courseDuration: e.target.value })}
+                          style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                        >
+                          <option value="1 Day Course">1 Day Course</option>
+                          <option value="3 Days Course">3 Days Course</option>
+                          <option value="5 Days Course">5 Days Course</option>
+                          <option value="7 Days Course">7 Days Course</option>
+                          <option value="14 Days Course">14 Days Course</option>
+                          <option value="30 Days Course">30 Days Course</option>
+                          <option value="CUSTOM">Type Manually...</option>
+                        </select>
+                        {guestForm.courseDuration === 'CUSTOM' && (
+                          <input
+                            type="text"
+                            placeholder="e.g. 10 Days Course"
+                            value={guestForm.customCourseDuration}
+                            onChange={(e) => setGuestForm({ ...guestForm, customCourseDuration: e.target.value })}
+                            style={{ width: '100%', marginTop: '8px', padding: '10px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px', boxSizing: 'border-box' }}
+                          />
+                        )}
+                      </div>
+                    ) : (
+                      <div>
+                        <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                          {primaryType === 'Stay'
+                            ? 'Stay Duration'
+                            : primaryType === 'Rental'
+                              ? 'Rental Summary'
+                              : primaryType === 'Meals'
+                                ? 'Meal Date'
+                                : 'Booking Date'}
+                        </label>
+                        <div
+                          style={{
+                            width: '100%',
+                            padding: '11px 14px',
+                            borderRadius: '10px',
+                            border: '1px solid #99F6E4',
+                            background: '#F0FDFA',
+                            color: '#0F766E',
+                            fontSize: '14px',
+                            fontWeight: 700,
+                            boxSizing: 'border-box',
+                          }}
+                        >
+                          {(() => {
+                            if (primaryType === 'Stay') {
+                              if (/^\d{4}-\d{2}-\d{2}$/.test(selectedDateIso)) {
+                                const [yy, mm, dd] = selectedDateIso.split('-').map(Number);
+                                const outObj = buildDayObj(new Date(yy, mm - 1, dd + Math.max(1, activeDatesCount)));
+                                return `${activeDatesCount} ${activeDatesCount === 1 ? 'Night' : 'Nights'} (${selectedDayObj.shortLabel} → ${outObj.shortLabel})`;
+                              }
+                              return `${activeDatesCount} ${activeDatesCount === 1 ? 'Night' : 'Nights'}`;
+                            }
+                            if (primaryType === 'Rental') {
+                              const days = Math.max(1, activeDatesCount);
+                              return `${days} ${days === 1 ? 'Day' : 'Days'}${selectedDayObj?.shortLabel ? ` · ${selectedDayObj.shortLabel}` : ''}`;
+                            }
+                            return selectedDayObj?.shortLabel || selectedDateIso || 'Selected date';
+                          })()}
+                        </div>
+                      </div>
                     )}
-                  </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Date of Birth (DOB) *</label>
-                    <input
-                      type="date"
-                      required
-                      value={guestForm.dob}
-                      onChange={(e) => setGuestForm({ ...guestForm, dob: e.target.value })}
-                      style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
-                    />
-                  </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Gender *</label>
-                    <select
-                      required
-                      value={guestForm.gender}
-                      onChange={(e) => setGuestForm({ ...guestForm, gender: e.target.value })}
-                      style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', background: '#FFFFFF', boxSizing: 'border-box' }}
-                    >
-                      <option value="">-- Select Gender --</option>
-                      <option value="Male">Male</option>
-                      <option value="Female">Female</option>
-                      <option value="Other">Other</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Surf Level *</label>
-                    <select
-                      required
-                      value={guestForm.level}
-                      onChange={(e) => setGuestForm({ ...guestForm, level: e.target.value })}
-                      style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', background: '#FFFFFF', boxSizing: 'border-box' }}
-                    >
-                      <option value="Beginner">Beginner</option>
-                      <option value="Advance Beginner">Advance Beginner</option>
-                      <option value="Intermediate">Intermediate</option>
-                      <option value="Advance Intermediate">Advance Intermediate</option>
-                      <option value="Pro">Pro</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Swimming Ability *</label>
-                    <select
-                      required
-                      value={guestForm.swimmingAbility}
-                      onChange={(e) => setGuestForm({ ...guestForm, swimmingAbility: e.target.value })}
-                      style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', background: '#FFFFFF', boxSizing: 'border-box' }}
-                    >
-                      <option value="Swimmer">Swimmer</option>
-                      <option value="Non-Swimmer">Non-Swimmer</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Surf Stance</label>
-                    <select
-                      value={guestForm.stance}
-                      onChange={(e) => setGuestForm({ ...guestForm, stance: e.target.value })}
-                      style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', background: '#FFFFFF', boxSizing: 'border-box' }}
-                    >
-                      <option value="regular">Regular (Left foot forward)</option>
-                      <option value="goofy">Goofy (Right foot forward)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Start Date *</label>
-                    <input
-                      type="date"
-                      required
-                      value={guestForm.startDate || selectedDayObj.iso}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setGuestForm({ ...guestForm, startDate: val });
-                        if (val) setSelectedDateIso(val);
-                      }}
-                      style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
-                    />
-                  </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Password *</label>
-                    <div style={{ display: 'flex', gap: '6px' }}>
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        name="new-password"
-                        id="checkout-new-password"
-                        autoComplete="new-password"
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Date of Birth (DOB) *</label>
+                      <EditableDateField
                         required
-                        minLength={6}
-                        placeholder="Min 6 characters"
-                        value={guestForm.password}
-                        onChange={(e) => setGuestForm({ ...guestForm, password: e.target.value })}
-                        style={{ flex: 1, padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
+                        value={guestForm.dob}
+                        onChange={(val) => setGuestForm({ ...guestForm, dob: val })}
+                        inputStyle={{ padding: '11px 36px 11px 14px', borderRadius: '10px', fontSize: '14px' }}
                       />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((s) => !s)}
-                        style={{ padding: '0 12px', borderRadius: '10px', border: '1px solid #CBD5E1', background: '#F8FAFC', fontSize: '12px', fontWeight: 600, color: '#334155', cursor: 'pointer' }}
-                      >
-                        {showPassword ? 'Hide' : 'Show'}
-                      </button>
                     </div>
-                  </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Confirm Password *</label>
-                    <div style={{ display: 'flex', gap: '6px' }}>
-                      <input
-                        type={showConfirmPassword ? 'text' : 'password'}
-                        name="confirm-password"
-                        id="checkout-confirm-password"
-                        autoComplete="new-password"
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Gender *</label>
+                      <select
                         required
-                        minLength={6}
-                        placeholder="Re-enter password"
-                        value={guestForm.confirmPassword}
-                        onChange={(e) => setGuestForm({ ...guestForm, confirmPassword: e.target.value })}
-                        style={{ flex: 1, padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowConfirmPassword((s) => !s)}
-                        style={{ padding: '0 12px', borderRadius: '10px', border: '1px solid #CBD5E1', background: '#F8FAFC', fontSize: '12px', fontWeight: 600, color: '#334155', cursor: 'pointer' }}
+                        value={guestForm.gender}
+                        onChange={(e) => setGuestForm({ ...guestForm, gender: e.target.value })}
+                        style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', background: '#FFFFFF', boxSizing: 'border-box' }}
                       >
-                        {showConfirmPassword ? 'Hide' : 'Show'}
-                      </button>
+                        <option value="">-- Select Gender --</option>
+                        <option value="Male">Male</option>
+                        <option value="Female">Female</option>
+                        <option value="Other">Other</option>
+                      </select>
                     </div>
-                  </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Surf Level *</label>
+                      <select
+                        required
+                        value={guestForm.level}
+                        onChange={(e) => setGuestForm({ ...guestForm, level: e.target.value })}
+                        style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                      >
+                        <option value="Beginner">Beginner</option>
+                        <option value="Advance Beginner">Advance Beginner</option>
+                        <option value="Intermediate">Intermediate</option>
+                        <option value="Advance Intermediate">Advance Intermediate</option>
+                        <option value="Pro">Pro</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Swimming Ability *</label>
+                      <select
+                        required
+                        value={guestForm.swimmingAbility}
+                        onChange={(e) => setGuestForm({ ...guestForm, swimmingAbility: e.target.value })}
+                        style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                      >
+                        <option value="Swimmer">Swimmer</option>
+                        <option value="Non-Swimmer">Non-Swimmer</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Surf Stance</label>
+                      <select
+                        value={guestForm.stance}
+                        onChange={(e) => setGuestForm({ ...guestForm, stance: e.target.value })}
+                        style={{ width: '100%', padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', background: '#FFFFFF', boxSizing: 'border-box' }}
+                      >
+                        <option value="regular">Regular (Left foot forward)</option>
+                        <option value="goofy">Goofy (Right foot forward)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Start Date *</label>
+                      <EditableDateField
+                        required
+                        value={guestForm.startDate || selectedDayObj.iso}
+                        onChange={(val) => {
+                          setGuestForm({ ...guestForm, startDate: val });
+                          if (val) setSelectedDateIso(val);
+                        }}
+                        inputStyle={{ padding: '11px 36px 11px 14px', borderRadius: '10px', fontSize: '14px' }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Password *</label>
+                      <div style={{ display: 'flex', gap: '6px' }}>
+                        <input
+                          type={showPassword ? 'text' : 'password'}
+                          name="new-password"
+                          id="checkout-new-password"
+                          autoComplete="new-password"
+                          required
+                          minLength={6}
+                          placeholder="Min 6 characters"
+                          value={guestForm.password}
+                          onChange={(e) => setGuestForm({ ...guestForm, password: e.target.value })}
+                          style={{ flex: 1, padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((s) => !s)}
+                          style={{ padding: '0 12px', borderRadius: '10px', border: '1px solid #CBD5E1', background: '#F8FAFC', fontSize: '12px', fontWeight: 600, color: '#334155', cursor: 'pointer' }}
+                        >
+                          {showPassword ? 'Hide' : 'Show'}
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>Confirm Password *</label>
+                      <div style={{ display: 'flex', gap: '6px' }}>
+                        <input
+                          type={showConfirmPassword ? 'text' : 'password'}
+                          name="confirm-password"
+                          id="checkout-confirm-password"
+                          autoComplete="new-password"
+                          required
+                          minLength={6}
+                          placeholder="Re-enter password"
+                          value={guestForm.confirmPassword}
+                          onChange={(e) => setGuestForm({ ...guestForm, confirmPassword: e.target.value })}
+                          style={{ flex: 1, padding: '11px 14px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowConfirmPassword((s) => !s)}
+                          style={{ padding: '0 12px', borderRadius: '10px', border: '1px solid #CBD5E1', background: '#F8FAFC', fontSize: '12px', fontWeight: 600, color: '#334155', cursor: 'pointer' }}
+                        >
+                          {showConfirmPassword ? 'Hide' : 'Show'}
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </section>
@@ -2876,8 +3364,8 @@ export default function PublicServiceBooking() {
                   {effectivePayMode === 'cash'
                     ? 'After you submit, pay cash in hand at the school desk — the school admin will approve your booking & student account.'
                     : effectivePayMode === 'upi_manual'
-                    ? 'After you submit your UTR, the school admin will verify the payment and approve your booking & student account.'
-                    : `Payments are encrypted. Your student account and session booking are created only after ${effectivePayMode === 'instamojo' ? 'Instamojo' : 'Razorpay'} confirms your payment.`}
+                      ? 'After you submit your UTR, the school admin will verify the payment and approve your booking & student account.'
+                      : `Payments are encrypted. Your student account and session booking are created only after ${effectivePayMode === 'instamojo' ? 'Instamojo' : 'Razorpay'} confirms your payment.`}
                 </div>
               </section>
             </div>
@@ -2887,7 +3375,16 @@ export default function PublicServiceBooking() {
               <div>
                 <h2 style={{ margin: '0 0 6px 0', fontSize: '21px', fontWeight: 800, color: '#0F172A' }}>Your booking</h2>
                 <div style={{ fontSize: '13px', color: '#64748B', lineHeight: 1.5 }}>
-                  <div>{selectedDayObj.fullLabel} · {participants} {participants === 1 ? 'person' : 'people'}</div>
+                  <div>
+                    {primaryType === 'Stay' && /^\d{4}-\d{2}-\d{2}$/.test(selectedDateIso)
+                      ? (() => {
+                        const [yy, mm, dd] = selectedDateIso.split('-').map(Number);
+                        const outObj = buildDayObj(new Date(yy, mm - 1, dd + Math.max(1, activeDatesCount)));
+                        return `${selectedDayObj.shortLabel} → ${outObj.shortLabel} (${activeDatesCount} ${activeDatesCount === 1 ? 'night' : 'nights'})`;
+                      })()
+                      : selectedDayObj.fullLabel}
+                    {' · '}{participants} {participants === 1 ? 'person' : 'people'}
+                  </div>
                   <div>{bookingConfig.pageTitle || school.name}</div>
                 </div>
               </div>
@@ -2895,10 +3392,13 @@ export default function PublicServiceBooking() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '13.5px' }}>
                 <div>
                   <div style={{ fontWeight: 800, color: '#0F172A' }}>
-                    {primaryType.toUpperCase()} · {activeSlot?.label ? `${activeSlot.label} ` : ''}{getServiceName(primaryService)}
+                    {primaryType.toUpperCase()} · {primaryType !== 'Stay' && activeSlot?.label ? `${activeSlot.label} ` : ''}{getServiceName(primaryService)}
                   </div>
                   <div style={{ color: '#475569', marginTop: '2px' }}>
-                    {participants} × {sym}{dayPricingTiers.length > 0 ? primaryUnitDisplay : primaryPrice}{dayPricingTiers.length > 0 ? ` (${activeDatesCount} ${activeDatesCount === 1 ? 'day' : 'days'})` : (activeDatesCount > 1 ? ` × ${activeDatesCount} days` : '')} = {sym}{primaryTotal.toFixed(2)}
+                    {participants} × {sym}{dayPricingTiers.length > 0 ? primaryUnitDisplay : primaryPrice}
+                    {dayPricingTiers.length > 0
+                      ? ` (${activeDatesCount} ${primaryType === 'Stay' ? (activeDatesCount === 1 ? 'night' : 'nights') : (activeDatesCount === 1 ? 'day' : 'days')})`
+                      : (activeDatesCount > 1 ? ` × ${activeDatesCount} ${primaryType === 'Stay' ? 'nights' : 'days'}` : '')} = {sym}{primaryTotal.toFixed(2)}
                   </div>
                 </div>
 
@@ -3030,8 +3530,8 @@ export default function PublicServiceBooking() {
                   : effectivePayMode === 'cash'
                     ? `Confirm ${sym}${payableNow.toFixed(2)} Cash Booking →`
                     : effectivePayMode === 'upi_manual'
-                    ? `Submit ${sym}${payableNow.toFixed(2)} ${isAdvanceSelected ? 'Advance ' : ''}UPI Request →`
-                    : `Pay ${sym}${payableNow.toFixed(2)} ${isAdvanceSelected ? 'advance ' : ''}& create account →`}
+                      ? `Submit ${sym}${payableNow.toFixed(2)} ${isAdvanceSelected ? 'Advance ' : ''}UPI Request →`
+                      : `Pay ${sym}${payableNow.toFixed(2)} ${isAdvanceSelected ? 'advance ' : ''}& create account →`}
               </button>
 
               <div style={{ fontSize: '12px', color: '#0F766E', lineHeight: 1.6 }}>
