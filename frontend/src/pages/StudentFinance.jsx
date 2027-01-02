@@ -79,14 +79,14 @@ const loadInstamojoScript = () =>
     document.body.appendChild(script);
   });
 
-const parseCutoffHours = (cutoffText) => {
+const parseCutoffHours = (cutoffText, fallbackHours = 2) => {
   const s = String(cutoffText || '').toLowerCase();
-  const m = s.match(/(\d+(?:\.\d+)?)\s*(min|minute|minutes|hr|hrs|hour|hours|day|days)/);
-  if (!m) return 2;
+  const m = s.match(/(\d+(?:\.\d+)?)\s*(min|minute|minutes|hr|hrs|hour|hours|h|day|days|d)\b/);
+  if (!m) return fallbackHours;
   const val = parseFloat(m[1]);
-  if (Number.isNaN(val) || val < 0) return 2;
+  if (Number.isNaN(val) || val < 0) return fallbackHours;
   if (m[2].startsWith('min')) return val / 60;
-  if (m[2].startsWith('day')) return val * 24;
+  if (m[2].startsWith('d')) return val * 24;
   return val;
 };
 
@@ -854,9 +854,12 @@ export default function StudentFinance() {
                 return svName && bSvcName.includes(svName);
               });
               const cutoffLabel = matchedSvc?.bookingCutoff || matchedSvc?.booking_cutoff || '2 hours before start';
-              const cutoffHours = parseCutoffHours(cutoffLabel);
+              const cutoffHours = parseCutoffHours(cutoffLabel, 2);
+              const cancellationLabel = matchedSvc?.cancellation || 'Free until 24h before';
+              const cancelHours = parseCutoffHours(cancellationLabel, 24);
               const sessionStartTs = getBookingStartTimestamp(b.date || b.date_str, b.time || b.time_str);
               const isPastCutoff = !isCancelled && sessionStartTs !== null && Date.now() >= sessionStartTs - cutoffHours * 3600000;
+              const isPastCancellation = !isCancelled && sessionStartTs !== null && Date.now() >= sessionStartTs - cancelHours * 3600000;
 
               return (
                 <div
@@ -993,16 +996,21 @@ export default function StudentFinance() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => openCancelPanel(b)}
+                            disabled={isPastCancellation}
+                            title={isPastCancellation ? `Cancellation closed (${cancellationLabel})` : 'Cancel this booking'}
+                            onClick={() => {
+                              if (isPastCancellation) return;
+                              openCancelPanel(b);
+                            }}
                             style={{
                               padding: '8px 14px',
                               borderRadius: '8px',
-                              border: '1px solid #FECACA',
-                              background: isCancelling ? '#B91C1C' : '#FEF2F2',
-                              color: isCancelling ? '#FFFFFF' : '#B91C1C',
+                              border: isPastCancellation ? '1px solid #CBD5E1' : '1px solid #FECACA',
+                              background: isPastCancellation ? '#F1F5F9' : (isCancelling ? '#B91C1C' : '#FEF2F2'),
+                              color: isPastCancellation ? '#94A3B8' : (isCancelling ? '#FFFFFF' : '#B91C1C'),
                               fontSize: '12.5px',
                               fontWeight: 700,
-                              cursor: 'pointer',
+                              cursor: isPastCancellation ? 'not-allowed' : 'pointer',
                             }}
                           >
                             Cancel Booking
